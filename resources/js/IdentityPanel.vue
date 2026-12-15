@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
+import OrganizationAdmin from './OrganizationAdmin.vue';
+import { request } from './api';
 
 type Organization = { id: number; name: string; slug: string; is_owner: boolean; mfa_required: boolean; permissions: string[] };
 type Identity = { id: string; name: string; phone: string; email: string | null; phone_verified: boolean; mfa_enabled: boolean; mfa_required: boolean; organizations: Organization[] };
 type Challenge = { mfa_challenge_required: true };
 type Setup = { setup_key: string; issuer: string; account: string; period: number; digits: number };
 type SecurityMode = 'none' | 'verify' | 'enroll' | 'confirm' | 'recovery' | 'disable' | 'policy';
-type Envelope<T> = { data?: T | null; meta?: { csrf_token: string }; error?: { message: string; fields?: Record<string, string[]> } };
+
 
 const user = ref<Identity | null>(null);
 const mode = ref<'login' | 'register' | 'challenge' | 'reset'>('login');
@@ -24,25 +26,6 @@ const setup = ref<Setup | null>(null);
 const recoveryCodes = ref<string[]>([]);
 const policyOrg = ref<Organization | null>(null);
 const registrationEnabled = document.querySelector<HTMLMetaElement>('meta[name="public-registration"]')?.content === 'enabled';
-let csrf = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? '';
-
-async function request<T>(path: string, method = 'GET', data?: object): Promise<T | null> {
-    const response = await fetch('/api/v1' + path, {
-        method, cache: 'no-store', credentials: 'same-origin',
-        headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
-        body: data ? JSON.stringify(data) : undefined,
-        signal: AbortSignal.timeout(10000),
-    });
-    const payload = await response.json() as Envelope<T>;
-    if (payload.meta?.csrf_token) csrf = payload.meta.csrf_token;
-    if (response.status === 401 && path === '/me') return null;
-    if (!response.ok) {
-        if (response.status === 419) throw new Error('Sesi kedaluwarsa. Muat ulang halaman.');
-        const fields = Object.values(payload.error?.fields ?? {}).flat();
-        throw new Error(fields[0] ?? payload.error?.message ?? 'Permintaan gagal.');
-    }
-    return payload.data ?? null;
-}
 
 function clearInputs() {
     password.value = '';
@@ -193,6 +176,7 @@ onMounted(load);
                     </li>
                 </ul>
             </div>
+            <OrganizationAdmin :organizations="user.organizations" :account-id="user.id" :disabled="loading" />
             <div class="security-section">
                 <h3>Keamanan akun</h3>
                 <p>MFA {{ user.mfa_enabled ? 'aktif' : 'belum aktif' }}.<template v-if="user.mfa_required && !user.mfa_enabled"> Aktifkan MFA untuk membuka akses organisasi yang mewajibkannya.</template></p>

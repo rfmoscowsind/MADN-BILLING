@@ -45,3 +45,32 @@ footer { margin-top: 30px; }
 .recovery-panel ul { padding-left: 20px; margin: 8px 0 12px; }
 .recovery-panel code { overflow-wrap: anywhere; font-size: 13px; }
 .setup-key { display: block; margin: 8px 0; padding: 8px; background: #fff; user-select: all; }
+
+.admin-section { margin-top: 24px; padding-top: 18px; border-top: 1px solid #dce2de; }
+.admin-heading, .admin-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.admin-heading h3 { font-size: 17px; margin: 0; }
+.admin-heading p, .admin-toolbar p { font-size: 13px; color: #52635b; }
+.admin-select { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 14px; }
+.admin-select select { min-height: 38px; max-width: 100%; font: inherit; padding: 5px 8px; border: 1px solid #81968d; border-radius: 6px; background: #fff; color: #182523; }
+.admin-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0; }
+.admin-tabs button[aria-pressed="true"] { background: #174c42; color: #fff; }
+.admin-toolbar { margin: 8px 0; }
+.admin-toolbar .security-actions { margin-top: 0; }
+.admin-editor { max-width: 100%; padding: 16px; border: 1px solid #dce2de; border-radius: 6px; }
+.admin-editor h4 { margin: 0; }
+.admin-editor fieldset { min-width: 0; margin: 0; padding: 10px; border: 1px solid #dce2de; border-radius: 6px; }
+.admin-editor legend { font-size: 14px; font-weight: 600; }
+.identity-form .check-row { display: flex; align-items: center; gap: 8px; min-height: 36px; overflow-wrap: anywhere; }
+.identity-form .check-row input { width: 18px; min-height: 18px; margin: 0; accent-color: #174c42; flex-shrink: 0; }
+.selected-role-list, .record-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.selected-role-list button, .record-actions button, .admin-tabs button, .admin-pagination button { font-size: 13px; min-height: 40px; padding: 6px 10px; }
+.admin-records { list-style: none; padding: 0; margin: 12px 0; border-top: 1px solid #dce2de; }
+.admin-records li { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid #dce2de; flex-wrap: wrap; }
+.admin-records li > div { min-width: 0; max-width: 100%; }
+.admin-records p { font-size: 13px; color: #52635b; overflow-wrap: anywhere; }
+.admin-records details { margin-top: 8px; font-size: 13px; }
+.admin-records summary { cursor: pointer; }
+.admin-records pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; padding: 8px; background: #f7f8f7; }
+.admin-pagination { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; font-size: 13px; }
+.danger-button { color: #9a2319; border-color: #b42318; background: #fff; }
+select:focus-visible, summary:focus-visible { outline: 3px solid #558b7e; outline-offset: 2px; }

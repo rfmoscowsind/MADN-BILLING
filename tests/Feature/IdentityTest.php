@@ -167,6 +167,36 @@ final class IdentityTest extends TestCase
         $this->postJson('/api/v1/auth/login', ['phone' => '+6281414141414', 'password' => 'wrong'])->assertTooManyRequests();
     }
 
+    public function test_member_list_contains_only_its_organization_assignments_and_preserves_roles(): void
+    {
+        $owner = $this->user('+6286000000101');
+        $otherOwner = $this->user('+6286000000102');
+        $member = $this->user('+6286000000103');
+        [$a] = $this->organization($owner);
+        [$b] = $this->organization($otherOwner);
+
+        $this->signedIn($otherOwner);
+        $foreign = $this->postJson("/api/v1/organizations/$b/roles", ['name' => 'Other role', 'permissions' => ['audit.read']])->assertCreated()->json('data.id');
+        $this->postJson("/api/v1/organizations/$b/members", ['user_id' => $member->id, 'role_ids' => [$foreign]])->assertCreated();
+
+        $this->signedIn($owner);
+        $reader = $this->postJson("/api/v1/organizations/$a/roles", ['name' => 'Reader', 'permissions' => ['members.read']])->assertCreated()->json('data.id');
+        $auditor = $this->postJson("/api/v1/organizations/$a/roles", ['name' => 'Auditor', 'permissions' => ['audit.read']])->assertCreated()->json('data.id');
+        $id = $this->postJson("/api/v1/organizations/$a/members", ['user_id' => $member->id, 'role_ids' => [$reader, $auditor]])->assertCreated()->json('data.id');
+        $rows = $this->getJson("/api/v1/organizations/$a/members")->assertOk()->json('data.data');
+        $selected = collect($rows)->firstWhere('id', $id);
+        $this->assertSame([['id' => $auditor, 'name' => 'Auditor'], ['id' => $reader, 'name' => 'Reader']], $selected['roles']);
+        $this->assertNotContains($foreign, array_column($selected['roles'], 'id'));
+        $this->assertCount(2, $rows);
+        $this->deleteJson("/api/v1/organizations/$a/roles/$auditor")->assertOk();
+
+        $this->signedIn($member);
+        $rows = $this->getJson("/api/v1/organizations/$a/members")->assertOk()->json('data.data');
+        $this->assertSame([['id' => $reader, 'name' => 'Reader']], collect($rows)->firstWhere('id', $id)['roles']);
+        $this->putJson("/api/v1/organizations/$a/members/$id/roles", ['role_ids' => [$reader, $foreign]])->assertForbidden();
+        $this->getJson("/api/v1/organizations/$a/audit-events")->assertForbidden();
+    }
+
     private function signedIn(User $user): void
     {
         $this->actingAs($user)->withSession(['auth_version' => $user->auth_version, 'mfa_authenticated' => false]);

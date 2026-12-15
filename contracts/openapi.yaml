@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MADN ISP OS API",
-    "version": "0.2.0-alpha.2",
+    "version": "0.2.0-alpha.3",
     "description": "Implemented routes through M0.2b. Session cookie acquired from GET /; mutating requests require X-CSRF-TOKEN. Password-only login of an enrolled account returns 202 without authentication. Registration disabled unless explicitly enabled."
   },
   "servers": [
@@ -3281,13 +3281,32 @@
           },
           "name": {
             "type": "string"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name"
+              ],
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "required": [
           "id",
           "user_id",
           "is_owner",
-          "name"
+          "name",
+          "roles"
         ]
       },
       "RoleAssignment": {

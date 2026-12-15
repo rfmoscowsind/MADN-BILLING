@@ -84,10 +84,29 @@ final class OrganizationController
     {
         Access::requirePermission($request->user(), $organization, 'members.read');
 
-        return response()->json(['data' => DB::table('organization_memberships as m')
+        $members = DB::table('organization_memberships as m')
             ->join('users as u', 'm.user_id', '=', 'u.id')
             ->where('m.organization_id', $organization)
-            ->orderBy('m.id')->paginate(50, ['m.id', 'm.user_id', 'm.is_owner', 'u.name'])]);
+            ->orderBy('m.id')->paginate(50, ['m.id', 'm.user_id', 'm.is_owner', 'u.name']);
+
+        $assignments = DB::table('membership_roles as mr')
+            ->join('organization_roles as r', function ($join): void {
+                $join->on('mr.role_id', '=', 'r.id')->on('mr.organization_id', '=', 'r.organization_id');
+            })
+            ->where('mr.organization_id', $organization)
+            ->whereIn('mr.membership_id', $members->getCollection()->pluck('id'))
+            ->orderBy('r.name')
+            ->get(['mr.membership_id', 'r.id', 'r.name'])
+            ->groupBy('membership_id');
+
+        return response()->json(['data' => $members->through(function ($member) use ($assignments) {
+            $member->roles = $assignments->get($member->id, collect())->map(fn ($role) => [
+                'id' => $role->id,
+                'name' => $role->name,
+            ])->values();
+
+            return $member;
+        })]);
     }
 
     public function addMember(Request $request, int $organization): JsonResponse
@@ -174,7 +193,7 @@ final class OrganizationController
 
         return $request->validate([
             'name' => ['required', 'string', 'max:100', $unique],
-            'permissions' => ['present', 'array', 'list', 'max:4'],
+            'permissions' => ['present', 'array', 'list', 'max:'.count(Access::PERMISSIONS)],
             'permissions.*' => ['required', 'string', 'distinct', Rule::in(Access::PERMISSIONS)],
         ]);
     }
