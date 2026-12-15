@@ -11,10 +11,17 @@ class User extends Authenticatable
 
     protected $fillable = ['name', 'phone', 'email', 'password'];
 
-    protected $hidden = ['password', 'remember_token'];
+    protected $hidden = ['password', 'remember_token', 'mfa_secret', 'mfa_last_step', 'mfa_recovery_hashes', 'auth_version'];
 
     protected function casts(): array
     {
-        return ['email_verified_at' => 'datetime'];
+        return [
+            'email_verified_at' => 'datetime',
+            'phone_verified_at' => 'datetime',
+            'mfa_secret' => 'encrypted',
+            'mfa_last_step' => 'integer',
+            'mfa_recovery_hashes' => 'array',
+            'auth_version' => 'integer',
+        ];
     }
 }

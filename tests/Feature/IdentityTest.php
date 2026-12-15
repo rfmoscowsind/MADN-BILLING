@@ -71,9 +71,9 @@ final class IdentityTest extends TestCase
         $member = $this->user('+6286666666666');
         [$a, $ownerMembership] = $this->organization($owner);
         [$b] = $this->organization($otherOwner);
-        $this->actingAs($otherOwner);
+        $this->signedIn($otherOwner);
         $foreignRole = $this->postJson("/api/v1/organizations/$b/roles", ['name' => 'Foreign', 'permissions' => ['audit.read']])->assertCreated()->json('data.id');
-        $this->actingAs($owner);
+        $this->signedIn($owner);
         $this->getJson("/api/v1/organizations/$b")->assertNotFound();
         $this->postJson("/api/v1/organizations/$a/roles", ['name' => 'Escalation', 'permissions' => ['owner']])->assertUnprocessable();
         $role1 = $this->postJson("/api/v1/organizations/$a/roles", ['name' => 'Reader', 'permissions' => ['organization.read']])->assertCreated()->json('data.id');
@@ -86,26 +86,26 @@ final class IdentityTest extends TestCase
         $this->putJson("/api/v1/organizations/$a/members/$ownerMembership/roles", ['role_ids' => []])->assertConflict();
         $this->deleteJson("/api/v1/organizations/$a/members/$ownerMembership")->assertConflict();
 
-        $this->actingAs($member);
+        $this->signedIn($member);
         $this->getJson("/api/v1/organizations/$a")->assertOk();
         $this->getJson("/api/v1/organizations/$a/audit-events")->assertOk();
         $this->getJson("/api/v1/organizations/$a/members")->assertForbidden();
         $this->getJson("/api/v1/organizations/$b")->assertNotFound();
         $this->postJson("/api/v1/organizations/$a/roles", ['name' => 'Self escalation', 'permissions' => []])->assertForbidden();
 
-        $this->actingAs($owner);
+        $this->signedIn($owner);
         $this->putJson("/api/v1/organizations/$a/members/$id/roles", ['role_ids' => [$role1]])->assertOk();
         $this->assertDatabaseHas('audit_events', ['organization_id' => $a, 'event' => 'membership.roles_updated', 'actor_id' => $owner->id]);
-        $this->actingAs($member);
+        $this->signedIn($member);
         $this->getJson("/api/v1/organizations/$a/audit-events")->assertForbidden();
 
-        $this->actingAs($owner);
+        $this->signedIn($owner);
         $this->deleteJson("/api/v1/organizations/$a/roles/$role1")->assertOk();
-        $this->actingAs($member);
+        $this->signedIn($member);
         $this->getJson("/api/v1/organizations/$a")->assertForbidden();
-        $this->actingAs($owner);
+        $this->signedIn($owner);
         $this->deleteJson("/api/v1/organizations/$a/members/$id")->assertOk();
-        $this->actingAs($member);
+        $this->signedIn($member);
         $this->getJson("/api/v1/organizations/$a")->assertNotFound();
     }
 
@@ -115,7 +115,7 @@ final class IdentityTest extends TestCase
         $bUser = $this->user('+6288888888888');
         [$a, $membership] = $this->organization($aUser);
         [$b] = $this->organization($bUser);
-        $this->actingAs($bUser);
+        $this->signedIn($bUser);
         $role = $this->postJson("/api/v1/organizations/$b/roles", ['name' => 'Foreign', 'permissions' => []])->assertCreated()->json('data.id');
 
         $this->expectException(QueryException::class);
@@ -127,7 +127,7 @@ final class IdentityTest extends TestCase
         $user = $this->user('+6289999999999');
         $other = $this->user('+6281212121212');
         config(['session.driver' => 'database']);
-        $this->actingAs($user);
+        $this->signedIn($user);
         foreach (['owned-session' => $user->id, 'foreign-session' => $other->id] as $id => $userId) {
             DB::table('sessions')->insert(['id' => $id, 'user_id' => $userId, 'payload' => '', 'last_activity' => now()->timestamp]);
         }
@@ -166,9 +166,17 @@ final class IdentityTest extends TestCase
         $this->postJson('/api/v1/auth/login', ['phone' => '+6281414141414', 'password' => 'wrong'])->assertTooManyRequests();
     }
 
+    private function signedIn(User $user): void
+    {
+        $this->actingAs($user)->withSession(['auth_version' => $user->auth_version, 'mfa_authenticated' => false]);
+    }
+
     private function user(string $phone): User
     {
-        return User::create(['name' => 'Synthetic User', 'phone' => $phone, 'password' => Hash::make('test-password-long')]);
+        $user = User::create(['name' => 'Synthetic User', 'phone' => $phone, 'password' => Hash::make('test-password-long')]);
+        $user->forceFill(['phone_verified_at' => now()])->save();
+
+        return $user;
     }
 
     private function organization(User $owner): array

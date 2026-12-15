@@ -96,7 +96,7 @@ final class OrganizationController
         $data = $request->validate(['user_id' => ['required', 'uuid'], ...$this->roleAssignmentRules()]);
 
         $id = DB::transaction(function () use ($request, $organization, $data) {
-            abort_unless(DB::table('users')->where('id', $data['user_id'])->exists(), 404);
+            abort_unless(DB::table('users')->where('id', $data['user_id'])->whereNotNull('phone_verified_at')->exists(), 404);
             $id = DB::table('organization_memberships')->insertGetId([
                 'organization_id' => $organization,
                 'user_id' => $data['user_id'],

@@ -44,6 +44,7 @@ final class BootstrapOwner extends Command
                 }
 
                 $user = Registration::create(['name' => $name, 'phone' => $phone, 'password' => $password, 'password_confirmation' => $confirmation]);
+                $user->forceFill(['phone_verified_at' => now()])->save();
                 $id = DB::table('organizations')->insertGetId([...$data, 'created_at' => now(), 'updated_at' => now()]);
                 DB::table('organization_memberships')->insert([
                     'organization_id' => $id,

@@ -1,7 +1,9 @@
 <?php
 
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\IdentitySecurityController;
 use App\Http\Controllers\OrganizationController;
+use App\Http\Middleware\IdentitySessionValid;
 use App\Http\Middleware\NoStore;
 use Illuminate\Support\Facades\Route;
 
@@ -11,11 +13,22 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
     Route::post('/auth/register', [AuthController::class, 'register'])->middleware('throttle:5,1');
     Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:auth-login');
 
-    Route::middleware(['auth', 'throttle:120,1'])->group(function (): void {
+    Route::post('/auth/mfa/verify', [AuthController::class, 'challenge'])->middleware('throttle:auth-factor');
+    Route::post('/auth/reset-password', [IdentitySecurityController::class, 'resetPassword'])->middleware('throttle:auth-factor');
+
+    Route::middleware(['auth', IdentitySessionValid::class, 'throttle:120,1'])->group(function (): void {
         Route::get('/me', [AuthController::class, 'me']);
         Route::post('/auth/logout', [AuthController::class, 'logout']);
         Route::get('/me/sessions', [AuthController::class, 'sessions']);
         Route::delete('/me/sessions/{session}', [AuthController::class, 'revokeSession']);
+
+        Route::middleware('throttle:auth-factor')->group(function (): void {
+            Route::post('/me/phone/verify', [IdentitySecurityController::class, 'verifyPhone']);
+            Route::post('/me/mfa/enroll', [IdentitySecurityController::class, 'startMfa']);
+            Route::post('/me/mfa/confirm', [IdentitySecurityController::class, 'confirmMfa']);
+            Route::post('/me/mfa/recovery-codes', [IdentitySecurityController::class, 'replaceRecoveryCodes']);
+            Route::post('/me/mfa/disable', [IdentitySecurityController::class, 'disableMfa']);
+        });
 
         Route::prefix('organizations/{organization}')->whereNumber('organization')->group(function (): void {
             Route::get('/', [OrganizationController::class, 'show']);
@@ -28,6 +41,7 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::put('/members/{membership}/roles', [OrganizationController::class, 'updateMember'])->whereNumber('membership');
             Route::delete('/members/{membership}', [OrganizationController::class, 'removeMember'])->whereNumber('membership');
             Route::get('/audit-events', [OrganizationController::class, 'audit']);
+            Route::patch('/settings/mfa', [IdentitySecurityController::class, 'organizationMfa'])->middleware('throttle:auth-factor');
         });
     });
 });

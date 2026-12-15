@@ -12,14 +12,24 @@ final class OrganizationAccess
 
     public static function membership(User $user, int $organizationId): object
     {
-        $membership = DB::table('organization_memberships')
-            ->where('organization_id', $organizationId)
-            ->where('user_id', $user->id)
-            ->first();
+        $membership = DB::table('organization_memberships as m')
+            ->join('organizations as o', 'm.organization_id', '=', 'o.id')
+            ->where('m.organization_id', $organizationId)
+            ->where('m.user_id', $user->id)
+            ->first(['m.*', 'o.mfa_required']);
 
         abort_unless($membership, 404);
+        abort_unless($user->phone_verified_at !== null, 403);
+        abort_if($membership->mfa_required && $user->mfa_secret === null, 403);
 
         return $membership;
+    }
+
+    public static function requiresMfa(User $user): bool
+    {
+        return DB::table('organization_memberships as m')
+            ->join('organizations as o', 'm.organization_id', '=', 'o.id')
+            ->where('m.user_id', $user->id)->where('o.mfa_required', true)->exists();
     }
 
     public static function owner(User $user, int $organizationId): object

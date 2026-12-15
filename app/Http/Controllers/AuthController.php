@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Domain\Identity\Audit;
+use App\Domain\Identity\IdentitySession;
 use App\Domain\Identity\OrganizationAccess;
 use App\Domain\Identity\Registration;
+use App\Domain\Identity\Totp;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -17,6 +19,7 @@ final class AuthController
     public function register(Request $request): JsonResponse
     {
         abort_if(Auth::check(), 409, 'Already authenticated.');
+        abort_unless(config('identity.public_registration'), 403);
 
         $user = DB::transaction(function () use ($request): User {
             $user = Registration::create($request->only('name', 'phone', 'email', 'password', 'password_confirmation'));
@@ -25,8 +28,7 @@ final class AuthController
             return $user;
         });
 
-        Auth::login($user);
-        $request->session()->regenerate();
+        IdentitySession::establish($request, $user);
 
         return $this->identityResponse($request, 201);
     }
@@ -41,12 +43,49 @@ final class AuthController
             'password' => ['required', 'string', 'max:72'],
         ]);
 
-        if (strlen($credentials['password']) > 72 || ! Auth::attempt($credentials)) {
+        $request->session()->forget('mfa_pending');
+        $guard = Auth::guard('web');
+        if (strlen($credentials['password']) > 72 || ! $guard->validate($credentials)) {
             throw ValidationException::withMessages(['phone' => 'Nomor HP atau password tidak sesuai.']);
         }
 
-        $request->session()->regenerate();
-        Audit::record('identity.logged_in', $request->user()->id);
+        $user = $guard->getLastAttempted();
+        if ($user->mfa_secret !== null) {
+            $request->session()->regenerate(true);
+            $request->session()->put('mfa_pending', [
+                'user' => $user->id, 'version' => $user->auth_version,
+                'expires' => now()->addMinutes(5)->timestamp,
+            ]);
+
+            return response()->json(['data' => ['mfa_challenge_required' => true], 'meta' => [
+                'csrf_token' => $request->session()->token(),
+            ]], 202);
+        }
+
+        IdentitySession::establish($request, $user);
+        Audit::record('identity.logged_in', $user->id);
+
+        return $this->identityResponse($request);
+    }
+
+    public function challenge(Request $request): JsonResponse
+    {
+        abort_if(Auth::check(), 409);
+        $data = $request->validate(['code' => ['required', 'string', 'max:32']]);
+        $pending = $request->session()->get('mfa_pending');
+        abort_unless(is_array($pending) && $pending['expires'] > now()->timestamp, 401);
+
+        $user = DB::transaction(function () use ($pending, $data): User {
+            $user = User::query()->lockForUpdate()->find($pending['user']);
+            abort_unless($user && $user->auth_version === $pending['version'] && $user->mfa_secret !== null, 401);
+            if (! Totp::consume($user, $data['code'])) {
+                throw ValidationException::withMessages(['code' => 'Kode tidak valid, sudah digunakan, atau kedaluwarsa.']);
+            }
+            Audit::record('identity.logged_in_mfa', $user->id);
+
+            return $user;
+        });
+        IdentitySession::establish($request, $user, true);
 
         return $this->identityResponse($request);
     }
@@ -111,12 +150,15 @@ final class AuthController
             ->join('organizations as o', 'm.organization_id', '=', 'o.id')
             ->where('m.user_id', $user->id)
             ->orderBy('o.id')
-            ->get(['m.id', 'm.organization_id', 'm.is_owner', 'o.name', 'o.slug'])
+            ->get(['m.id', 'm.organization_id', 'm.is_owner', 'o.name', 'o.slug', 'o.mfa_required'])
+            ->filter(fn ($m) => $user->phone_verified_at !== null && (! $m->mfa_required || $user->mfa_secret !== null))
+            ->values()
             ->map(fn ($m) => [
                 'id' => $m->organization_id,
                 'name' => $m->name,
                 'slug' => $m->slug,
                 'is_owner' => (bool) $m->is_owner,
+                'mfa_required' => (bool) $m->mfa_required,
                 'permissions' => OrganizationAccess::permissions($m),
             ]);
 
@@ -126,6 +168,9 @@ final class AuthController
                 'name' => $user->name,
                 'phone' => $user->phone,
                 'email' => $user->email,
+                'phone_verified' => $user->phone_verified_at !== null,
+                'mfa_enabled' => $user->mfa_secret !== null,
+                'mfa_required' => OrganizationAccess::requiresMfa($user),
                 'organizations' => $memberships,
             ],
             'meta' => ['csrf_token' => $request->session()->token()],
