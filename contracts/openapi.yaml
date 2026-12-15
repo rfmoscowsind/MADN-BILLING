@@ -1,0 +1,45 @@
+openapi: 3.1.0
+info:
+  title: MADN ISP OS API
+  version: 0.1.0
+servers:
+  - url: /api/v1
+paths:
+  /health:
+    get:
+      summary: Minimal application readiness
+      description: Checks access to the core organization schema. Not proof that billing, AAA, or the network are operational.
+      security: []
+      responses:
+        '200':
+          description: Ready
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [status]
+                    properties:
+                      status:
+                        const: ready
+        '503':
+          description: Core schema unavailable
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error:
+                    type: object
+                    required: [code, message]
+                    properties:
+                      code:
+                        const: NOT_READY
+                      message:
+                        const: Service unavailable.
+        '429':
+          description: Rate limited

@@ -1,0 +1,79 @@
+name: Foundation CI
+
+on:
+  push:
+    branches: [main, 'feat/**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  foundation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: madn_test
+          POSTGRES_USER: madn_test
+          POSTGRES_PASSWORD: ci_ephemeral_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U madn_test -d madn_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: madn_test
+      DB_USERNAME: madn_test
+      DB_PASSWORD: ci_ephemeral_only
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_pgsql, mbstring, dom, curl, fileinfo
+          tools: composer:v2
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install PHP dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Prepare ephemeral environment
+        run: |
+          cp .env.example .env
+          php artisan key:generate --force
+          php artisan migrate --force
+      - name: PHP syntax
+        run: find app bootstrap config database routes tests -name '*.php' -print0 | xargs -0 -n1 php -l
+      - name: Backend tests (PostgreSQL)
+        run: composer test
+      - name: Install frontend dependencies
+        run: |
+          if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
+      - name: Typecheck and build
+        run: |
+          npm run typecheck
+          npm run build
+      - name: Dependency resolution artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: initial-dependency-locks
+          path: |
+            composer.lock
+            package-lock.json
+          if-no-files-found: warn
