@@ -23,3 +23,16 @@ button:focus-visible { outline: 3px solid #558b7e; outline-offset: 3px; }
 .timestamp { margin-top: 20px; }
 footer { margin-top: 30px; }
 @media (max-width: 480px) { .page { padding: 20px 16px; } .status-panel { padding: 18px; } .intro { padding-top: 36px; } .stage { font-size: 11px; } }
+
+.identity-panel { margin-bottom: 20px; }
+.identity-form { display: grid; gap: 14px; max-width: 480px; margin: 18px 0; }
+.identity-form label { display: grid; gap: 5px; font-size: 14px; font-weight: 600; }
+.identity-form input { width: 100%; min-height: 44px; padding: 9px 12px; border: 1px solid #81968d; border-radius: 6px; background: #fff; font: inherit; font-weight: 400; color: #182523; }
+.identity-form input:focus-visible { outline: 3px solid #558b7e; outline-offset: 2px; }
+.identity-form p { font-size: 13px; color: #52635b; }
+.secondary-button { background: #fff; color: #174c42; }
+.form-error { color: #9a2319; margin-bottom: 12px; }
+.account-detail { margin-top: 18px; }
+.account-id { overflow-wrap: anywhere; font-family: monospace; font-size: 13px; }
+.organization-list { padding-left: 20px; }
+.organization-list li { padding: 8px 0; }

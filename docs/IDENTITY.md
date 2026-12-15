@@ -1,0 +1,22 @@
+# M0.2a — Identity and organization access
+
+Implemented candidate scope: web-session authentication (not Android tokens), registration with mandatory canonical E.164 phone (08 and 62 normalized to +62), optional unverified email, password 12 characters minimum and 72 bytes maximum, Laravel password hashing, CSRF, session rotation/logout, rate limits, self-scoped session inventory/revocation with database session driver, first owner bootstrap on authorized local CLI, organization membership, custom multi-role grants, organization-specific audit. Public registrations are always unbound, never staff or existing-customer access. Email is not a login identifier until verification is implemented.
+
+## Bootstrap
+After migrations, run `php artisan madn:bootstrap-owner` from an authorized local console. Enter organization name/slug, owner name, phone and password interactively. Password never passed via command argument. Creates the first owner only, fails if any owner already exists, no default credentials or public owner creation. Do not run against production without deployment approval.
+
+## API (same-origin cookie + CSRF)
+GET / supplies CSRF meta token; send X-CSRF-TOKEN on mutating requests, use updated meta.csrf_token after register/login/logout. Credentials and identity responses are no-store. Route contract is organization-scoped:
+- POST /api/v1/auth/register: name, phone, optional email, password, password_confirmation.
+- POST /api/v1/auth/login: phone, password.
+- GET /api/v1/me: self identity and current memberships/permissions.
+- POST /api/v1/auth/logout; GET /api/v1/me/sessions; DELETE /api/v1/me/sessions/{session} (other own session only, database driver).
+- GET /api/v1/organizations/{id}: organization.read.
+- GET /api/v1/organizations/{id}/roles: roles.read; POST same path, PATCH/DELETE /roles/{role}: owner only. POST/PATCH require name and permissions array. Permissions limited to organization.read, roles.read, members.read, audit.read (only implemented capabilities).
+- GET /api/v1/organizations/{id}/members: members.read; POST same path (user_id UUID supplied by user after authorized verification, role_ids array), PUT /members/{membership}/roles (role_ids), DELETE /members/{membership}: owner only. Adds organization membership, **not** a customer-service binding.
+- GET /api/v1/organizations/{id}/audit-events: audit.read. Lists paginated with 50 rows, standard pagination object in data; details contain role IDs/permissions only, no passwords or tokens.
+
+Every request re-reads permissions from organization-scoped DB records. Unknown/nonmember organization returns 404; missing permission 403; owner membership cannot be changed or deleted over HTTP. Multi-role permissions union. Composite foreign keys prevent cross-organization role assignment even if a caller bypasses the controller. Roles and membership writes plus audit are atomic; revocation applies to subsequent authorization checks. Owner-only mutation is intentionally not delegable yet; no client-defined permissions.
+
+## Deliberate limits / next slice
+TOTP enrollment/challenge/recovery, forced MFA, verified email login, authorized admin-assisted password reset, hardened session revocation during concurrent in-flight requests, delegated administration, area/POP/NAS/assignment scopes, customer-service binding and Android credentials remain pending. Owner role transfer/recovery requires separately reviewed local operator flow. Web UI handles register/login/logout and organization display; role administration available through the API, dedicated UI later. No assertion of completed M0.2, production security or browser E2E. All testing in isolated LXC; no GitHub Actions.
