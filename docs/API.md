@@ -75,3 +75,6 @@ Collector ingestion separate scoped service identity, batch normalized observati
 
 ## M0.2b implemented security contract
 See [identity security](IDENTITY-SECURITY.md) and [OpenAPI](../contracts/openapi.yaml). MFA challenge is 202 with no authenticated identity. Reset/phone assistance codes are issued locally only. Existing identity and organization routes enforce phone verification and session version. Remaining planned endpoints are not live.
+
+## M1.1a customer directory
+Concrete organization-scoped routes and payloads are in [CUSTOMERS.md](CUSTOMERS.md) and the OpenAPI contract. Generic unscoped customer routes above remain proposals, not deployed endpoints.

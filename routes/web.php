@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\IdentitySecurityController;
 use App\Http\Controllers\OrganizationController;
 use App\Http\Middleware\IdentitySessionValid;
@@ -40,6 +41,14 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::post('/members', [OrganizationController::class, 'addMember']);
             Route::put('/members/{membership}/roles', [OrganizationController::class, 'updateMember'])->whereNumber('membership');
             Route::delete('/members/{membership}', [OrganizationController::class, 'removeMember'])->whereNumber('membership');
+            Route::get('/customers', [CustomerController::class, 'index']);
+            Route::post('/customers', [CustomerController::class, 'store']);
+            Route::get('/customers/{customer}', [CustomerController::class, 'show'])->whereUuid('customer');
+            Route::patch('/customers/{customer}', [CustomerController::class, 'update'])->whereUuid('customer');
+            Route::get('/customers/{customer}/locations', [CustomerController::class, 'locations'])->whereUuid('customer');
+            Route::post('/customers/{customer}/locations', [CustomerController::class, 'storeLocation'])->whereUuid('customer');
+            Route::patch('/customers/{customer}/locations/{location}', [CustomerController::class, 'updateLocation'])
+                ->whereUuid('customer')->whereUuid('location');
             Route::get('/audit-events', [OrganizationController::class, 'audit']);
             Route::patch('/settings/mfa', [IdentitySecurityController::class, 'organizationMfa'])->middleware('throttle:auth-factor');
         });

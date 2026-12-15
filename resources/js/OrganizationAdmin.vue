@@ -6,7 +6,7 @@ type Organization = { id: number; name: string; is_owner: boolean; permissions: 
 const props = defineProps<{ organizations: Organization[]; accountId: string; disabled: boolean }>();
 const selected = ref<number | null>(null);
 const available = computed(() => props.organizations.filter(org =>
-    org.permissions.some(permission => ['roles.read', 'members.read', 'audit.read'].includes(permission))
+    org.permissions.some(permission => ['roles.read', 'members.read', 'audit.read', 'customers.read'].includes(permission))
 ));
 const organization = computed(() => available.value.find(org => org.id === selected.value));
 watch(available, list => {
@@ -17,7 +17,7 @@ watch(available, list => {
 <template>
     <section v-if="available.length" class="admin-section" aria-labelledby="organization-admin-heading">
         <div class="admin-heading">
-            <h3 id="organization-admin-heading">Administrasi organisasi</h3>
+            <h3 id="organization-admin-heading">Organisasi & pelanggan</h3>
             <label v-if="available.length > 1" class="admin-select">Organisasi
                 <select v-model="selected" :disabled="disabled">
                     <option v-for="org in available" :key="org.id" :value="org.id">{{ org.name }}</option>
