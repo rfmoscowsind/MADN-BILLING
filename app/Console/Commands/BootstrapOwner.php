@@ -31,6 +31,10 @@ final class BootstrapOwner extends Command
         $password = $this->secret('Owner password (at least 12 characters)');
         $confirmation = $this->secret('Confirm password');
 
+        if (! $this->confirm('Verified the owner identity and phone possession out of band?')) {
+            return self::FAILURE;
+        }
+
         try {
             $data = Validator::make(['name' => $organization, 'slug' => $slug], [
                 'name' => ['required', 'string', 'max:160'],

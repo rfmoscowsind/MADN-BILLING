@@ -12,6 +12,7 @@ use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
@@ -29,7 +30,7 @@ final class IdentitySecurityController
         $secret = Totp::secret();
         $request->session()->put('mfa_enrollment', [
             'user' => $user->id, 'version' => $user->auth_version,
-            'secret' => $secret, 'expires' => now()->addMinutes(10)->timestamp,
+            'secret' => Crypt::encryptString($secret), 'expires' => now()->addMinutes(10)->timestamp,
         ]);
 
         return response()->json(['data' => [
@@ -49,13 +50,14 @@ final class IdentitySecurityController
             $user = $this->lockedCurrent($request);
             abort_if($user->mfa_secret !== null || $user->phone_verified_at === null
                 || $pending['version'] !== $user->auth_version, 409);
-            $step = Totp::matchingStep($pending['secret'], $data['code']);
+            $secret = Crypt::decryptString($pending['secret']);
+            $step = Totp::matchingStep($secret, $data['code']);
             if ($step === null) {
                 $this->invalidFactor();
             }
             $codes = Totp::recoveryCodes();
             $user->forceFill([
-                'mfa_secret' => $pending['secret'], 'mfa_last_step' => $step,
+                'mfa_secret' => $secret, 'mfa_last_step' => $step,
                 'mfa_recovery_hashes' => Totp::hashes($codes),
             ])->save();
             IdentitySession::invalidateAll($user);

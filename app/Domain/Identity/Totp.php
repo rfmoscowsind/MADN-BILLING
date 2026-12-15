@@ -38,7 +38,7 @@ final class Totp
         $counter = pack('N2', intdiv($step, 4294967296), $step % 4294967296);
         $mac = hash_hmac('sha1', $counter, hex2bin($hex), true);
         $offset = ord($mac[19]) & 15;
-        $value = unpack('N', substr($mac, $offset, 4))[1] & 0x7fffffff;
+        $value = unpack('N', substr($mac, $offset, 4))[1] & 0x7FFFFFFF;
 
         return str_pad((string) ($value % 1000000), 6, '0', STR_PAD_LEFT);
     }

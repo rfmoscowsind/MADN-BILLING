@@ -151,6 +151,7 @@ final class IdentityTest extends TestCase
             ->expectsQuestion('Owner phone', '081313131313')
             ->expectsQuestion('Owner password (at least 12 characters)', 'test-password-long')
             ->expectsQuestion('Confirm password', 'test-password-long')
+            ->expectsConfirmation('Verified the owner identity and phone possession out of band?', 'yes')
             ->assertSuccessful();
         $user = User::where('phone', '+6281313131313')->firstOrFail();
         $this->assertDatabaseHas('organization_memberships', ['user_id' => $user->id, 'is_owner' => true]);

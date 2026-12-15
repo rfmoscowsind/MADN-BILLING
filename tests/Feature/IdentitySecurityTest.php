@@ -6,7 +6,7 @@ use App\Domain\Identity\IdentityAssist;
 use App\Domain\Identity\Totp;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
@@ -39,7 +39,9 @@ final class IdentitySecurityTest extends TestCase
         $this->postJson('/api/v1/me/mfa/enroll', ['current_password' => 'wrong'])->assertUnprocessable();
         $start = $this->postJson('/api/v1/me/mfa/enroll', ['current_password' => self::PASSWORD])->assertOk();
         $this->assertMatchesRegularExpression('/^[A-Z2-7]{32}$/', $start->json('data.setup_key'));
-        $pending = session('mfa_enrollment.secret');
+        $encrypted = session('mfa_enrollment.secret');
+        $pending = Crypt::decryptString($encrypted);
+        $this->assertNotSame($pending, $encrypted);
         $code = Totp::codeAt($pending, intdiv(now()->timestamp, 30));
         $confirmed = $this->postJson('/api/v1/me/mfa/confirm', ['code' => $code])->assertOk();
         $codes = $confirmed->json('data.recovery_codes');
@@ -160,6 +162,56 @@ final class IdentitySecurityTest extends TestCase
         $this->travelBack();
         config(['identity.public_registration' => false]);
         $this->postJson('/api/v1/auth/register', [])->assertForbidden();
+    }
+
+    public function test_recovery_code_replacement_and_optional_factor_disable(): void
+    {
+        $user = $this->user('+6286100000009');
+        $codes = Totp::recoveryCodes();
+        $user->forceFill(['mfa_secret' => Totp::secret(), 'mfa_recovery_hashes' => Totp::hashes($codes)])->save();
+        $this->signedIn($user, true);
+        $this->postJson('/api/v1/me/mfa/recovery-codes', ['current_password' => 'wrong', 'code' => $codes[0]])->assertUnprocessable();
+        $new = $this->postJson('/api/v1/me/mfa/recovery-codes', [
+            'current_password' => self::PASSWORD, 'code' => $codes[0],
+        ])->assertOk()->json('data.recovery_codes');
+        $this->assertCount(8, $new);
+        $this->assertSame(Totp::hashes($new), $user->fresh()->mfa_recovery_hashes);
+        $this->postJson('/api/v1/me/mfa/disable', ['current_password' => self::PASSWORD, 'code' => $codes[1]])->assertUnprocessable();
+        $this->postJson('/api/v1/me/mfa/disable', ['current_password' => self::PASSWORD, 'code' => $new[0]])->assertOk();
+        $this->assertNull($user->fresh()->mfa_secret);
+        $this->assertNull($user->fresh()->mfa_recovery_hashes);
+        $this->postJson('/api/v1/auth/logout')->assertOk();
+        $this->postJson('/api/v1/auth/login', ['phone' => $user->phone, 'password' => self::PASSWORD])->assertOk();
+        $this->assertAuthenticatedAs($user);
+    }
+
+    public function test_pending_challenge_and_enrollment_expire(): void
+    {
+        $user = $this->user('+6286100000010');
+        $secret = Totp::secret();
+        $user->forceFill(['mfa_secret' => $secret])->save();
+        $this->postJson('/api/v1/auth/login', ['phone' => $user->phone, 'password' => self::PASSWORD])->assertStatus(202);
+        $this->travel(6)->minutes();
+        $this->postJson('/api/v1/auth/mfa/verify', ['code' => Totp::codeAt($secret, intdiv(now()->timestamp, 30))])->assertUnauthorized();
+        $this->assertGuest();
+        $other = $this->user('+6286100000011');
+        $this->signedIn($other);
+        $this->postJson('/api/v1/me/mfa/enroll', ['current_password' => self::PASSWORD])->assertOk();
+        $pending = Crypt::decryptString(session('mfa_enrollment.secret'));
+        $this->travel(11)->minutes();
+        $this->postJson('/api/v1/me/mfa/confirm', ['code' => Totp::codeAt($pending, intdiv(now()->timestamp, 30))])->assertConflict();
+        $this->assertNull($other->fresh()->mfa_secret);
+        $this->travelBack();
+    }
+
+    public function test_operator_must_confirm_manual_assistance(): void
+    {
+        $user = $this->user('+6286100000012', false);
+        $this->artisan('madn:identity-assist', [
+            'user' => $user->id, 'purpose' => 'verify-phone', '--case' => 'QA-DECLINED',
+        ])->expectsConfirmation('Verified account identity and phone possession out of band, and authorized this exact purpose?', 'no')
+            ->assertFailed();
+        $this->assertDatabaseMissing('identity_assists', ['user_id' => $user->id]);
     }
 
     private function signedIn(User $user, bool $mfa = false): void

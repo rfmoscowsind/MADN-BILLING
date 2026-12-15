@@ -36,3 +36,12 @@ footer { margin-top: 30px; }
 .account-id { overflow-wrap: anywhere; font-family: monospace; font-size: 13px; }
 .organization-list { padding-left: 20px; }
 .organization-list li { padding: 8px 0; }
+
+.security-section { margin-top: 24px; padding-top: 18px; border-top: 1px solid #dce2de; }
+.security-section h3 { font-size: 17px; margin: 0 0 6px; }
+.security-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.form-notice { color: #17633e; margin-bottom: 12px; }
+.recovery-panel { margin-top: 14px; padding: 14px; border: 1px solid #dce2de; border-radius: 6px; background: #f7f8f7; font-size: 14px; }
+.recovery-panel ul { padding-left: 20px; margin: 8px 0 12px; }
+.recovery-panel code { overflow-wrap: anywhere; font-size: 13px; }
+.setup-key { display: block; margin: 8px 0; padding: 8px; background: #fff; user-select: all; }
