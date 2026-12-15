@@ -72,3 +72,6 @@ Collector ingestion separate scoped service identity, batch normalized observati
 
 ## M0.2a implemented candidate contract
 [IDENTITY.md](IDENTITY.md) defines the concrete organization-scoped identity routes; this supersedes the proposed generic role and user-role routes above for this slice. TOTP, password recovery, customer-service binding and mobile credentials are not yet implemented. Do not assume the proposed routes are live.
+
+## M0.2b implemented security contract
+See [identity security](IDENTITY-SECURITY.md) and [OpenAPI](../contracts/openapi.yaml). MFA challenge is 202 with no authenticated identity. Reset/phone assistance codes are issued locally only. Existing identity and organization routes enforce phone verification and session version. Remaining planned endpoints are not live.

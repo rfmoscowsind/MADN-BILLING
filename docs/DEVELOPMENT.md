@@ -39,3 +39,5 @@ Source f39d887f835cd7f6b25acf97c0adfe1b5a56e0df plus the generated composer.lock
 For identity testing use the isolated database and run migrations first. Use the database session driver (local dev and future HTTPS production); production cookie security must be enabled explicitly. Do not create demo owners in real data. See [identity bootstrap and scope](IDENTITY.md).
 
 M0.2a QA results and known limits: [IDENTITY.md](IDENTITY.md#qa-evidence-2026-12-15). Use the checked-in lockfiles; no dependency changes in this slice.
+
+M0.2b: [identity security and operator assistance](IDENTITY-SECURITY.md). Registration is disabled by default; synthetic tests enable it explicitly. No production registration before manual verification and contested-number support procedures are approved.
