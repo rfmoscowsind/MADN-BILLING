@@ -41,3 +41,5 @@ For identity testing use the isolated database and run migrations first. Use the
 M0.2a QA results and known limits: [IDENTITY.md](IDENTITY.md#qa-evidence-2026-12-15). Use the checked-in lockfiles; no dependency changes in this slice.
 
 M0.2b: [identity security and operator assistance](IDENTITY-SECURITY.md). Registration is disabled by default; synthetic tests enable it explicitly. No production registration before manual verification and contested-number support procedures are approved.
+
+M1.1a: [customer accounts and service locations](CUSTOMERS.md). Apply the new migrations only to authorized local QA databases. Do not enable billing or network provisioning based on directory creation.

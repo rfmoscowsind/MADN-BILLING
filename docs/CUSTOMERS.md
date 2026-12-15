@@ -13,3 +13,6 @@ All routes under /api/v1/organizations/{organization}; cookie+CSRF session. List
 UI uses live APIs for search/filter, pagination, creation/editing, selected customer and location list/creation/edit. Manual creation does not auto-retry a timed-out request; check the directory before retrying. Durable idempotency for imports/orders/payment is not implemented by this slice. No production exposure.
 
 Next M1.1b: versioned product catalog, pending installation subscriptions and order workflow. Keep customer/account and portal identity separate. Formal browser E2E, larger directory search performance, broader permission scopes and operator procedures remain release gates.
+
+## QA evidence — 2026-12-16
+M0.2c commit a03f6db: 21 tests/228 assertions, Pint 33 files, Vue typecheck/build PASS. M1.1a commit 4d87d85: migration on local synthetic PostgreSQL 17.12, PHP syntax, PHPUnit 25 tests/300 assertions PASS. One single-quote style issue fixed in 858bc0b; Pint 36 files and Vue typecheck/build then PASS. No new dependencies, no GitHub Actions, no live data/network changes. Browser interaction and responsive layout not verified (no browser installed in QA LXC). Previous M0.2b separate HTTP smoke blocker remains; no production readiness assertion.
