@@ -47,7 +47,7 @@ final class CustomerTest extends TestCase
         $this->assertNotSame($one, $two);
         $this->getJson("$base/$customer/locations")->assertOk()->assertJsonCount(2, 'data.data');
         $this->getJson("$base/$residential/locations")->assertOk()->assertJsonCount(0, 'data.data');
-        $this->getJson("/api/v1/me")->assertOk()->assertJsonPath('data.id', $owner->id);
+        $this->getJson('/api/v1/me')->assertOk()->assertJsonPath('data.id', $owner->id);
         $this->assertDatabaseCount('users', 1);
         $this->assertDatabaseHas('audit_events', ['organization_id' => $org, 'event' => 'customer.created', 'subject_id' => $customer]);
         $this->assertDatabaseHas('audit_events', ['organization_id' => $org, 'event' => 'location.created', 'subject_id' => $one]);
