@@ -70,11 +70,9 @@ final class AuthController
     {
         abort_unless(config('session.driver') === 'database', 503, 'Session inventory unavailable.');
 
-        $rows = DB::table('sessions')->where('user_id', $request->user()->id)
-            ->where('last_activity', '>=', now()->subMinutes((int) config('session.lifetime'))->timestamp)
-            ->orderByDesc('last_activity')->limit(100)->get(['id', 'last_activity'])
+        $rows = $this->activeSessions($request)
             ->map(fn ($row) => [
-                'id' => $row->id,
+                'id' => hash('sha256', $row->id),
                 'last_activity' => $row->last_activity,
                 'current' => $row->id === $request->session()->getId(),
             ]);
@@ -85,15 +83,25 @@ final class AuthController
     public function revokeSession(Request $request, string $session): JsonResponse
     {
         abort_unless(config('session.driver') === 'database', 503, 'Session inventory unavailable.');
-        abort_if($session === $request->session()->getId(), 409, 'Use logout for the current session.');
+        abort_unless(preg_match('/^[a-f0-9]{64}$/D', $session), 404);
+        abort_if(hash_equals(hash('sha256', $request->session()->getId()), $session), 409, 'Use logout for the current session.');
 
         DB::transaction(function () use ($request, $session): void {
-            $deleted = DB::table('sessions')->where('id', $session)->where('user_id', $request->user()->id)->delete();
+            $target = $this->activeSessions($request)->first(fn ($row) => hash_equals(hash('sha256', $row->id), $session));
+            abort_unless($target, 404);
+            $deleted = DB::table('sessions')->where('id', $target->id)->where('user_id', $request->user()->id)->delete();
             abort_unless($deleted, 404);
             Audit::record('identity.session_revoked', $request->user()->id);
         });
 
         return response()->json(['data' => null]);
+    }
+
+    private function activeSessions(Request $request)
+    {
+        return DB::table('sessions')->where('user_id', $request->user()->id)
+            ->where('last_activity', '>=', now()->subMinutes((int) config('session.lifetime'))->timestamp)
+            ->orderByDesc('last_activity')->orderBy('id')->limit(100)->get(['id', 'last_activity']);
     }
 
     private function identityResponse(Request $request, int $status = 200): JsonResponse

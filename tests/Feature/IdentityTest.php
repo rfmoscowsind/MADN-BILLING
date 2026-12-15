@@ -131,8 +131,13 @@ final class IdentityTest extends TestCase
         foreach (['owned-session' => $user->id, 'foreign-session' => $other->id] as $id => $userId) {
             DB::table('sessions')->insert(['id' => $id, 'user_id' => $userId, 'payload' => '', 'last_activity' => now()->timestamp]);
         }
-        $this->deleteJson('/api/v1/me/sessions/foreign-session')->assertNotFound();
-        $this->deleteJson('/api/v1/me/sessions/owned-session')->assertOk();
+        $this->getJson('/api/v1/me/sessions')->assertOk()
+            ->assertJsonFragment(['id' => hash('sha256', 'owned-session')])
+            ->assertJsonMissing(['id' => 'owned-session'])
+            ->assertJsonMissing(['id' => hash('sha256', 'foreign-session')]);
+        $this->deleteJson('/api/v1/me/sessions/owned-session')->assertNotFound();
+        $this->deleteJson('/api/v1/me/sessions/'.hash('sha256', 'foreign-session'))->assertNotFound();
+        $this->deleteJson('/api/v1/me/sessions/'.hash('sha256', 'owned-session'))->assertOk();
         $this->assertDatabaseMissing('sessions', ['id' => 'owned-session']);
         $this->assertDatabaseHas('sessions', ['id' => 'foreign-session']);
     }
@@ -150,6 +155,15 @@ final class IdentityTest extends TestCase
         $user = User::where('phone', '+6281313131313')->firstOrFail();
         $this->assertDatabaseHas('organization_memberships', ['user_id' => $user->id, 'is_owner' => true]);
         $this->artisan('madn:bootstrap-owner')->assertFailed();
+    }
+
+    public function test_login_is_rate_limited(): void
+    {
+        for ($i = 0; $i < 5; $i++) {
+            $this->postJson('/api/v1/auth/login', ['phone' => '081414141414', 'password' => 'wrong'])->assertUnprocessable();
+        }
+
+        $this->postJson('/api/v1/auth/login', ['phone' => '+6281414141414', 'password' => 'wrong'])->assertTooManyRequests();
     }
 
     private function user(string $phone): User

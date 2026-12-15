@@ -10,7 +10,7 @@ GET / supplies CSRF meta token; send X-CSRF-TOKEN on mutating requests, use upda
 - POST /api/v1/auth/register: name, phone, optional email, password, password_confirmation.
 - POST /api/v1/auth/login: phone, password.
 - GET /api/v1/me: self identity and current memberships/permissions.
-- POST /api/v1/auth/logout; GET /api/v1/me/sessions; DELETE /api/v1/me/sessions/{session} (other own session only, database driver).
+- POST /api/v1/auth/logout; GET /api/v1/me/sessions; DELETE /api/v1/me/sessions/{session} (other own active session only, database driver; id is a SHA-256 reference, never the raw session token; at most 100 most recent active sessions).
 - GET /api/v1/organizations/{id}: organization.read.
 - GET /api/v1/organizations/{id}/roles: roles.read; POST same path, PATCH/DELETE /roles/{role}: owner only. POST/PATCH require name and permissions array. Permissions limited to organization.read, roles.read, members.read, audit.read (only implemented capabilities).
 - GET /api/v1/organizations/{id}/members: members.read; POST same path (user_id UUID supplied by user after authorized verification, role_ids array), PUT /members/{membership}/roles (role_ids), DELETE /members/{membership}: owner only. Adds organization membership, **not** a customer-service binding.
