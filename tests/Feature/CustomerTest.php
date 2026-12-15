@@ -27,7 +27,7 @@ final class CustomerTest extends TestCase
         $org = $this->organization($owner);
         $this->signIn($owner);
         $base = "/api/v1/organizations/$org/customers";
-        $payload = ['name' => 'Synthetic business', 'segment' => 'business', 'phone' => '08620000101', 'email' => 'qa@example.test'];
+        $payload = ['name' => 'Synthetic business', 'segment' => 'business', 'phone' => '086200000101', 'email' => 'qa@example.test'];
         $customer = $this->postJson($base, [...$payload, 'user_id' => $owner->id, 'organization_id' => 999])
             ->assertCreated()->assertJsonPath('data.organization_id', $org)
             ->assertJsonPath('data.phone', $owner->phone)->assertJsonMissingPath('data.user_id')->json('data.id');
@@ -37,7 +37,7 @@ final class CustomerTest extends TestCase
             ->assertJsonCount(1, 'data.data')->assertJsonPath('data.data.0.id', $customer);
         $this->getJson($base.'?segment=residential')->assertOk()
             ->assertJsonCount(1, 'data.data')->assertJsonPath('data.data.0.id', $residential);
-        $this->getJson($base.'?q=08620000101')->assertOk()->assertJsonCount(1, 'data.data');
+        $this->getJson($base.'?q=086200000101')->assertOk()->assertJsonCount(1, 'data.data');
         $this->getJson($base.'?q=%25')->assertOk()->assertJsonCount(0, 'data.data');
 
         $one = $this->postJson("$base/$customer/locations", ['label' => 'Office', 'address' => 'Synthetic address one'])
