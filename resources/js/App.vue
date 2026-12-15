@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 
+import IdentityPanel from './IdentityPanel.vue';
+
 type Status = 'checking' | 'ready' | 'unavailable';
 const status = ref<Status>('checking');
 let activeRequest: AbortController | undefined;
@@ -51,13 +53,14 @@ onUnmounted(() => {
         <header class="masthead">
             <span class="brand-mark" aria-hidden="true">M</span>
             <div><strong>MADN</strong><span class="brand-sub">ISP OS</span></div>
-            <span class="stage">M0 · Foundation</span>
+            <span class="stage">M0 · Identity</span>
         </header>
         <section class="intro">
             <p class="eyebrow">MADN ISP OS / System status</p>
-            <h1>Fondasi platform ISP.</h1>
-            <p>Kerangka awal untuk pengelolaan pelanggan, billing, dan jaringan. Modul bisnis belum diaktifkan.</p>
+            <h1>Akses MADN ISP OS.</h1>
+            <p>Masuk atau daftar untuk mengelola identitas. Modul bisnis belum diaktifkan.</p>
         </section>
+        <IdentityPanel />
         <section class="status-panel" aria-labelledby="status-heading">
             <div class="status-row">
                 <div>
