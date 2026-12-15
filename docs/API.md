@@ -1,0 +1,71 @@
+# API contract v1 — implementation blueprint
+
+Proposed routes; not live endpoints. Introduce OpenAPI 3.1 contract for each implemented slice under contracts/ and validate requests/responses against it. Avoid stubs that claim success. Clients share versioned REST; breaking changes require new major version and migration policy. All paths below relative to /api/v1.
+
+## Common behavior
+JSON UTF-8, ISO 8601 timestamps with timezone, IDR integer amounts, opaque IDs. Lists paginate with bounded per_page and explicit filters; stable order. Response {data, meta?}; errors {error:{code,message,fields?,request_id}}. 401 unauthenticated, 403 denied, 404 inaccessible/not found as appropriate, 409 conflict/stale version, 422 validation, 429 throttled, 503 unavailable. Never reveal other customer existence or secrets. Browser secure session cookie + CSRF, mobile revocable scoped bearer credentials (implementation choice pending); MFA challenge for enrolled/enforced users. Authorization at every object query and action, not only route or frontend. Public endpoints rate limited. Mutation idempotency keys scoped to actor/org/action; same key+payload returns prior result, changed payload conflicts. Store request fingerprint and result durably. Asynchronous accepted work returns 202 with operation ID; read operation status, no success until verified. Use version/If-Match or expected_version for conflicting edits.
+
+## Routes by module
+GET list/detail conventions implied for resources below where authorized. POST means action/create, PATCH partial edit; no destructive generic DELETE for paid invoices, active subscriptions or attached assets.
+| Area | Routes (verb/path) | Access / semantics |
+|---|---|---|
+| Auth | POST /auth/register, /auth/login, /auth/mfa/verify, /auth/logout; GET /me, /me/sessions; DELETE /me/sessions/:id | self; admin-assisted recovery via scoped staff action |
+| Admin access | GET/POST /roles; PATCH /roles/:id; POST /users/:id/roles, /users/:id/recovery | granular permission and scope; cannot grant own superior access |
+| Customer | GET/POST /customers; PATCH /customers/:id; GET/POST /customers/:id/locations; GET/POST /locations/:id/subscriptions; POST /customers/:id/portal-bindings | staff scoped; bind existing manual verified |
+| Catalog | GET/POST /products; PATCH /products/:id; GET/POST /products/:id/network-mappings | public published catalog vs staff settings |
+| Order | GET/POST /orders; POST /orders/:id/approve, /orders/:id/cancel; POST /work-orders/:id/complete | check installation payment and actual completion |
+| Billing | GET /invoices, /invoices/:id; POST /subscriptions/:id/billing-policy, /discounts, /holds, /leave, /resume; POST /invoices/:id/adjustments | policy-scoped preview/commit, audit; no silent historical rewrite |
+| Payment | POST /checkouts; GET /checkouts/:id; POST /payments/manual; POST /payments/:id/verify; POST /payments/:id/refunds; GET /payment-exceptions | selected whole invoices, exact total; verify staff only |
+| Gateway | POST /webhooks/tripay | public ingress only with verified provider auth/reference/amount, rate limits; no user-session trust |
+| Finance | GET /reports/billing, /reports/receipts, /reports/outstanding | date/area/method, counts and amounts; finance permission |
+| Network | GET/POST /nas; GET /nas/:id/discovery; GET/POST /network-profiles; POST /network-profiles/:id/adopt; GET /subscriptions/:id/network; POST /subscriptions/:id/network/reconcile | discovery read-only; approved owned writes async; explicit preview |
+| IPAM | GET/POST /ipam/subnets, /ipam/pools; GET /ipam/allocations; POST /subscriptions/:id/ip-reservation | allocator uniqueness, no direct conflicting assignment |
+| Provisioning | GET /operations/:id; POST /operations/:id/retry; GET /network/mismatches | scope, current policy version revalidate; no arbitrary commands |
+| Binding | GET /migration/unbound; POST /migration/imports/preview; POST /migration/imports/:id/commit; POST /bindings/candidates; POST /bindings; POST /bindings/:id/release | explicit evidence and confirmation, no network write |
+| ACS/OLT | GET /acs/devices, /acs/devices/:id; GET /olts, /olts/:id/pons, /pons/:id/onus, /onus/:id/optics | scoped read-only OLT, no authorize/reboot endpoint in MVP |
+| GIS | GET /topology; GET/POST /enclosures, /components, /fiber-segments; GET /enclosures/:id/ports; POST /optical/scenarios, /optical/scenarios/:id/calculate; POST /optical/measurements | validate graph, scenarios isolated |
+| Telemetry | GET /subscriptions/:id/usage, /subscriptions/:id/sessions; GET /devices/:id/metrics; GET /incidents | bounded time range/resolution; status quality |
+| Helpdesk | GET/POST /tickets; GET/POST /tickets/:id/messages; POST /tickets/:id/assign, /transition; POST /attachments | self/staff scope, internal notes permission |
+| Assets | GET/POST /assets; POST /assets/:id/movements; GET/POST /work-orders; POST /work-orders/:id/assign, /complete | validated serial and assignment; authorized evidence |
+| Notifications | GET /me/notifications; POST /me/notifications/:id/read; GET/PATCH /notification-settings; GET/POST /notification-templates; POST /notification-templates/:id/preview, /test-send | template safe variables; authorized test recipient |
+| Portal | GET /me/services, /me/invoices, /me/usage; POST /me/services/:id/booster-orders; PATCH /me/services/:id/dns-profile; POST /me/services/:id/diagnostic-reports | self ownership and product eligibility; use same domain actions as admin |
+| Hotspot | GET /hotspots/:id/products; POST /voucher-orders, /vouchers/redeem, /hotspots/:id/trials | narrow public onboarding; bounded idempotent grant |
+| System | GET/PATCH /settings; GET /audit-events, /health/summary | staff scoped, secrets never returned; public health minimal |
+
+## Representative contracts (synthetic data)
+### Combined checkout
+POST /checkouts, Idempotency-Key required.
+```json
+{"invoice_ids":["inv_demo_1","inv_demo_2"],"method":"VA"}
+```
+Response 201 or 202 depending on gateway creation:
+```json
+{"data":{"id":"chk_demo","status":"awaiting_payment","principal":300000,"fee":4000,"total":304000,"currency":"IDR","expires_at":"2027-01-20T10:00:00+07:00","payment_reference":"DEMO_ONLY"}}
+```
+Fee illustrative, fetched from configured provider. Never trust client amount. Check ownership and outstanding status under locks; handle overlapping attempts and callback races. Verify callback signature according to provider's actual current contract, lookup canonical transaction, ensure reference/currency/amount and status match. Unique provider event/transaction ID, atomically allocate to all selected invoices. Excess/late/conflicting money becomes exception, not invented credit. Manual refund records actual external movement only.
+
+### Billing policy
+POST /subscriptions/:id/billing-policy
+```json
+{"expected_version":3,"cycle":"fixed","anchor_day":20,"resume_policy":"prorata","reason":"demo policy change"}
+```
+Validate mode, dates, product rules; show next period preview before commit. Existing invoices unchanged. Policy version increment; no network state claim.
+
+### Smart binding
+POST /bindings/candidates -> list candidate_id, source, observed_at, evidence, conflict, quality, expiry. POST /bindings with candidate_id, subscription_id, expected_version, explicit confirmation. Recheck current ownership and evidence server-side; stale/conflict -> 409. No IP-only automatic binding; no network write.
+
+### Async provisioning
+```json
+{"data":{"operation_id":"op_demo","status":"pending","desired_version":12}}
+```
+GET /operations/:id returns status pending/running/partial/verified/failed/superseded, per-target applied versions and sanitized error. Payment verification response never implies internet restored. No raw router commands or credentials.
+
+### Telemetry
+```json
+{"data":{"device_id":"onu_demo","status":"unknown","observed_at":"2027-01-20T02:00:00Z","quality":"stale","onu_rx_dbm":null,"olt_rx_dbm":null,"source":"olt"}}
+```
+Null for unsupported/missing. Do not infer optical attenuation unless corresponding directional TX/RX available. UI displays observation age. Bounded ranges and aggregate resolutions.
+
+## Internal events and adapter boundaries
+Core outbox: event_id, org_id, aggregate_type/id, version, event_type, occurred_at, payload, attempts. Events invoice.issued, payment.verified, entitlement.changed, provisioning.verified, binding.confirmed, ticket.message, notification.requested. Minimal payload, no credentials. Consumers durable dedup and replay; transaction creates business state and outbox together.
+Collector ingestion separate scoped service identity, batch normalized observations (source/device/service ref, time, metric, unit, quality, dedup key); no arbitrary mutation endpoint. Use independent telemetry DB/ingest boundary. AAA projection writer scoped to relevant rows, accounting append/reconcile. External adapters return typed failure/unsupported, bounded timeout, verify readback. Reverb channels authorize scope; REST resync, never authoritative event-only state.
