@@ -1,0 +1,37 @@
+# Local development — M0.1
+
+Prerequisites: PHP 8.4 with PDO PostgreSQL and Laravel extensions, Composer 2, Node 22.12+ (Node 22 current patch), npm, isolated PostgreSQL 17. Do not connect to production or legacy data. Laravel 13 is the selected framework; see https://laravel.com/docs/13.x/releases. Vue 3, Vite 8, TypeScript. The upstream Laravel skeleton files come from laravel/laravel revision 9a374465724e2e6d2d6c93ed4a607748dedafc89; see THIRD_PARTY_NOTICES.md.
+
+Create two empty databases and dedicated roles using your local PostgreSQL administration tool: madn_dev and madn_test. Give each role access only to its own database. Configure local credentials in .env (gitignored), not source. For local tests supply DB_USERNAME and DB_PASSWORD for the test role via shell environment. Do not run test or migration commands against production.
+
+```sh
+cp .env.example .env
+# Set local DB credentials in .env
+composer install
+php artisan key:generate
+php artisan migrate
+npm ci
+npm run typecheck
+npm run build
+php artisan serve --host=127.0.0.1
+```
+
+Open http://127.0.0.1:8000. For HMR run npm run dev in another terminal. GET /up is framework liveness; GET /api/v1/health checks ability to query the core schema (not overall ISP readiness).
+
+## Tests
+Set the dedicated test role credentials, then run:
+```sh
+# DB_USERNAME and DB_PASSWORD must identify the isolated test role.
+# Use the same test role for both commands.
+DB_DATABASE=madn_test php artisan migrate --env=testing --force
+composer test
+npm run typecheck
+npm run build
+```
+The test configuration forces the database name madn_test, pgsql and disables DB_URL; the integration test checks the target before inserting and rolls back its transaction. No refresh/reset of a live database. Never load production environment variables for tests.
+
+## Status and limitations
+M0.1 foundation verified in a dedicated unprivileged Debian 13 Proxmox LXC using PHP 8.4.28, Composer 2.8.8, PostgreSQL 17.12, Node 22.24.0 and npm 10.9.9. Use an isolated Proxmox LXC for tests, not GitHub Actions. Commit and use the generated dependency lockfiles; use composer install and npm ci rather than updating dependencies implicitly. No authenticated routes, customer data, payment, Redis/Horizon/Octane runtime, network adapter or deployment yet. The public page only reflects actual readiness and does not display fabricated operational statistics. Public health is minimal, rate limited and not an authenticated monitoring API. Production requires a dedicated web worker/proxy setup and health timeout policy. Laravel's development server is local only.
+
+## LXC QA evidence — 2026-12-15
+Source f39d887f835cd7f6b25acf97c0adfe1b5a56e0df plus the generated composer.lock and package-lock.json: real PostgreSQL migration, PHP syntax checks, PHPUnit 3 tests / 11 assertions, Pint (14 files), Vue typecheck, Vite build, loopback HTTP GET /up and /api/v1/health, built asset links, Composer and npm dependency advisory checks all passed. The test database was synthetic and local to the test container, using a dedicated non-superuser role. No production data or public web exposure. Composer validate reported only missing license metadata; license choice remains with the repository owner. Browser E2E, load testing and production deployment are not covered by this gate.
