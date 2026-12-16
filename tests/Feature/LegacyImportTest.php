@@ -44,7 +44,7 @@ final class LegacyImportTest extends TestCase
         $this->assertDatabaseHas('customer_accounts', ['organization_id' => $org, 'phone' => '+6286200000929']);
         $this->assertDatabaseCount('service_locations', 2);
         $this->assertSame(3, DB::table('subscriptions')->where('status', 'legacy_unbound')->whereNull('activated_at')->count());
-        $this->assertSame(175000, DB::table('invoices')->where('kind', 'legacy_opening')->sum('amount_idr'));
+        $this->assertSame(175000, (int) DB::table('invoices')->where('kind', 'legacy_opening')->sum('amount_idr'));
         $this->assertDatabaseCount('payments', 0);
         $this->assertDatabaseCount('installation_orders', 0);
         $this->assertDatabaseCount('network_intents', 0);
