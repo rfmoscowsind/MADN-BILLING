@@ -69,11 +69,8 @@ final class TriPay
             ->join('invoices as v', function ($join): void {
                 $join->on('v.organization_id', '=', 'i.organization_id')->on('v.id', '=', 'i.invoice_id');
             })
-            ->join('payment_allocations as a', function ($join): void {
-                $join->on('a.organization_id', '=', 'c.organization_id')->on('a.payment_id', '=', 'c.payment_id')->on('a.invoice_id', '=', 'i.invoice_id');
-            })
             ->where('c.organization_id', $organization)->where('v.subscription_id', $subscription)
-            ->whereNotNull('c.payment_id')->where('c.status', 'review_required')->exists();
+            ->where('c.status', 'review_required')->exists();
     }
 
     public static function disputedInvoice(int $organization, string $invoice): bool
@@ -82,11 +79,17 @@ final class TriPay
             ->join('tripay_checkout_items as i', function ($join): void {
                 $join->on('i.organization_id', '=', 'c.organization_id')->on('i.checkout_id', '=', 'c.id');
             })
-            ->join('payment_allocations as a', function ($join): void {
-                $join->on('a.organization_id', '=', 'c.organization_id')->on('a.payment_id', '=', 'c.payment_id')->on('a.invoice_id', '=', 'i.invoice_id');
-            })
             ->where('c.organization_id', $organization)->where('i.invoice_id', $invoice)
-            ->whereNotNull('c.payment_id')->where('c.status', 'review_required')->exists();
+            ->where('c.status', 'review_required')
+            ->where(function ($query): void {
+                $query->whereNotNull('c.payment_id')->orWhereNull('c.review_reason')
+                    ->orWhere('c.review_reason', '!=', 'create_outcome_unknown');
+            })->exists();
+    }
+
+    public static function reversalConcern(?string $reason): bool
+    {
+        return in_array($reason, ['provider_reversal', 'provider_reversal_signed'], true);
     }
 
     public static function matches(object $checkout, array $data, string $reference): bool

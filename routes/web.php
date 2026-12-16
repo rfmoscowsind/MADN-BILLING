@@ -102,7 +102,6 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::get('/payments/tripay', [TriPayController::class, 'index']);
             Route::post('/payments/tripay', [TriPayController::class, 'store']);
             Route::post('/payments/tripay/{checkout}/refresh', [TriPayController::class, 'refresh'])->whereUuid('checkout');
-            Route::post('/payments/tripay/{checkout}/abandon', [TriPayController::class, 'abandon'])->whereUuid('checkout');
             Route::get('/payments', [BillingController::class, 'payments']);
             Route::post('/payments/verify', [BillingController::class, 'verify']);
             Route::get('/finance/summary', [BillingController::class, 'summary']);
