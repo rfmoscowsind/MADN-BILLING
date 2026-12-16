@@ -49,10 +49,10 @@ final class RecurringBilling
     {
         $today = CarbonImmutable::now('Asia/Jakarta')->startOfDay();
         $ids = DB::table('billing_accounts')->where('organization_id', $organization)
-            ->where('next_cycle_month', '<=', $today->addMonthNoOverflow()->startOfMonth()->toDateString())
-            ->orderBy('next_cycle_month')->orderBy('subscription_id')->limit($limit)->pluck('subscription_id');
+            ->select('subscription_id')->lazyById($limit, 'subscription_id');
         $counts = ['issued' => 0, 'zero_cycles' => 0, 'holds_requested' => 0, 'blocked' => 0];
-        foreach ($ids as $id) {
+        foreach ($ids as $record) {
+            $id = $record->subscription_id;
             DB::transaction(function () use ($organization, $id, $today, &$counts): void {
                 DB::table('organizations')->where('id', $organization)->lockForUpdate()->first();
                 $sub = DB::table('subscriptions')->where('organization_id', $organization)->where('id', $id)->lockForUpdate()->first();

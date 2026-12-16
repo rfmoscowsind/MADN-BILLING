@@ -23,7 +23,6 @@ Artisan::command('network:sync {organization} {--limit=20}', function (): int {
     }
 });
 
-
 Artisan::command('billing:run {organization} {--limit=100}', function (): int {
     $organization = (int) $this->argument('organization');
     $limit = (int) $this->option('limit');

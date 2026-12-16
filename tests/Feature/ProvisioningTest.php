@@ -2,9 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Domain\Billing\RecurringBilling;
 use App\Domain\Network\Provisioning;
 use App\Domain\Network\RadiusProjection;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -26,12 +28,14 @@ final class ProvisioningTest extends TestCase
         $this->assertSame('madn_aaa_test', DB::connection('aaa')->getDatabaseName());
         Http::preventStrayRequests();
         DB::connection('aaa')->table('radgroupreply')->insert([
-            'groupname' => 'existing-qa-group', 'attribute' => 'Mikrotik-Rate-Limit', 'op' => ':=', 'value' => '5M/10M',
+            ['groupname' => 'existing-qa-group', 'attribute' => 'Mikrotik-Rate-Limit', 'op' => ':=', 'value' => '5M/10M'],
+            ['groupname' => 'restricted-qa-group', 'attribute' => 'Mikrotik-Rate-Limit', 'op' => ':=', 'value' => '64k/64k'],
         ]);
     }
 
     public function test_worker_applies_disabled_dual_projection_then_requires_real_session_readback(): void
     {
+        $this->travelTo(CarbonImmutable::parse('2027-01-15 10:00:00', 'Asia/Jakarta'));
         $owner = $this->user('+6286200000801');
         $org = $this->organization($owner);
         $this->signIn($owner);
@@ -48,7 +52,8 @@ final class ProvisioningTest extends TestCase
         $path = "$base/network/intents/$id";
         $this->postJson("$path/queue", ['expected_version' => 1])->assertStatus(503);
         config(['network.enabled' => true, 'network.organization_id' => $org, 'network.targets' => [
-            $network['nas_id'] => ['url' => 'https://nas.qa.test', 'username' => 'qa', 'password' => 'synthetic'],
+            $network['nas_id'] => ['url' => 'https://nas.qa.test', 'username' => 'qa', 'password' => 'synthetic',
+                'restricted_local_profile' => 'restricted-qa-profile', 'restricted_radius_group' => 'restricted-qa-group'],
         ]]);
         $secret = null;
         $online = false;
@@ -57,11 +62,16 @@ final class ProvisioningTest extends TestCase
             $path = parse_url($request->url(), PHP_URL_PATH);
             if ($request->method() === 'GET') {
                 return Http::response(match ($path) {
-                    '/rest/ppp/profile' => [['name' => 'existing-qa-profile']],
+                    '/rest/ppp/profile' => [['name' => str_contains($request->url(), 'restricted-qa-profile') ? 'restricted-qa-profile' : 'existing-qa-profile']],
                     '/rest/ppp/secret' => $secret ? [$secret] : [],
                     '/rest/ppp/active' => $online ? [['.id' => '*B', 'name' => 'qa-worker', 'address' => '192.168.100.5', 'service' => 'pppoe']] : [],
                     default => throw new RuntimeException('Unexpected test route '.$path),
                 });
+            }
+            if ($request->method() === 'DELETE') {
+                $online = false;
+
+                return Http::response([], 200);
             }
             if ($failWrite) {
                 return Http::response([], 500);
@@ -98,6 +108,40 @@ final class ProvisioningTest extends TestCase
         $this->assertSame(1, $worker->sync($org)['activated']);
         $this->assertDatabaseHas('subscriptions', ['id' => $sub, 'status' => 'active', 'activation_intent_id' => $id]);
         $this->assertSame(0, $worker->sync($org)['activated']);
+        $billing = new RecurringBilling;
+        $this->assertSame(1, $billing->run($org)['issued']);
+        $invoice = DB::table('invoices')->where('subscription_id', $sub)->where('kind', 'recurring')->first();
+        $this->assertSame('2027-01-10', $invoice->period_start);
+        $this->assertSame('2027-02-10', $invoice->period_end);
+        $this->assertSame('2027-01-15', $invoice->due_on);
+        $this->assertSame('2027-01-19', $invoice->isolation_eligible_on);
+        $this->assertSame(125806, $invoice->amount_idr);
+        $this->assertSame(0, $billing->run($org)['issued']);
+        $this->travelTo(CarbonImmutable::parse('2027-01-18 23:59:00', 'Asia/Jakarta'));
+        $this->assertSame(0, $billing->run($org)['holds_requested']);
+        $this->travelTo(CarbonImmutable::parse('2027-01-19 00:00:00', 'Asia/Jakarta'));
+        $this->assertSame(1, $billing->run($org)['holds_requested']);
+        $this->assertSame(0, $billing->run($org)['holds_requested']);
+        $this->assertDatabaseHas('network_intents', ['id' => $id, 'desired_state' => 'restricted', 'applied_state' => 'enabled']);
+        $cuti = $this->postJson("$base/subscriptions/$sub/holds", ['kind' => 'cuti', 'reason' => 'Approved leave'])->assertCreated()->json('data.id');
+        $this->assertSame(1, $worker->sync($org)['applied']);
+        $this->assertSame('restricted-qa-profile', $secret['profile']);
+        $this->assertDatabaseHas('billing_pauses', ['subscription_id' => $sub, 'start_on' => '2027-01-19', 'end_on' => null]);
+        $this->assertDatabaseHas('billing_review_items', ['invoice_id' => $invoice->id, 'reason' => 'prepaid_period_interrupted']);
+        $this->postJson("$base/payments/verify", [
+            'request_id' => (string) Str::uuid(), 'invoice_ids' => [$invoice->id], 'method' => 'cash',
+            'reference' => 'QA-RECURRING', 'amount_idr' => $invoice->amount_idr, 'confirmed' => true,
+        ])->assertCreated();
+        $this->assertSame(1, DB::table('service_holds')->where('subscription_id', $sub)->whereNull('released_at')->count());
+        $this->assertDatabaseHas('service_holds', ['id' => $cuti, 'released_at' => null]);
+        $this->assertDatabaseHas('network_intents', ['id' => $id, 'desired_state' => 'restricted']);
+        $this->travelTo(CarbonImmutable::parse('2027-01-21 10:00:00', 'Asia/Jakarta'));
+        $this->postJson("$base/subscriptions/$sub/holds/$cuti/release", ['reason' => 'Leave ended'])->assertOk();
+        $this->assertSame(1, $worker->sync($org)['applied']);
+        $this->assertDatabaseHas('billing_pauses', ['subscription_id' => $sub, 'end_on' => '2027-01-21']);
+        $this->assertDatabaseHas('network_intents', ['id' => $id, 'applied_state' => 'enabled']);
+        $this->assertSame(1, $billing->run($org)['blocked']);
+        $this->assertDatabaseCount('invoices', 1);
         $this->travelBack();
     }
 
