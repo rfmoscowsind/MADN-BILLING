@@ -248,7 +248,7 @@ final class NetworkPlanController
             $query->update(['reviewed_by' => $request->user()->id, 'review_note' => $input['note'], 'reviewed_at' => now()]);
             Audit::record('migration.snapshot_reviewed', $request->user()->id, $organization, $batch, ['binding' => false]);
 
-            return $query->first();
+            return $this->table($organization, 'migration_batches')->where('id', $batch)->first();
         });
 
         return response()->json(['data' => $this->batchData($row)]);
