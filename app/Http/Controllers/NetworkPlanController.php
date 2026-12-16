@@ -176,6 +176,11 @@ final class NetworkPlanController
         $reservations = $this->table($organization, 'network_intents')->whereIn('ip_address', array_column($input['observations'], 'ip_address'))->get()
             ->keyBy(fn ($intent) => $intent->domain_id.':'.$intent->ip_address);
         $namesCount = array_count_values($names);
+        $addressKeys = [];
+        foreach ($input['observations'] as $i => $observation) {
+            $addressKeys[] = $nas[$nasIds[$i]]->domain_id.':'.$observation['ip_address'];
+        }
+        $addressCounts = array_count_values($addressKeys);
         $rows = [];
         $now = now();
         foreach ($input['observations'] as $i => $observation) {
@@ -185,7 +190,7 @@ final class NetworkPlanController
             $age = $now->timestamp - strtotime($observation['observed_at']);
             $status = match (true) {
                 $age < 0 || $age > 900 => 'stale',
-                $namesCount[$observation['pppoe_username']] > 1 => 'conflict',
+                $namesCount[$observation['pppoe_username']] > 1 || $addressCounts[$addressKeys[$i]] > 1 => 'conflict',
                 $known && ($known->nas_id !== $device->id || $known->ip_address !== $observation['ip_address']) => 'conflict',
                 $reserved && (! $known || $reserved->id !== $known->id) => 'conflict',
                 $known !== null => 'candidate',

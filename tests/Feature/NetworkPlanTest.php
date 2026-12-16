@@ -62,14 +62,16 @@ final class NetworkPlanTest extends TestCase
 
         $observations = [
             ['nas_id' => $network['nas_id'], 'pppoe_username' => 'qa-new', 'ip_address' => '192.168.100.5', 'observed_at' => now()->subMinute()->format('Y-m-d\TH:i:sP')],
-            ['nas_id' => $network['nas_id'], 'pppoe_username' => 'other-name', 'ip_address' => '192.168.100.5', 'observed_at' => now()->subMinute()->format('Y-m-d\TH:i:sP')],
+            ['nas_id' => $network['nas_id'], 'pppoe_username' => 'other-name', 'ip_address' => '192.168.100.6', 'observed_at' => now()->subMinute()->format('Y-m-d\TH:i:sP')],
+            ['nas_id' => $network['nas_id'], 'pppoe_username' => 'duplicate-ip', 'ip_address' => '192.168.100.6', 'observed_at' => now()->subMinute()->format('Y-m-d\TH:i:sP')],
             ['nas_id' => $network['nas_id'], 'pppoe_username' => 'unmapped', 'ip_address' => '192.168.100.7', 'observed_at' => now()->subMinute()->format('Y-m-d\TH:i:sP')],
             ['nas_id' => $network['nas_id'], 'pppoe_username' => 'old', 'ip_address' => '192.168.100.8', 'observed_at' => now()->subHour()->format('Y-m-d\TH:i:sP')],
         ];
         $this->postJson("$base/network/migration-preview", ['observations' => $observations])->assertOk()
             ->assertJsonPath('data.preview_only', true)->assertJsonPath('data.rows.0.status', 'candidate')
             ->assertJsonPath('data.rows.0.candidate_intent_id', $id)->assertJsonPath('data.rows.1.status', 'conflict')
-            ->assertJsonPath('data.rows.2.status', 'unbound')->assertJsonPath('data.rows.3.status', 'stale');
+            ->assertJsonPath('data.rows.2.status', 'conflict')->assertJsonPath('data.rows.3.status', 'unbound')
+            ->assertJsonPath('data.rows.4.status', 'stale');
         $this->assertDatabaseCount('network_intents', 1);
     }
 
@@ -100,6 +102,34 @@ final class NetworkPlanTest extends TestCase
         $this->signIn($reader);
         $this->getJson("$base/pools")->assertOk();
         $this->postJson("$base/domains", ['name' => 'Denied'])->assertForbidden();
+    }
+
+    public function test_before_install_fee_requires_actual_verified_allocation_before_planning(): void
+    {
+        $owner = $this->user('+6286200000505');
+        $org = $this->organization($owner);
+        $this->signIn($owner);
+        $base = "/api/v1/organizations/$org";
+        [$sub, $product] = $this->subscriptionFixture($base);
+        $network = $this->networkFixture($base, $product);
+        $path = "$base/subscriptions/$sub/network-intent";
+        $plan = [...$network, 'ip_address' => '192.168.100.9', 'pppoe_username' => 'qa-paid'];
+        $order = $this->postJson("$base/subscriptions/$sub/installation-order", [
+            'installation_fee_idr' => 100000, 'installation_timing' => 'before_install',
+        ])->assertCreated()->json('data.id');
+        $this->postJson("$base/installation-orders/$order/approve", ['expected_version' => 1])->assertOk();
+        $this->postJson($path, $plan)->assertConflict();
+        $invoice = $this->postJson("$base/installation-orders/$order/invoice", [
+            'due_on' => now('Asia/Jakarta')->toDateString(),
+        ])->assertCreated()->json('data.id');
+        $this->postJson($path, $plan)->assertConflict();
+        $this->postJson("$base/payments/verify", [
+            'request_id' => (string) Str::uuid(), 'invoice_ids' => [$invoice], 'method' => 'cash',
+            'reference' => 'QA-NETWORK-PAID', 'amount_idr' => 100000, 'confirmed' => true,
+        ])->assertCreated();
+        $this->postJson($path, $plan)->assertCreated()->assertJsonPath('data.desired_state', 'disabled');
+        $this->assertSame(2, DB::table('provisioning_outbox')->where('status', 'blocked')->count());
+        $this->assertDatabaseHas('subscriptions', ['id' => $sub, 'activated_at' => null, 'status' => 'pending_installation']);
     }
 
     private function networkFixture(string $base, string $product): array
