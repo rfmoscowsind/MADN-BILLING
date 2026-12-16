@@ -9,6 +9,7 @@ use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\IdentitySecurityController;
 use App\Http\Controllers\InstallationOrderController;
 use App\Http\Controllers\InvoiceAdjustmentController;
+use App\Http\Controllers\LegacyImportController;
 use App\Http\Controllers\NetworkPlanController;
 use App\Http\Controllers\ObservedBindingController;
 use App\Http\Controllers\OrganizationController;
@@ -114,6 +115,10 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::post('/network/bindings/discover', [ObservedBindingController::class, 'discover']);
             Route::post('/network/bindings', [ObservedBindingController::class, 'bind']);
             Route::post('/network/bindings/{binding}/release', [ObservedBindingController::class, 'release'])->whereUuid('binding');
+            Route::get('/migration/imports', [LegacyImportController::class, 'index']);
+            Route::post('/migration/imports', [LegacyImportController::class, 'stage']);
+            Route::get('/migration/imports/{batch}', [LegacyImportController::class, 'show'])->whereUuid('batch');
+            Route::post('/migration/imports/{batch}/commit', [LegacyImportController::class, 'commit'])->whereUuid('batch');
             Route::get('/network/migration-batches', [NetworkPlanController::class, 'batches']);
             Route::post('/network/migration-batches', [NetworkPlanController::class, 'saveBatch']);
             Route::post('/network/migration-batches/{batch}/review', [NetworkPlanController::class, 'reviewBatch'])->whereUuid('batch');

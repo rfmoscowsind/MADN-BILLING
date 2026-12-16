@@ -1,0 +1,298 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Domain\Identity\Audit;
+use App\Domain\Identity\OrganizationAccess as Access;
+use App\Domain\Identity\Registration;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+final class LegacyImportController
+{
+    public function index(Request $request, int $organization): JsonResponse
+    {
+        $this->authorize($request, $organization);
+        $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:100000']]);
+
+        return response()->json(['data' => $this->imports($organization)->orderByDesc('created_at')->orderBy('id')
+            ->paginate(50, ['id', 'source', 'cutoff_on', 'digest', 'totals', 'created_at', 'committed_at', 'commit_note'])
+            ->through(function ($row) {
+                $row->totals = json_decode($row->totals, true, 512, JSON_THROW_ON_ERROR);
+
+                return $row;
+            })]);
+    }
+
+    public function stage(Request $request, int $organization): JsonResponse
+    {
+        $this->authorize($request, $organization, true);
+        abort_if(strlen($request->getContent()) > 524288, 413);
+        $input = $this->input($request);
+        $totals = $this->totals($input['customers']);
+        abort_unless($totals == $input['expected_totals'], 422, 'Source control totals do not match the supplied rows.');
+        $payload = $input['customers'];
+        $digest = hash('sha256', json_encode([$input['source'], $input['cutoff_on'], $payload], JSON_THROW_ON_ERROR));
+        [$id, $created] = DB::transaction(function () use ($request, $organization, $input, $totals, $payload, $digest): array {
+            $this->lock($organization);
+            $old = $this->imports($organization)->where('request_id', strtolower($input['request_id']))->first();
+            if ($old) {
+                abort_unless($old->digest === $digest, 409);
+
+                return [$old->id, false];
+            }
+            $id = (string) Str::uuid();
+            DB::table('legacy_imports')->insert([
+                'id' => $id, 'organization_id' => $organization, 'request_id' => strtolower($input['request_id']),
+                'source' => $input['source'], 'cutoff_on' => $input['cutoff_on'], 'digest' => $digest,
+                'payload' => json_encode($payload, JSON_THROW_ON_ERROR), 'totals' => json_encode($totals, JSON_THROW_ON_ERROR),
+                'created_by' => $request->user()->id, 'created_at' => now(),
+            ]);
+            Audit::record('legacy.import_staged', $request->user()->id, $organization, $id, $totals);
+
+            return [$id, true];
+        });
+
+        return response()->json(['data' => $this->detail($organization, $id)], $created ? 201 : 200);
+    }
+
+    public function show(Request $request, int $organization, string $batch): JsonResponse
+    {
+        $this->authorize($request, $organization);
+
+        return response()->json(['data' => $this->detail($organization, $batch)]);
+    }
+
+    public function commit(Request $request, int $organization, string $batch): JsonResponse
+    {
+        $this->authorize($request, $organization, true);
+        $input = $request->validate([
+            'expected_digest' => ['required', 'string', 'regex:/^[a-f0-9]{64}$/D'],
+            'note' => ['required', 'string', 'max:500'],
+            'confirmed' => ['required', 'accepted'],
+        ]);
+        DB::transaction(function () use ($request, $organization, $batch, $input): void {
+            $this->lock($organization);
+            $row = $this->imports($organization)->where('id', $batch)->lockForUpdate()->first();
+            abort_unless($row, 404);
+            abort_unless(hash_equals($row->digest, $input['expected_digest']), 409);
+            if ($row->committed_at) {
+                abort_unless($row->commit_note === $input['note'], 409);
+
+                return;
+            }
+            $customers = json_decode($row->payload, true, 512, JSON_THROW_ON_ERROR);
+            abort_unless($this->conflicts($organization, $row->source, $customers) === [], 409, 'Recheck import conflicts before commit.');
+            $now = now();
+            foreach ($customers as $customer) {
+                $customerId = $this->key($row, 'customer', $customer['legacy_id']);
+                DB::table('customer_accounts')->insert([
+                    'id' => $customerId, 'organization_id' => $organization, 'name' => $customer['name'], 'segment' => $customer['segment'],
+                    'phone' => $customer['phone'], 'email' => $customer['email'], 'created_at' => $now, 'updated_at' => $now,
+                ]);
+                foreach ($customer['locations'] as $location) {
+                    $locationId = $this->key($row, 'location', $location['legacy_id']);
+                    DB::table('service_locations')->insert([
+                        'id' => $locationId, 'organization_id' => $organization, 'customer_id' => $customerId,
+                        'label' => $location['label'], 'address' => $location['address'], 'created_at' => $now, 'updated_at' => $now,
+                    ]);
+                    foreach ($location['services'] as $service) {
+                        $subscriptionId = $this->key($row, 'subscription', $service['legacy_id']);
+                        DB::table('subscriptions')->insert([
+                            'id' => $subscriptionId, 'organization_id' => $organization, 'customer_id' => $customerId, 'location_id' => $locationId,
+                            'product_id' => $service['product_id'], 'product_revision' => $service['product_revision'],
+                            'request_id' => $subscriptionId, 'status' => 'legacy_unbound', 'created_at' => $now, 'updated_at' => $now,
+                        ]);
+                        foreach ($service['open_items'] as $item) {
+                            $invoiceId = $this->key($row, 'invoice', $item['legacy_id']);
+                            DB::table('invoices')->insert([
+                                'id' => $invoiceId, 'organization_id' => $organization, 'subscription_id' => $subscriptionId,
+                                'kind' => 'legacy_opening', 'amount_idr' => $item['outstanding_idr'],
+                                'issued_on' => $item['issued_on'], 'due_on' => $item['due_on'], 'created_at' => $now, 'updated_at' => $now,
+                            ]);
+                        }
+                    }
+                }
+            }
+            $this->imports($organization)->where('id', $batch)->update([
+                'committed_by' => $request->user()->id, 'committed_at' => $now, 'commit_note' => $input['note'],
+            ]);
+            Audit::record('legacy.import_committed', $request->user()->id, $organization, $batch, json_decode($row->totals, true, 512, JSON_THROW_ON_ERROR));
+        });
+
+        return response()->json(['data' => $this->detail($organization, $batch)]);
+    }
+
+    private function input(Request $request): array
+    {
+        $key = ['required', 'string', 'max:120', 'regex:/^[A-Za-z0-9][A-Za-z0-9._:-]*$/D'];
+        $input = $request->validate([
+            'request_id' => ['required', 'uuid'],
+            'source' => ['required', 'string', 'max:80', 'regex:/^[a-z0-9][a-z0-9._-]*$/D'],
+            'cutoff_on' => ['required', 'date_format:Y-m-d'],
+            'expected_totals' => ['required', 'array:customers,locations,services,open_items,opening_idr'],
+            'expected_totals.customers' => ['required', 'integer', 'min:1', 'max:100'],
+            'expected_totals.locations' => ['required', 'integer', 'min:1', 'max:100'],
+            'expected_totals.services' => ['required', 'integer', 'min:1', 'max:100'],
+            'expected_totals.open_items' => ['required', 'integer', 'min:0', 'max:200'],
+            'expected_totals.opening_idr' => ['required', 'integer', 'min:0', 'max:200000000000000'],
+            'customers' => ['required', 'array', 'list', 'min:1', 'max:100'],
+            'customers.*' => ['required', 'array:legacy_id,name,segment,phone,email,locations'],
+            'customers.*.legacy_id' => $key,
+            'customers.*.name' => ['required', 'string', 'max:160'],
+            'customers.*.segment' => ['required', 'in:residential,business'],
+            'customers.*.phone' => ['nullable', 'string', 'max:16'],
+            'customers.*.email' => ['nullable', 'email:rfc', 'max:254'],
+            'customers.*.locations' => ['required', 'array', 'list', 'min:1', 'max:100'],
+            'customers.*.locations.*' => ['required', 'array:legacy_id,label,address,services'],
+            'customers.*.locations.*.legacy_id' => $key,
+            'customers.*.locations.*.label' => ['required', 'string', 'max:100'],
+            'customers.*.locations.*.address' => ['required', 'string', 'max:1000'],
+            'customers.*.locations.*.services' => ['required', 'array', 'list', 'min:1', 'max:100'],
+            'customers.*.locations.*.services.*' => ['required', 'array:legacy_id,product_id,product_revision,open_items'],
+            'customers.*.locations.*.services.*.legacy_id' => $key,
+            'customers.*.locations.*.services.*.product_id' => ['required', 'uuid'],
+            'customers.*.locations.*.services.*.product_revision' => ['required', 'integer', 'min:1', 'max:2147483647'],
+            'customers.*.locations.*.services.*.open_items' => ['present', 'array', 'list', 'max:200'],
+            'customers.*.locations.*.services.*.open_items.*' => ['required', 'array:legacy_id,issued_on,due_on,outstanding_idr'],
+            'customers.*.locations.*.services.*.open_items.*.legacy_id' => $key,
+            'customers.*.locations.*.services.*.open_items.*.issued_on' => ['required', 'date_format:Y-m-d'],
+            'customers.*.locations.*.services.*.open_items.*.due_on' => ['required', 'date_format:Y-m-d'],
+            'customers.*.locations.*.services.*.open_items.*.outstanding_idr' => ['required', 'integer', 'min:1', 'max:1000000000000'],
+        ]);
+        abort_if($input['cutoff_on'] > now('Asia/Jakarta')->toDateString(), 422);
+        foreach ($input['customers'] as &$customer) {
+            $customer['phone'] = Registration::normalizePhone($customer['phone'] ?? null);
+            $customer['email'] = isset($customer['email']) ? strtolower($customer['email']) : null;
+            abort_if($customer['phone'] !== null && ! preg_match('/^\+[1-9][0-9]{7,14}$/D', $customer['phone']), 422);
+            foreach ($customer['locations'] as &$location) {
+                foreach ($location['services'] as &$service) {
+                    $service['product_id'] = strtolower($service['product_id']);
+                    $service['product_revision'] = (int) $service['product_revision'];
+                    foreach ($service['open_items'] as &$item) {
+                        abort_if($item['issued_on'] > $input['cutoff_on'] || $item['due_on'] < $item['issued_on'], 422);
+                        $item['outstanding_idr'] = (int) $item['outstanding_idr'];
+                    }
+                    unset($item);
+                }
+                unset($service);
+            }
+            unset($location);
+        }
+        unset($customer);
+        $input['expected_totals'] = array_map('intval', $input['expected_totals']);
+
+        return $input;
+    }
+
+    private function totals(array $customers): array
+    {
+        $totals = ['customers' => count($customers), 'locations' => 0, 'services' => 0, 'open_items' => 0, 'opening_idr' => 0];
+        foreach ($customers as $customer) {
+            foreach ($customer['locations'] as $location) {
+                $totals['locations']++;
+                foreach ($location['services'] as $service) {
+                    $totals['services']++;
+                    foreach ($service['open_items'] as $item) {
+                        $totals['open_items']++;
+                        $totals['opening_idr'] += $item['outstanding_idr'];
+                    }
+                }
+            }
+        }
+        abort_if($totals['locations'] > 100 || $totals['services'] > 100 || $totals['open_items'] > 200, 422);
+
+        return $totals;
+    }
+
+    private function conflicts(int $organization, string $source, array $customers): array
+    {
+        $keys = ['customer' => [], 'location' => [], 'subscription' => [], 'invoice' => []];
+        $revisions = [];
+        $errors = [];
+        foreach ($customers as $customer) {
+            $keys['customer'][] = $customer['legacy_id'];
+            foreach ($customer['locations'] as $location) {
+                $keys['location'][] = $location['legacy_id'];
+                foreach ($location['services'] as $service) {
+                    $keys['subscription'][] = $service['legacy_id'];
+                    $revisions[$service['product_id'].':'.$service['product_revision']] = [$service['product_id'], $service['product_revision']];
+                    foreach ($service['open_items'] as $item) {
+                        $keys['invoice'][] = $item['legacy_id'];
+                    }
+                }
+            }
+        }
+        foreach ($keys as $kind => $values) {
+            foreach (array_count_values($values) as $key => $count) {
+                if ($count > 1) {
+                    $errors[] = ['kind' => $kind, 'key' => (string) $key, 'reason' => 'duplicate_source_key_in_batch'];
+                }
+            }
+            $existing = DB::table('legacy_import_keys')->where('organization_id', $organization)->where('source', $source)->where('kind', $kind)
+                ->whereIn('external_id', $values)->pluck('external_id');
+            foreach ($existing as $key) {
+                $errors[] = ['kind' => $kind, 'key' => $key, 'reason' => 'already_imported'];
+            }
+        }
+        foreach ($revisions as $key => [$product, $revision]) {
+            if (! DB::table('product_revisions')->where('organization_id', $organization)->where('product_id', $product)->where('revision', $revision)->exists()) {
+                $errors[] = ['kind' => 'product_revision', 'key' => $key, 'reason' => 'mapping_not_found'];
+            }
+        }
+
+        return $errors;
+    }
+
+    private function detail(int $organization, string $id): array
+    {
+        $row = $this->imports($organization)->where('id', $id)->first();
+        abort_unless($row, 404);
+        $customers = json_decode($row->payload, true, 512, JSON_THROW_ON_ERROR);
+
+        return [
+            'id' => $row->id, 'source' => $row->source, 'cutoff_on' => $row->cutoff_on, 'digest' => $row->digest,
+            'totals' => json_decode($row->totals, true, 512, JSON_THROW_ON_ERROR), 'created_at' => $row->created_at,
+            'committed_at' => $row->committed_at, 'commit_note' => $row->commit_note,
+            'conflicts' => $row->committed_at ? [] : $this->conflicts($organization, $row->source, $customers),
+            'mapping' => $row->committed_at ? DB::table('legacy_import_keys')->where('organization_id', $organization)->where('import_id', $id)
+                ->orderBy('kind')->orderBy('external_id')->get(['kind', 'external_id', 'entity_id']) : [],
+        ];
+    }
+
+    private function key(object $row, string $kind, string $externalId): string
+    {
+        $id = (string) Str::uuid();
+        DB::table('legacy_import_keys')->insert([
+            'organization_id' => $row->organization_id, 'import_id' => $row->id, 'source' => $row->source,
+            'kind' => $kind, 'external_id' => $externalId, 'entity_id' => $id,
+        ]);
+
+        return $id;
+    }
+
+    private function imports(int $organization): Builder
+    {
+        return DB::table('legacy_imports')->where('organization_id', $organization);
+    }
+
+    private function lock(int $organization): void
+    {
+        DB::table('organizations')->where('id', $organization)->lockForUpdate()->first();
+    }
+
+    private function authorize(Request $request, int $organization, bool $write = false): void
+    {
+        foreach (['customers.read', 'subscriptions.read', 'catalog.read', 'billing.read', 'network.read'] as $permission) {
+            Access::requirePermission($request->user(), $organization, $permission);
+        }
+        if ($write) {
+            foreach (['customers.manage', 'subscriptions.manage', 'billing.issue', 'network.manage', 'network.review', 'migration.import'] as $permission) {
+                Access::requirePermission($request->user(), $organization, $permission);
+            }
+        }
+    }
+}

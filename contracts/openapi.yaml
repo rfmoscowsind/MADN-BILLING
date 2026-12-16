@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MADN ISP OS API",
-    "version": "0.6.0-alpha.5",
+    "version": "0.6.0-alpha.6",
     "description": "Installation ledger plus M2 planning slice. No production provisioning, actual AAA, automated recurring billing or verified external gateway."
   },
   "servers": [
@@ -915,7 +915,8 @@
                               "network.activate",
                               "billing.holds",
                               "billing.discounts",
-                              "billing.adjust"
+                              "billing.adjust",
+                              "migration.import"
                             ]
                           }
                         }
@@ -11614,6 +11615,528 @@
           }
         }
       }
+    },
+    "/organizations/{organization}/migration/imports": {
+      "get": {
+        "summary": "List scoped legacy import batches",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/LegacyImportRow"
+                          }
+                        },
+                        "current_page": {
+                          "type": "integer"
+                        },
+                        "last_page": {
+                          "type": "integer"
+                        },
+                        "per_page": {
+                          "type": "integer"
+                        },
+                        "total": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "current_page",
+                        "last_page",
+                        "per_page",
+                        "total"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Stage normalized legacy import and reconcile control totals; no customer or ledger writes",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": [],
+            "csrfToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LegacyImportInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Identical replay",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LegacyImportDetail"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Staged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LegacyImportDetail"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload exceeds 512 KiB"
+          },
+          "419": {
+            "description": "CSRF invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{organization}/migration/imports/{batch}": {
+      "get": {
+        "summary": "Read import conflicts and committed source-to-entity mapping",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "batch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Import detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LegacyImportDetail"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{organization}/migration/imports/{batch}/commit": {
+      "post": {
+        "summary": "Explicitly commit reconciled import as legacy-unbound and opening receivables",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "batch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": [],
+            "csrfToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LegacyImportCommit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Committed or identical replay",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LegacyImportDetail"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload exceeds 512 KiB"
+          },
+          "419": {
+            "description": "CSRF invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -11736,7 +12259,8 @@
                       "network.activate",
                       "billing.holds",
                       "billing.discounts",
-                      "billing.adjust"
+                      "billing.adjust",
+                      "migration.import"
                     ]
                   }
                 },
@@ -11839,7 +12363,8 @@
                 "network.activate",
                 "billing.holds",
                 "billing.discounts",
-                "billing.adjust"
+                "billing.adjust",
+                "migration.import"
               ]
             }
           }
@@ -11890,10 +12415,11 @@
                 "network.activate",
                 "billing.holds",
                 "billing.discounts",
-                "billing.adjust"
+                "billing.adjust",
+                "migration.import"
               ]
             },
-            "maxItems": 28,
+            "maxItems": 29,
             "uniqueItems": true
           }
         },
@@ -12794,7 +13320,8 @@
             "enum": [
               "pending_installation",
               "cancelled",
-              "active"
+              "active",
+              "legacy_unbound"
             ]
           },
           "activated_at": {
@@ -13285,7 +13812,8 @@
             "type": "string",
             "enum": [
               "installation",
-              "recurring"
+              "recurring",
+              "legacy_opening"
             ]
           },
           "issued_on": {
@@ -13592,6 +14120,14 @@
           },
           "allocated_refunded_idr": {
             "type": "integer"
+          },
+          "opening_balance_idr": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "new_billed_idr": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
@@ -13610,7 +14146,9 @@
           "customer_paid_idr",
           "credited_idr",
           "net_invoiced_idr",
-          "allocated_refunded_idr"
+          "allocated_refunded_idr",
+          "opening_balance_idr",
+          "new_billed_idr"
         ]
       },
       "RoutingDomainInput": {
@@ -16171,6 +16709,456 @@
         },
         "required": [
           "expected_delta_idr",
+          "note",
+          "confirmed"
+        ]
+      },
+      "LegacyImportInput": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "cutoff_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "expected_totals": {
+            "type": "object",
+            "properties": {
+              "customers": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "locations": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "services": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "open_items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 200
+              },
+              "opening_idr": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 200000000000000
+              }
+            },
+            "required": [
+              "customers",
+              "locations",
+              "services",
+              "open_items",
+              "opening_idr"
+            ]
+          },
+          "customers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "legacy_id": {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                "name": {
+                  "type": "string",
+                  "maxLength": 160
+                },
+                "segment": {
+                  "type": "string",
+                  "enum": [
+                    "residential",
+                    "business"
+                  ]
+                },
+                "phone": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "email": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "email"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "locations": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "legacy_id": {
+                        "type": "string",
+                        "maxLength": 120
+                      },
+                      "label": {
+                        "type": "string",
+                        "maxLength": 100
+                      },
+                      "address": {
+                        "type": "string",
+                        "maxLength": 1000
+                      },
+                      "services": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "legacy_id": {
+                              "type": "string",
+                              "maxLength": 120
+                            },
+                            "product_id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "product_revision": {
+                              "type": "integer",
+                              "minimum": 1
+                            },
+                            "open_items": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "legacy_id": {
+                                    "type": "string",
+                                    "maxLength": 120
+                                  },
+                                  "issued_on": {
+                                    "type": "string",
+                                    "format": "date"
+                                  },
+                                  "due_on": {
+                                    "type": "string",
+                                    "format": "date"
+                                  },
+                                  "outstanding_idr": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 1000000000000
+                                  }
+                                },
+                                "required": [
+                                  "legacy_id",
+                                  "issued_on",
+                                  "due_on",
+                                  "outstanding_idr"
+                                ]
+                              },
+                              "maxItems": 200
+                            }
+                          },
+                          "required": [
+                            "legacy_id",
+                            "product_id",
+                            "product_revision",
+                            "open_items"
+                          ]
+                        },
+                        "minItems": 1,
+                        "maxItems": 100
+                      }
+                    },
+                    "required": [
+                      "legacy_id",
+                      "label",
+                      "address",
+                      "services"
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "legacy_id",
+                "name",
+                "segment",
+                "locations"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "request_id",
+          "source",
+          "cutoff_on",
+          "expected_totals",
+          "customers"
+        ]
+      },
+      "LegacyImportRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "source": {
+            "type": "string"
+          },
+          "cutoff_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "totals": {
+            "type": "object",
+            "properties": {
+              "customers": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "locations": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "services": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "open_items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 200
+              },
+              "opening_idr": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 200000000000000
+              }
+            },
+            "required": [
+              "customers",
+              "locations",
+              "services",
+              "open_items",
+              "opening_idr"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "committed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commit_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "cutoff_on",
+          "digest",
+          "totals",
+          "created_at",
+          "committed_at",
+          "commit_note"
+        ]
+      },
+      "LegacyImportDetail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "source": {
+            "type": "string"
+          },
+          "cutoff_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "totals": {
+            "type": "object",
+            "properties": {
+              "customers": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "locations": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "services": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "open_items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 200
+              },
+              "opening_idr": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 200000000000000
+              }
+            },
+            "required": [
+              "customers",
+              "locations",
+              "services",
+              "open_items",
+              "opening_idr"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "committed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commit_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "key",
+                "reason"
+              ]
+            }
+          },
+          "mapping": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "external_id": {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                "entity_id": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "required": [
+                "kind",
+                "external_id",
+                "entity_id"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "cutoff_on",
+          "digest",
+          "totals",
+          "created_at",
+          "committed_at",
+          "commit_note",
+          "conflicts",
+          "mapping"
+        ]
+      },
+      "LegacyImportCommit": {
+        "type": "object",
+        "properties": {
+          "expected_digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "confirmed": {
+            "const": true
+          }
+        },
+        "required": [
+          "expected_digest",
           "note",
           "confirmed"
         ]

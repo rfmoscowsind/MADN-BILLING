@@ -26,6 +26,10 @@ final class InvoiceSettlement
                 if ((! $before && ! $after) || $order->installation_fee_idr !== $invoice->amount_idr) {
                     return false;
                 }
+            } elseif ($invoice->kind === 'legacy_opening') {
+                if (! in_array($sub->status, ['legacy_unbound', 'active'], true)) {
+                    return false;
+                }
             } elseif ($invoice->kind !== 'recurring' || $sub->status !== 'active') {
                 return false;
             }

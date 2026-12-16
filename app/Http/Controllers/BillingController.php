@@ -230,6 +230,8 @@ final class BillingController
         $row = DB::selectOne(
             'WITH i AS (
                 SELECT COALESCE(SUM(amount_idr), 0) AS invoiced_idr,
+                    COALESCE(SUM(amount_idr) FILTER (WHERE kind = \'legacy_opening\'), 0) AS opening_balance_idr,
+                    COALESCE(SUM(amount_idr) FILTER (WHERE kind <> \'legacy_opening\'), 0) AS new_billed_idr,
                     COALESCE(SUM(credited_idr), 0) AS credited_idr,
                     COALESCE(SUM(net_idr), 0) AS net_invoiced_idr,
                     COALESCE(SUM(net_idr) FILTER (WHERE paid_at IS NULL AND waived_at IS NULL), 0) AS outstanding_idr,
