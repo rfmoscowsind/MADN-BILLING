@@ -35,7 +35,7 @@ final class LegacyImportController
         $totals = $this->totals($input['customers']);
         abort_unless($totals == $input['expected_totals'], 422, 'Source control totals do not match the supplied rows.');
         $payload = $input['customers'];
-        $digest = hash('sha256', json_encode([$input['source'], $input['cutoff_on'], $payload], JSON_THROW_ON_ERROR));
+        $digest = $this->digest($input['source'], $input['cutoff_on'], $payload);
         [$id, $created] = DB::transaction(function () use ($request, $organization, $input, $totals, $payload, $digest): array {
             $this->lock($organization);
             $old = $this->imports($organization)->where('request_id', strtolower($input['request_id']))->first();
@@ -85,6 +85,8 @@ final class LegacyImportController
                 return;
             }
             $customers = json_decode($row->payload, true, 512, JSON_THROW_ON_ERROR);
+            abort_unless(hash_equals($row->digest, $this->digest($row->source, $row->cutoff_on, $customers))
+                && $this->totals($customers) == json_decode($row->totals, true, 512, JSON_THROW_ON_ERROR), 409);
             abort_unless($this->conflicts($organization, $row->source, $customers) === [], 409, 'Recheck import conflicts before commit.');
             $now = now();
             foreach ($customers as $customer) {
@@ -188,6 +190,24 @@ final class LegacyImportController
         return $input;
     }
 
+    private function digest(string $source, string $cutoff, array $customers): string
+    {
+        $sort = function (array $value) use (&$sort): array {
+            if (! array_is_list($value)) {
+                ksort($value);
+            }
+            foreach ($value as &$item) {
+                if (is_array($item)) {
+                    $item = $sort($item);
+                }
+            }
+
+            return $value;
+        };
+
+        return hash('sha256', json_encode([$source, $cutoff, $sort($customers)], JSON_THROW_ON_ERROR));
+    }
+
     private function totals(array $customers): array
     {
         $totals = ['customers' => count($customers), 'locations' => 0, 'services' => 0, 'open_items' => 0, 'opening_idr' => 0];
@@ -253,10 +273,24 @@ final class LegacyImportController
         abort_unless($row, 404);
         $customers = json_decode($row->payload, true, 512, JSON_THROW_ON_ERROR);
 
+        $services = [];
+        foreach ($customers as $customer) {
+            foreach ($customer['locations'] as $location) {
+                foreach ($location['services'] as $service) {
+                    $services[] = [
+                        'customer_key' => $customer['legacy_id'], 'location_key' => $location['legacy_id'],
+                        'service_key' => $service['legacy_id'], 'product_id' => $service['product_id'],
+                        'product_revision' => $service['product_revision'], 'opening_idr' => array_sum(array_column($service['open_items'], 'outstanding_idr')),
+                    ];
+                }
+            }
+        }
+
         return [
             'id' => $row->id, 'source' => $row->source, 'cutoff_on' => $row->cutoff_on, 'digest' => $row->digest,
             'totals' => json_decode($row->totals, true, 512, JSON_THROW_ON_ERROR), 'created_at' => $row->created_at,
             'committed_at' => $row->committed_at, 'commit_note' => $row->commit_note,
+            'services' => $services,
             'conflicts' => $row->committed_at ? [] : $this->conflicts($organization, $row->source, $customers),
             'mapping' => $row->committed_at ? DB::table('legacy_import_keys')->where('organization_id', $organization)->where('import_id', $id)
                 ->orderBy('kind')->orderBy('external_id')->get(['kind', 'external_id', 'entity_id']) : [],
