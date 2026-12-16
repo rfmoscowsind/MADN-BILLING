@@ -33,8 +33,9 @@ final class ObservedBindingController
     {
         $this->authorize($request, $organization);
         $data = $this->input($request);
-        $extra = $request->validate(['subscription_id' => ['required', 'uuid'], 'note' => ['required', 'string', 'max:500'], 'confirmed' => ['accepted']]);
+        $extra = $request->validate(['subscription_id' => ['required', 'uuid'], 'note' => ['required', 'string', 'max:500'], 'confirmed' => ['required', 'accepted'], 'expected_serial' => ['required', 'string', 'max:128'], 'expected_username' => ['required', 'string', 'max:64'], 'expected_ip' => ['required', 'ipv4']]);
         $observed = $this->observe($organization, $data);
+        abort_unless($observed['serial'] === $extra['expected_serial'] && $observed['username'] === $extra['expected_username'] && $observed['ip_address'] === $extra['expected_ip'], 409);
         $row = DB::transaction(function () use ($request, $organization, $data, $extra, $observed): object {
             DB::table('organizations')->where('id', $organization)->lockForUpdate()->first();
             $sub = DB::table('subscriptions')->where('organization_id', $organization)->where('id', $extra['subscription_id'])->lockForUpdate()->first();
@@ -46,8 +47,9 @@ final class ObservedBindingController
             $nas = DB::table('nas_devices')->where('organization_id', $organization)->where('id', $data['nas_id'])->first();
             abort_if(DB::table('network_intents')->where('organization_id', $organization)->where('subscription_id', '<>', $sub->id)->where('domain_id', $nas->domain_id)->where('ip_address', $observed['ip_address'])->exists(), 409);
             $bindings = DB::table('observed_network_bindings')->where('organization_id', $organization)->whereNull('released_at');
+            abort_if((clone $bindings)->where('subscription_id', '<>', $sub->id)->where('observed_ip', $observed['ip_address'])->whereIn('nas_id', DB::table('nas_devices')->where('organization_id', $organization)->where('domain_id', $nas->domain_id)->select('id'))->exists(), 409);
             $old = (clone $bindings)->where('subscription_id', $sub->id)->first();
-            if ($old && $old->nas_id === $data['nas_id'] && $old->pppoe_username === $observed['username'] && $old->serial === $observed['serial'] && $old->acs_device_id === $observed['acs_device_id']) {
+            if ($old && $old->nas_id === $data['nas_id'] && $old->pppoe_username === $observed['username'] && $old->serial === $observed['serial'] && $old->acs_device_id === $observed['acs_device_id'] && $old->observed_ip === $observed['ip_address']) {
                 return $old;
             }
             abort_if($old || $bindings->where(fn ($q) => $q->where('pppoe_username', $observed['username'])->orWhere('serial', $observed['serial'])->orWhere('acs_device_id', $observed['acs_device_id']))->exists(), 409);
@@ -97,7 +99,7 @@ final class ObservedBindingController
         abort_unless(DB::table('nas_devices')->where('organization_id', $organization)->where('id', $data['nas_id'])->exists(), 404);
         try {
             $acs = (new GenieAcs)->find($organization, $data['kind'], $data['value']);
-            $ppp = Provisioning::router($organization, $data['nas_id'])->observe($acs['username']);
+            $ppp = Provisioning::router($organization, $data['nas_id'], true)->observe($acs['username']);
         } catch (Throwable) {
             abort(503, 'Fresh unique ACS/NAS observation unavailable.');
         }

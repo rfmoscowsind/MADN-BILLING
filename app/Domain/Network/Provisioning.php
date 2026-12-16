@@ -13,10 +13,10 @@ use Throwable;
 
 final class Provisioning
 {
-    public static function router(int $organization, string $nas): RouterOs
+    public static function router(int $organization, string $nas, bool $readOnly = false): RouterOs
     {
         $config = config('network.targets')[$nas] ?? null;
-        if (! config('network.enabled') || (int) config('network.organization_id') !== $organization || ! is_array($config)) {
+        if ((! config('network.enabled') && (! $readOnly || ! config('network.discovery_enabled'))) || (int) config('network.organization_id') !== $organization || ! is_array($config)) {
             throw new RuntimeException('adapter_not_configured');
         }
 

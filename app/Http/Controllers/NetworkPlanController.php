@@ -157,6 +157,8 @@ final class NetworkPlanController
             abort_if($this->table($organization, 'ip_exclusions')->where('domain_id', $nas->domain_id)
                 ->whereRaw('CAST(? AS inet) <<= network', [$input['ip_address']])->exists(), 409);
 
+            abort_if($this->table($organization, 'observed_network_bindings')->whereNull('released_at')
+                ->where(fn ($q) => $q->where('subscription_id', $sub->id)->orWhere('pppoe_username', $input['pppoe_username'])->orWhere(fn ($q) => $q->where('observed_ip', $input['ip_address'])->whereIn('nas_id', $this->table($organization, 'nas_devices')->where('domain_id', $nas->domain_id)->select('id'))))->exists(), 409);
             $id = (string) Str::uuid();
             DB::table('network_intents')->insert([
                 ...$input, 'id' => $id, 'organization_id' => $organization, 'subscription_id' => $sub->id,

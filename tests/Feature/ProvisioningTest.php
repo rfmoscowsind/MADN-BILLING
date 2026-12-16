@@ -174,6 +174,57 @@ final class ProvisioningTest extends TestCase
         $adapter->apply($intent, 'synthetic', 'existing-qa-group', true);
     }
 
+    public function test_observed_binding_requires_fresh_acs_and_nas_agreement_and_preserves_network(): void
+    {
+        $owner = $this->user('+6286200000802');
+        $org = $this->organization($owner);
+        $this->signIn($owner);
+        $base = "/api/v1/organizations/$org";
+        [$sub, $product] = $this->subscriptionFixture($base);
+        [$other] = $this->subscriptionFixture($base, 'other');
+        $net = $this->networkFixture($base, $product);
+        config(['network.enabled' => false, 'network.discovery_enabled' => true, 'network.organization_id' => $org, 'network.targets' => [
+            $net['nas_id'] => ['url' => 'https://nas.qa.test', 'username' => 'qa', 'password' => 'synthetic'],
+        ], 'network.acs' => ['url' => 'https://acs.qa.test', 'paths' => ['serial' => 'Device.Serial', 'username' => 'Device.Username', 'ip_address' => 'Device.IP']]]);
+        $fresh = true;
+        $ip = '192.168.100.15';
+        Http::fake(function ($request) use (&$fresh, &$ip) {
+            $this->assertSame('GET', $request->method());
+            if (str_starts_with($request->url(), 'https://acs.qa.test/devices')) {
+                $time = $fresh ? now()->toIso8601String() : now()->subHours(2)->toIso8601String();
+
+                return Http::response([['_id' => 'qa-device', '_lastInform' => $time, 'Device' => [
+                    'Serial' => ['_value' => 'QA-SERIAL', '_timestamp' => $time],
+                    'Username' => ['_value' => 'qa-legacy', '_timestamp' => $time],
+                    'IP' => ['_value' => $ip, '_timestamp' => $time],
+                ]]]);
+            }
+
+            return Http::response([['name' => 'qa-legacy', 'address' => '192.168.100.15', 'service' => 'pppoe']]);
+        });
+        $path = "$base/network/bindings";
+        $lookup = ['nas_id' => $net['nas_id'], 'kind' => 'serial', 'value' => 'QA-SERIAL'];
+        $this->postJson("$path/discover", $lookup)->assertOk()->assertJsonPath('data.username', 'qa-legacy');
+        $input = [...$lookup, 'subscription_id' => $sub, 'note' => 'QA owner evidence', 'confirmed' => true,
+            'expected_serial' => 'QA-SERIAL', 'expected_username' => 'qa-legacy', 'expected_ip' => '192.168.100.15'];
+        $ip = '192.168.100.16';
+        $this->postJson($path, $input)->assertConflict();
+        $ip = '192.168.100.15';
+        $fresh = false;
+        $this->postJson($path, $input)->assertStatus(503);
+        $fresh = true;
+        $id = $this->postJson($path, $input)->assertCreated()->json('data.id');
+        $this->postJson($path, $input)->assertCreated()->assertJsonPath('data.id', $id);
+        $this->postJson($path, [...$input, 'subscription_id' => $other])->assertConflict();
+        $this->getJson($path)->assertOk()->assertJsonCount(1, 'data.data');
+        $this->assertDatabaseHas('subscriptions', ['id' => $sub, 'status' => 'pending_installation']);
+        $this->assertDatabaseCount('network_intents', 0);
+        $this->assertDatabaseCount('invoices', 0);
+        $this->postJson("$path/$id/release", ['reason' => 'QA unbind'])->assertOk();
+        $this->getJson($path)->assertOk()->assertJsonCount(0, 'data.data');
+        $this->postJson($path, [...$input, 'subscription_id' => $other])->assertCreated();
+    }
+
     private function networkFixture(string $base, string $product): array
     {
         $domain = $this->postJson("$base/network/domains", ['name' => 'Synthetic routing domain'])->assertCreated()->json('data.id');

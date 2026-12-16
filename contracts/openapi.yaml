@@ -14834,6 +14834,17 @@
           },
           "confirmed": {
             "type": "boolean"
+          },
+          "expected_serial": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "expected_username": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "expected_ip": {
+            "type": "string"
           }
         },
         "required": [
@@ -14842,7 +14853,10 @@
           "value",
           "subscription_id",
           "note",
-          "confirmed"
+          "confirmed",
+          "expected_serial",
+          "expected_username",
+          "expected_ip"
         ]
       }
     }
