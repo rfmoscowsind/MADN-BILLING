@@ -4,6 +4,7 @@ import { request } from './api';
 import type { Page } from './catalog';
 import ObservedBindingPanel from './ObservedBindingPanel.vue';
 import LegacyImportPanel from './LegacyImportPanel.vue';
+import NetworkPlanEditor from './NetworkPlanEditor.vue';
 type Resource = 'domains' | 'nas' | 'pools' | 'mappings' | 'intents' | 'outbox' | 'exclusions';
 type RecordRow = { id: string; created_at: string; name?: string; domain_id?: string; network?: string; auth_authority?: string; local_profile?: string; radius_group?: string; pppoe_username?: string; ip_address?: string|null; access_mode?:string; dynamic_pool?:string|null; dynamic_network?:string|null; mac_address?:string|null; circuit_id?:string|null; allocation_mode?:string; external_pool_name?:string|null; desired_state?: string; status?: string; target?: string; reason?: string; intent_id?: string; product_revision?: number; version?:number; applied_version?:number; applied_state?:string|null; activation_verified_at?:string|null };
 const props = defineProps<{ organization: { id: number; permissions: string[] }; disabled: boolean }>();
@@ -60,6 +61,7 @@ onMounted(() => void load());
         <p>Data inventaris dan status sinkronisasi. Perubahan perangkat hanya berjalan jika adapter dan organisasi diaktifkan di konfigurasi server.</p>
         <div class="customer-filter"><label>Tampilkan<select v-model="resource" :disabled="disabled || loading" @change="load()"><option v-for="item in options" :key="item.value" :value="item.value">{{ item.label }}</option></select></label></div>
         <p v-if="notice" role="status" class="form-notice">{{ notice }}</p>
+        <NetworkPlanEditor v-if="canManage && (resource==='domains'||resource==='nas'||resource==='pools'||resource==='mappings'||(resource==='intents'&&can('subscriptions.read')))" :key="resource" :resource="resource" :organization-id="organization.id" :disabled="disabled||loading" @changed="load()" />
         <form v-if="resource === 'exclusions' && canManage" class="identity-form admin-editor" @submit.prevent="addExclusion">
             <label>ID pool (lihat menu Pool IP)<input v-model="poolId" required maxlength="36" :disabled="disabled || loading"></label>
             <label>Rentang CIDR (IPv4 /8–/32)<input v-model="exclusion" required maxlength="18" placeholder="192.168.100.1/32" :disabled="disabled || loading"></label>

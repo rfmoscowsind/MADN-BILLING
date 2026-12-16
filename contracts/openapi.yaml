@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MADN ISP OS API",
-    "version": "0.6.0-alpha.6",
+    "version": "0.6.0-alpha.7",
     "description": "Installation ledger plus M2 planning slice. No production provisioning, actual AAA, automated recurring billing or verified external gateway."
   },
   "servers": [
@@ -15534,8 +15534,15 @@
                   "maxLength": 64
                 },
                 "ip_address": {
-                  "type": "string",
-                  "format": "ipv4"
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "ipv4"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "disabled": {
                   "type": "boolean"
@@ -15547,6 +15554,17 @@
                 "observed_at": {
                   "type": "string",
                   "format": "date-time"
+                },
+                "pool_name": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [

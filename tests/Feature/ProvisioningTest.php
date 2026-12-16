@@ -489,7 +489,21 @@ final class ProvisioningTest extends TestCase
             ->assertJsonPath('data.blocked_reason', 'ipoe_trusted_circuit_adapter_not_verified');
         $this->postJson("$base/network/intents/$id/queue", ['expected_version' => 1])->assertConflict();
         $this->postJson("$base/network/intents/$id/confirm-installation", ['expected_version' => 1, 'note' => 'QA', 'first_period' => 'prorata'])->assertConflict();
+        [$customer, $location] = $this->locationFixture($base);
+        $second = $this->postJson("$base/customers/$customer/locations/$location/subscriptions", [
+            'request_id' => (string) Str::uuid(), 'product_id' => $product, 'product_revision' => 1,
+        ])->assertCreated()->json('data.id');
+        $order = $this->postJson("$base/subscriptions/$second/installation-order", [
+            'installation_fee_idr' => 0, 'installation_timing' => 'free', 'override_reason' => 'QA',
+        ])->assertCreated()->json('data.id');
+        $this->postJson("$base/installation-orders/$order/approve", ['expected_version' => 1])->assertOk();
+        $secondPath = "$base/subscriptions/$second/network-intent";
+        $this->postJson($secondPath, [...$input, 'ip_address' => '192.168.100.6', 'circuit_id' => 'qa-port/vlan-101'])->assertConflict();
+        $this->postJson($secondPath, [...$input, 'ip_address' => '192.168.100.6', 'mac_address' => '02:AA:00:00:00:02'])->assertConflict();
+        $this->postJson($secondPath, [...$input, 'mac_address' => '02:AA:00:00:00:02', 'circuit_id' => 'qa-port/vlan-101'])->assertConflict();
+        $this->postJson($secondPath, [...$input, 'ip_address' => '192.168.100.6', 'mac_address' => '02:AA:00:00:00:02', 'circuit_id' => 'qa-port/vlan-101'])->assertCreated();
         $this->assertDatabaseCount('network_credentials', 0);
+        $this->assertDatabaseCount('provisioning_outbox', 0);
         $this->assertDatabaseHas('subscriptions', ['id' => $sub, 'status' => 'pending_installation']);
         Http::assertNothingSent();
     }
