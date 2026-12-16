@@ -66,8 +66,7 @@ final class RecurringBilling
 
                     return;
                 }
-                if (DB::table('invoices')->where('organization_id', $organization)->where('subscription_id', $id)
-                    ->where('kind', 'recurring')->whereNull('paid_at')->whereNull('waived_at')->where('isolation_eligible_on', '<=', $today->toDateString())->exists()) {
+                if (ServiceHolds::unreviewedDebt($organization, $id)->where('isolation_eligible_on', '<=', $today->toDateString())->exists()) {
                     if (ServiceHolds::add($organization, $sub, 'financial', 'Recurring invoice exceeded grace period', null)) {
                         $counts['holds_requested']++;
                     }

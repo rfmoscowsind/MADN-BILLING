@@ -27,6 +27,12 @@ final class ServiceHolds
             'id' => $id, 'organization_id' => $organization, 'subscription_id' => $sub->id,
             'kind' => $kind, 'reason' => $reason, 'created_by' => $actor, 'created_at' => now(),
         ]);
+        if ($kind === 'financial') {
+            $ids = self::unreviewedDebt($organization, $sub->id)->where('due_on', '<', now('Asia/Jakarta')->toDateString())->pluck('id');
+            foreach ($ids as $invoice) {
+                DB::table('financial_hold_debts')->insert(['organization_id' => $organization, 'hold_id' => $id, 'invoice_id' => $invoice]);
+            }
+        }
         Audit::record('service.hold_requested', $actor, $organization, $id, ['kind' => $kind]);
         self::desired($organization, $sub);
 
@@ -35,17 +41,28 @@ final class ServiceHolds
 
     public static function releaseFinancialIfSettled(int $organization, object $sub): void
     {
-        $today = now('Asia/Jakarta')->toDateString();
-        if (DB::table('invoices')->where('organization_id', $organization)->where('subscription_id', $sub->id)
-            ->where('kind', 'recurring')->whereNull('paid_at')->whereNull('waived_at')->where('due_on', '<', $today)->exists()) {
+        $hold = self::open($organization, $sub->id)->where('kind', 'financial')->first();
+        if (! $hold || DB::table('financial_hold_debts as d')->join('invoices as i', function ($join): void {
+            $join->on('i.organization_id', '=', 'd.organization_id')->on('i.id', '=', 'd.invoice_id');
+        })->where('d.organization_id', $organization)->where('d.hold_id', $hold->id)->whereNull('i.paid_at')->whereNull('i.waived_at')->exists()) {
             return;
         }
-        $count = self::open($organization, $sub->id)->where('kind', 'financial')
-            ->update(['released_at' => now(), 'release_reason' => 'Arrears settled']);
+        $count = self::open($organization, $sub->id)->where('id', $hold->id)
+            ->update(['released_at' => now(), 'release_reason' => 'Original arrears settled']);
         if ($count) {
             Audit::record('service.financial_hold_released', null, $organization, $sub->id);
             self::desired($organization, $sub);
         }
+    }
+
+    public static function unreviewedDebt(int $organization, string $subscription): Builder
+    {
+        return DB::table('invoices')->where('organization_id', $organization)->where('subscription_id', $subscription)
+            ->where('kind', 'recurring')->whereNull('paid_at')->whereNull('waived_at')
+            ->whereNotExists(function ($query): void {
+                $query->selectRaw('1')->from('billing_review_items')->whereColumn('billing_review_items.organization_id', 'invoices.organization_id')
+                    ->whereColumn('billing_review_items.invoice_id', 'invoices.id')->whereNull('resolved_at');
+            });
     }
 
     public static function desired(int $organization, object $sub): void
@@ -80,7 +97,12 @@ final class ServiceHolds
             })->where('s.organization_id', $organization)->where('s.id', $subscription)->value('r.billing_mode');
             if ($terms === 'prepaid') {
                 $invoices = DB::table('invoices')->where('organization_id', $organization)->where('subscription_id', $subscription)
-                    ->where('kind', 'recurring')->where('period_end', '>', $today->toDateString())->get();
+                    ->where('kind', 'recurring')->where('period_end', '>', $today->toDateString())->where('net_idr', '>', 0)
+                    ->whereExists(function ($query) use ($today): void {
+                        $query->selectRaw('1')->from('billing_cycles')->whereColumn('billing_cycles.organization_id', 'invoices.organization_id')
+                            ->whereColumn('billing_cycles.invoice_id', 'invoices.id')
+                            ->where(fn ($q) => $q->whereNull('cutoff_on')->orWhere('cutoff_on', '>', $today->toDateString()));
+                    })->get();
                 foreach ($invoices as $invoice) {
                     DB::table('billing_review_items')->insertOrIgnore([
                         'id' => (string) Str::uuid(), 'organization_id' => $organization, 'subscription_id' => $subscription,
