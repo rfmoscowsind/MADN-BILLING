@@ -23,6 +23,8 @@ class AppServiceProvider extends ServiceProvider
             ];
         });
 
+        RateLimiter::for('network-credential', fn (Request $request) => Limit::perMinute(5)->by('network-credential:'.$request->user()->id));
+
         RateLimiter::for('auth-login', function (Request $request): array {
             $phone = Registration::normalizePhone($request->input('phone'));
             $identity = is_string($phone) ? hash('sha256', $phone) : 'invalid';

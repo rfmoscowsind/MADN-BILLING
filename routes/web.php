@@ -93,7 +93,7 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::post('/network/{resource}', [NetworkPlanController::class, 'create'])->whereIn('resource', ['domains', 'nas', 'pools', 'mappings', 'exclusions']);
             Route::post('/subscriptions/{subscription}/network-intent', [NetworkPlanController::class, 'prepare'])->whereUuid('subscription');
             Route::post('/network/intents/{intent}/queue', [ProvisioningController::class, 'queue'])->whereUuid('intent');
-            Route::post('/network/intents/{intent}/credentials', [ProvisioningController::class, 'credentials'])->whereUuid('intent')->middleware('throttle:5,1');
+            Route::post('/network/intents/{intent}/credentials', [ProvisioningController::class, 'credentials'])->whereUuid('intent')->middleware('throttle:network-credential');
             Route::post('/network/intents/{intent}/confirm-installation', [ProvisioningController::class, 'confirm'])->whereUuid('intent');
             Route::get('/network/intents/{intent}/manifest', [ProvisioningPreviewController::class, 'show'])->whereUuid('intent');
             Route::post('/network/intents/{intent}/reconcile-preview', [ProvisioningPreviewController::class, 'compare'])->whereUuid('intent');
