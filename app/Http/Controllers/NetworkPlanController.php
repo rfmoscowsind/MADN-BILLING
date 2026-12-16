@@ -36,6 +36,69 @@ final class NetworkPlanController
             ->orderByDesc('created_at')->orderBy('id')->paginate(50)]);
     }
 
+    public function availability(Request $request, int $organization, string $pool): JsonResponse
+    {
+        Access::requirePermission($request->user(), $organization, 'network.read');
+
+        $data = DB::transaction(function () use ($organization, $pool): array {
+            $this->lockOrganization($organization);
+            $row = $this->table($organization, 'ip_pools')->where('id', $pool)->first();
+            abort_unless($row, 404);
+            [$first, $last] = AddressMode::usableRange($row->network);
+            $capacity = $last - $first + 1;
+            if ($row->allocation_mode !== 'fixed') {
+                return ['capacity' => $capacity, 'known_used' => null, 'remaining' => null, 'next_ip' => null, 'inventory_only' => true];
+            }
+
+            $ranges = [];
+            $add = function (string $network) use (&$ranges, $first, $last): void {
+                [$ip, $prefix] = array_pad(explode('/', $network), 2, 32);
+                $start = ip2long($ip);
+                $end = $start + (1 << (32 - (int) $prefix)) - 1;
+                $start = max($start, $first);
+                $end = min($end, $last);
+                if ($start <= $end) {
+                    $ranges[] = [$start, $end];
+                }
+            };
+            foreach ($this->table($organization, 'ip_exclusions')->where('domain_id', $row->domain_id)
+                ->whereRaw('network && CAST(? AS cidr)', [$row->network])->pluck('network') as $network) {
+                $add($network);
+            }
+            foreach ($this->table($organization, 'network_intents')->where('domain_id', $row->domain_id)
+                ->whereRaw('ip_address <<= CAST(? AS cidr)', [$row->network])->pluck('ip_address') as $ip) {
+                $add($ip);
+            }
+            foreach ($this->table($organization, 'observed_network_bindings')->whereNull('released_at')
+                ->whereIn('nas_id', $this->table($organization, 'nas_devices')->where('domain_id', $row->domain_id)->select('id'))
+                ->whereRaw('observed_ip <<= CAST(? AS cidr)', [$row->network])->pluck('observed_ip') as $ip) {
+                $add($ip);
+            }
+            sort($ranges);
+            $cursor = $first;
+            $used = 0;
+            $next = null;
+            foreach ($ranges as [$start, $end]) {
+                if ($end < $cursor) {
+                    continue;
+                }
+                if ($start > $cursor && $next === null) {
+                    $next = $cursor;
+                }
+                $used += $end - max($start, $cursor) + 1;
+                $cursor = $end + 1;
+            }
+            if ($next === null && $cursor <= $last) {
+                $next = $cursor;
+            }
+
+            return ['capacity' => $capacity, 'known_used' => $used, 'remaining' => $capacity - $used,
+                'next_ip' => $next === null ? null : long2ip($next), 'inventory_only' => true];
+        });
+
+        return response()->json(['data' => $data]);
+    }
+
     public function create(Request $request, int $organization, string $resource): JsonResponse
     {
         $this->authorizeWrite($request, $organization);

@@ -206,6 +206,58 @@ final class NetworkPlanTest extends TestCase
         $this->postJson("/api/v1/organizations/$otherOrg/network/ipv6-reservations", $data)->assertNotFound();
     }
 
+    public function test_ipv4_availability_counts_union_and_suggests_only_inventory_addresses(): void
+    {
+        $owner = $this->user('+6286200000511');
+        $org = $this->organization($owner);
+        $this->signIn($owner);
+        $base = "/api/v1/organizations/$org";
+        [$sub, $product] = $this->subscriptionFixture($base);
+        $network = $this->networkFixture($base, $product);
+        $pool = $network['pool_id'];
+        $path = "$base/network/pools/$pool/availability";
+        $this->getJson($path)->assertOk()->assertJsonPath('data.capacity', 254)->assertJsonPath('data.known_used', 0)
+            ->assertJsonPath('data.remaining', 254)->assertJsonPath('data.next_ip', '192.168.100.1');
+        $this->postJson("$base/network/exclusions", ['pool_id' => $pool, 'network' => '192.168.100.0/30', 'reason' => 'Reserved'])->assertCreated();
+        $order = $this->postJson("$base/subscriptions/$sub/installation-order", [
+            'installation_fee_idr' => 0, 'installation_timing' => 'free', 'override_reason' => 'Synthetic QA',
+        ])->assertCreated()->json('data.id');
+        $this->postJson("$base/installation-orders/$order/approve", ['expected_version' => 1])->assertOk();
+        $this->postJson("$base/subscriptions/$sub/network-intent", [
+            ...$network, 'ip_address' => '192.168.100.5', 'pppoe_username' => 'qa-ipam',
+        ])->assertCreated();
+        $fixture = ['organization_id' => $org, 'nas_id' => $network['nas_id'], 'note' => 'Synthetic observed inventory',
+            'bound_by' => $owner->id, 'observed_at' => now(), 'created_at' => now(), 'updated_at' => now()];
+        DB::table('observed_network_bindings')->insert([...$fixture, 'id' => (string) Str::uuid(), 'subscription_id' => $sub,
+            'pppoe_username' => 'qa-ipam', 'serial' => 'QA-S1', 'acs_device_id' => 'QA-D1', 'observed_ip' => '192.168.100.5']);
+        $row = DB::table('subscriptions')->where('id', $sub)->first();
+        $other = $this->postJson("$base/customers/$row->customer_id/locations/$row->location_id/subscriptions", [
+            'request_id' => (string) Str::uuid(), 'product_id' => $product, 'product_revision' => 1,
+        ])->assertCreated()->json('data.id');
+        $binding = (string) Str::uuid();
+        DB::table('observed_network_bindings')->insert([...$fixture, 'id' => $binding, 'subscription_id' => $other,
+            'pppoe_username' => 'qa-ipam-other', 'serial' => 'QA-S2', 'acs_device_id' => 'QA-D2', 'observed_ip' => '192.168.100.4']);
+        $this->getJson($path)->assertOk()->assertJsonPath('data.known_used', 5)->assertJsonPath('data.remaining', 249)
+            ->assertJsonPath('data.next_ip', '192.168.100.6')->assertJsonPath('data.inventory_only', true);
+        DB::table('observed_network_bindings')->where('id', $binding)->update(['released_at' => now()]);
+        $this->getJson($path)->assertOk()->assertJsonPath('data.known_used', 4)->assertJsonPath('data.next_ip', '192.168.100.4');
+        $domain = DB::table('nas_devices')->where('id', $network['nas_id'])->value('domain_id');
+        $wide = $this->postJson("$base/network/pools", ['name' => 'Wide', 'domain_id' => $domain, 'network' => '10.0.0.0/8'])->assertCreated()->json('data.id');
+        $this->postJson("$base/network/exclusions", ['pool_id' => $wide, 'network' => '10.0.0.0/8', 'reason' => 'Full range excluded'])->assertCreated();
+        $this->getJson("$base/network/pools/$wide/availability")->assertOk()->assertJsonPath('data.capacity', 16777214)
+            ->assertJsonPath('data.remaining', 0)->assertJsonPath('data.next_ip', null);
+        $dynamic = $this->postJson("$base/network/pools", ['name' => 'Dynamic', 'domain_id' => $domain, 'network' => '198.51.100.0/24',
+            'allocation_mode' => 'dynamic_pppoe', 'dynamic_nas_id' => $network['nas_id'], 'external_pool_name' => 'qa-pool'])->assertCreated()->json('data.id');
+        $this->getJson("$base/network/pools/$dynamic/availability")->assertOk()->assertJsonPath('data.capacity', 254)
+            ->assertJsonPath('data.remaining', null)->assertJsonPath('data.next_ip', null)->assertJsonPath('data.known_used', null);
+        $outsider = $this->user('+6286200000512');
+        $foreign = $this->organization($outsider);
+        $this->signIn($outsider);
+        $this->getJson("/api/v1/organizations/$foreign/network/pools/$pool/availability")->assertNotFound();
+        $this->assertDatabaseCount('network_intents', 1);
+        $this->assertDatabaseCount('provisioning_outbox', 2);
+    }
+
     private function networkFixture(string $base, string $product): array
     {
         $domain = $this->postJson("$base/network/domains", ['name' => 'Synthetic routing domain'])->assertCreated()->json('data.id');
