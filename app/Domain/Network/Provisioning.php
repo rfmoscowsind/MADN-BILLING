@@ -76,6 +76,7 @@ final class Provisioning
                     }
                     $localDisabled = $intent->desired_state === 'disabled' || $intent->auth_authority !== 'local';
                     $radiusDisabled = $intent->desired_state === 'disabled' || $intent->auth_authority !== 'radius';
+                    $router->assertAddressAvailable($intent);
                     $radius = new RadiusProjection;
                     // Always deny the non-authoritative authenticator first; never enable both.
                     if ($intent->auth_authority === 'local') {

@@ -8,6 +8,7 @@ use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\IdentitySecurityController;
 use App\Http\Controllers\InstallationOrderController;
 use App\Http\Controllers\NetworkPlanController;
+use App\Http\Controllers\ObservedBindingController;
 use App\Http\Controllers\OrganizationController;
 use App\Http\Controllers\PaymentExceptionController;
 use App\Http\Controllers\ProvisioningController;
@@ -102,6 +103,10 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::post('/network/intents/{intent}/confirm-installation', [ProvisioningController::class, 'confirm'])->whereUuid('intent');
             Route::get('/network/intents/{intent}/manifest', [ProvisioningPreviewController::class, 'show'])->whereUuid('intent');
             Route::post('/network/intents/{intent}/reconcile-preview', [ProvisioningPreviewController::class, 'compare'])->whereUuid('intent');
+            Route::get('/network/bindings', [ObservedBindingController::class, 'index']);
+            Route::post('/network/bindings/discover', [ObservedBindingController::class, 'discover']);
+            Route::post('/network/bindings', [ObservedBindingController::class, 'bind']);
+            Route::post('/network/bindings/{binding}/release', [ObservedBindingController::class, 'release'])->whereUuid('binding');
             Route::get('/network/migration-batches', [NetworkPlanController::class, 'batches']);
             Route::post('/network/migration-batches', [NetworkPlanController::class, 'saveBatch']);
             Route::post('/network/migration-batches/{batch}/review', [NetworkPlanController::class, 'reviewBatch'])->whereUuid('batch');

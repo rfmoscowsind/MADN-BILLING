@@ -38,6 +38,7 @@ final class RouterOs
 
     public function apply(object $intent, string $password, string $profile, bool $disabled): void
     {
+        $this->assertAddressAvailable($intent);
         $profiles = $this->rows('/ppp/profile', ['name' => $profile, '.proplist' => 'name']);
         if (count($profiles) !== 1 || ($profiles[0]['name'] ?? null) !== $profile) {
             throw new RuntimeException('profile_not_found');
@@ -71,6 +72,29 @@ final class RouterOs
                 throw new RuntimeException('router_readback_mismatch');
             }
         }
+    }
+
+    public function assertAddressAvailable(object $intent): void
+    {
+        foreach ([['/ppp/secret', 'remote-address'], ['/ppp/active', 'address']] as [$path, $field]) {
+            $rows = $this->rows($path, [$field => $intent->ip_address, '.proplist' => 'name,'.$field]);
+            foreach ($rows as $row) {
+                if (($row[$field] ?? null) !== $intent->ip_address || ($row['name'] ?? null) !== $intent->pppoe_username) {
+                    throw new RuntimeException('router_address_conflict');
+                }
+            }
+        }
+    }
+
+    public function observe(string $username): array
+    {
+        $rows = $this->rows('/ppp/active', ['name' => $username, '.proplist' => 'name,address,service']);
+        if (count($rows) !== 1 || ($rows[0]['name'] ?? null) !== $username || ($rows[0]['service'] ?? null) !== 'pppoe'
+            || ! filter_var($rows[0]['address'] ?? null, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+            throw new RuntimeException('pppoe_observation_not_unique');
+        }
+
+        return ['username' => $username, 'ip_address' => $rows[0]['address']];
     }
 
     private function secrets(object $intent): array

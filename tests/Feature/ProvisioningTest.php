@@ -161,6 +161,13 @@ final class ProvisioningTest extends TestCase
         $adapter->apply($intent, 'synthetic', 'existing-qa-group', false);
         $this->assertDatabaseHas('radreply', ['username' => 'qa-radius-owned', 'value' => '192.168.100.8'], 'aaa');
         $this->assertDatabaseMissing('radcheck', ['username' => 'qa-radius-owned', 'attribute' => 'Auth-Type'], 'aaa');
+        $collision = (object) ['id' => (string) Str::uuid(), 'version' => 1, 'pppoe_username' => 'qa-other', 'ip_address' => $intent->ip_address];
+        try {
+            $adapter->apply($collision, 'synthetic', 'existing-qa-group', false);
+            $this->fail('Duplicate address accepted');
+        } catch (RuntimeException $e) {
+            $this->assertSame('radius_address_conflict', $e->getMessage());
+        }
         $intent->version = 1;
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('radius_owner_conflict');
