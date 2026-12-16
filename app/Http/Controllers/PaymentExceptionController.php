@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Domain\Identity\Audit;
 use App\Domain\Identity\OrganizationAccess as Access;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -90,7 +91,7 @@ final class PaymentExceptionController
             $receipt = DB::table('payments')->where('organization_id', $organization)->where('id', $payment)->lockForUpdate()->first();
             abort_unless($receipt, 404);
             abort_unless($receipt->unallocated_idr > 0 && $receipt->unallocated_idr === $amount, 409);
-            $receivedDate = \Carbon\CarbonImmutable::parse($receipt->verified_at)->setTimezone('Asia/Jakarta')->toDateString();
+            $receivedDate = CarbonImmutable::parse($receipt->verified_at)->setTimezone('Asia/Jakarta')->toDateString();
             abort_if($input['returned_on'] < $receivedDate, 422);
             $refunds = DB::table('payment_refunds')->where('organization_id', $organization);
             $old = (clone $refunds)->where('payment_id', $receipt->id)->first();

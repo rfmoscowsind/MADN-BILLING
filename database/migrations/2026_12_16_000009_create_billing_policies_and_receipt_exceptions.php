@@ -39,7 +39,7 @@ return new class extends Migration
             $table->string('exception_reason', 500)->nullable();
             $table->foreign(['organization_id', 'customer_id'])->references(['organization_id', 'id'])->on('customer_accounts')->restrictOnDelete();
         });
-        DB::statement("ALTER TABLE payments ADD CONSTRAINT payment_exception_valid CHECK (unallocated_idr BETWEEN 0 AND amount_idr AND ((unallocated_idr = 0 AND exception_reason IS NULL) OR (unallocated_idr > 0 AND exception_reason IS NOT NULL AND customer_id IS NOT NULL)))");
+        DB::statement('ALTER TABLE payments ADD CONSTRAINT payment_exception_valid CHECK (unallocated_idr BETWEEN 0 AND amount_idr AND ((unallocated_idr = 0 AND exception_reason IS NULL) OR (unallocated_idr > 0 AND exception_reason IS NOT NULL AND customer_id IS NOT NULL)))');
 
         Schema::create('payment_refunds', function (Blueprint $table): void {
             $table->uuid('id')->primary();
