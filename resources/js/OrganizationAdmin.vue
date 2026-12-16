@@ -6,7 +6,7 @@ type Organization = { id: number; name: string; is_owner: boolean; permissions: 
 const props = defineProps<{ organizations: Organization[]; accountId: string; disabled: boolean }>();
 const selected = ref<number | null>(null);
 const available = computed(() => props.organizations.filter(org =>
-    org.permissions.some(permission => ['roles.read', 'members.read', 'audit.read', 'customers.read'].includes(permission))
+    org.permissions.some(permission => ['roles.read', 'members.read', 'audit.read', 'customers.read', 'catalog.read'].includes(permission))
 ));
 const organization = computed(() => available.value.find(org => org.id === selected.value));
 watch(available, list => {

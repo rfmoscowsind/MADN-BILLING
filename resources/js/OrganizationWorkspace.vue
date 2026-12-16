@@ -2,16 +2,18 @@
 import { computed, ref, watch } from 'vue';
 import { api, request } from './api';
 import CustomerWorkspace from './CustomerWorkspace.vue';
+import CatalogWorkspace from './CatalogWorkspace.vue';
 
 type Role = { id: number; name: string; permissions: string[] };
 type RoleRef = { id: number; name: string };
 type Member = { id: number; user_id: string; name: string; is_owner: boolean; roles: RoleRef[] };
 type AuditEvent = { id: number; event: string; actor_id: string | null; subject_id: string | null; details: unknown; created_at: string };
 type Page<T> = { data: T[]; current_page: number; last_page: number; total: number };
-type Tab = 'roles' | 'members' | 'audit-events' | 'customers';
+type Tab = 'roles' | 'members' | 'audit-events' | 'customers' | 'products';
 const props = defineProps<{ organization: { id: number; is_owner: boolean; permissions: string[] }; disabled: boolean }>();
 const tab = ref<Tab>('roles');
 const tabs = computed(() => ([
+    { id: 'products', label: 'Paket', permission: 'catalog.read' },
     { id: 'customers', label: 'Pelanggan', permission: 'customers.read' },
     { id: 'roles', label: 'Role', permission: 'roles.read' },
     { id: 'members', label: 'Anggota', permission: 'members.read' },
@@ -72,7 +74,7 @@ async function load(nextPage = 1) {
     error.value = '';
     loading.value = true;
     clearRows();
-    if (currentTab === 'customers') { loading.value = false; return; }
+    if (currentTab === 'customers' || currentTab === 'products') { loading.value = false; return; }
     try {
         const path = base.value + '/' + currentTab + '?page=' + nextPage;
         let result: Page<Role | Member | AuditEvent> | null;
@@ -195,6 +197,7 @@ function displayTime(value: string) {
                 :aria-pressed="tab === item.id" :disabled="busy" @click="chooseTab(item.id)">{{ item.label }}</button>
         </nav>
         <CustomerWorkspace v-if="tab === 'customers'" :organization="organization" :disabled="disabled" />
+        <CatalogWorkspace v-else-if="tab === 'products'" :organization="organization" :disabled="disabled" />
         <template v-else>
         <p v-if="error" role="alert" class="form-error">{{ error }}</p>
         <p v-if="notice" role="status" class="form-notice">{{ notice }}</p>

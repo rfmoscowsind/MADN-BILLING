@@ -83,3 +83,6 @@ select:focus-visible, summary:focus-visible { outline: 3px solid #558b7e; outlin
 .customer-filter input:focus-visible, .identity-form textarea:focus-visible { outline: 3px solid #558b7e; outline-offset: 2px; }
 .location-address { white-space: pre-wrap; }
 .customer-workspace .record-actions button[aria-pressed="true"] { background: #174c42; color: #fff; }
+
+.catalog-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 10px; }
+.admin-editor button[aria-pressed="true"] { background: #174c42; color: #fff; }

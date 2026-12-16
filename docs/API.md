@@ -78,3 +78,6 @@ See [identity security](IDENTITY-SECURITY.md) and [OpenAPI](../contracts/openapi
 
 ## M1.1a customer directory
 Concrete organization-scoped routes and payloads are in [CUSTOMERS.md](CUSTOMERS.md) and the OpenAPI contract. Generic unscoped customer routes above remain proposals, not deployed endpoints.
+
+## M1.1b catalog and subscription
+See [CATALOG-SUBSCRIPTIONS.md](CATALOG-SUBSCRIPTIONS.md) and OpenAPI for implemented versioned product and pending-service operations. No billing or network actions.

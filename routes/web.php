@@ -2,6 +2,8 @@
 
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CustomerController;
+use App\Http\Controllers\CatalogController;
+use App\Http\Controllers\SubscriptionController;
 use App\Http\Controllers\IdentitySecurityController;
 use App\Http\Controllers\OrganizationController;
 use App\Http\Middleware\IdentitySessionValid;
@@ -48,6 +50,14 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::get('/customers/{customer}/locations', [CustomerController::class, 'locations'])->whereUuid('customer');
             Route::post('/customers/{customer}/locations', [CustomerController::class, 'storeLocation'])->whereUuid('customer');
             Route::patch('/customers/{customer}/locations/{location}', [CustomerController::class, 'updateLocation'])
+                ->whereUuid('customer')->whereUuid('location');
+            Route::get('/products', [CatalogController::class, 'index']);
+            Route::post('/products', [CatalogController::class, 'store']);
+            Route::get('/products/{product}/revisions', [CatalogController::class, 'history'])->whereUuid('product');
+            Route::post('/products/{product}/revisions', [CatalogController::class, 'publish'])->whereUuid('product');
+            Route::get('/customers/{customer}/locations/{location}/subscriptions', [SubscriptionController::class, 'index'])
+                ->whereUuid('customer')->whereUuid('location');
+            Route::post('/customers/{customer}/locations/{location}/subscriptions', [SubscriptionController::class, 'store'])
                 ->whereUuid('customer')->whereUuid('location');
             Route::get('/audit-events', [OrganizationController::class, 'audit']);
             Route::patch('/settings/mfa', [IdentitySecurityController::class, 'organizationMfa'])->middleware('throttle:auth-factor');

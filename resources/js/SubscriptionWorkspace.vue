@@ -1,0 +1,67 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue';
+import { request } from './api';
+import { rupiah, type Product, type Page, type Terms } from './catalog';
+
+export type Subscription = Omit<Terms, 'name' | 'available'> & { id: string; product_id: string; product_revision: number; product_name: string; status: 'pending_installation' | 'cancelled'; activated_at: string | null };
+const props = defineProps<{ organization: { id: number; permissions: string[] }; customer: string; location: string; disabled: boolean }>();
+const base = '/organizations/' + props.organization.id;
+const path = base + '/customers/' + props.customer + '/locations/' + props.location + '/subscriptions';
+const canCreate = computed(() => ['subscriptions.manage', 'catalog.read'].every(p => props.organization.permissions.includes(p)));
+const rows = ref<Page<Subscription> | null>(null);
+const products = ref<Page<Product> | null>(null);
+const selected = ref<Product | null>(null);
+const creating = ref(false);
+const requestId = ref('');
+const q = ref('');
+const query = ref('');
+const loading = ref(false);
+const error = ref('');
+const notice = ref('');
+const busy = computed(() => props.disabled || loading.value);
+function fail(e: unknown) { error.value = e instanceof Error ? e.message : 'Permintaan gagal.'; }
+async function load(next = 1) {
+    loading.value = true; error.value = ''; rows.value = null;
+    try { rows.value = await request<Page<Subscription>>(path + '?page=' + next); }
+    catch (e) { fail(e); } finally { loading.value = false; }
+}
+async function loadProducts(next = 1) {
+    loading.value = true; error.value = ''; products.value = null;
+    try { products.value = await request<Page<Product>>(base + '/products?' + new URLSearchParams({ available: '1', page: String(next), q: query.value })); }
+    catch (e) { fail(e); } finally { loading.value = false; }
+}
+function newSubscription() {
+    creating.value = true; selected.value = null; requestId.value = crypto.randomUUID(); notice.value = ''; void loadProducts();
+}
+function choose(product: Product) {
+    if (selected.value?.id === product.id && selected.value.revision === product.revision) return;
+    selected.value = product; requestId.value = crypto.randomUUID();
+}
+async function save() {
+    if (!selected.value || busy.value || !canCreate.value) return;
+    loading.value = true; error.value = '';
+    try {
+        await request(path, 'POST', { product_id: selected.value.id, product_revision: selected.value.revision, request_id: requestId.value });
+        creating.value = false; selected.value = null; notice.value = 'Permintaan layanan tersimpan. Belum aktif dan belum ditagih.';
+        await load();
+    } catch (e) { fail(e); } finally { loading.value = false; }
+}
+onMounted(() => void load());
+</script>
+
+<template>
+    <section class="admin-section">
+        <div class="admin-heading"><h3>Layanan lokasi</h3><button v-if="canCreate" type="button" :disabled="busy" @click="newSubscription">Tambah layanan</button></div>
+        <p v-if="error" role="alert" class="form-error">{{ error }}</p><p v-if="notice" role="status" class="form-notice">{{ notice }}</p>
+        <div v-if="creating && canCreate" class="admin-editor">
+            <form class="customer-filter" @submit.prevent="query = q.trim(); loadProducts()"><label>Cari paket<input v-model="q" maxlength="120" :disabled="busy"></label><button type="submit" class="secondary-button" :disabled="busy">Cari</button></form>
+            <p v-if="selected">Dipilih: {{ selected.name }} · revisi {{ selected.revision }} · {{ rupiah(selected.monthly_price_idr) }}/bulan</p>
+            <ul v-if="products" class="admin-records"><li v-for="product in products.data" :key="product.id"><div><strong>{{ product.name }}</strong><p>{{ rupiah(product.monthly_price_idr) }}/bulan · {{ product.download_kbps }}/{{ product.upload_kbps }} kbps · {{ product.access_type }}</p></div><button type="button" class="secondary-button" :aria-pressed="selected?.id === product.id && selected.revision === product.revision" :disabled="busy" @click="choose(product)">Pilih</button></li><li v-if="!products.data.length">Tidak ada paket tersedia.</li></ul>
+            <div v-if="products" class="admin-pagination"><button type="button" class="secondary-button" :disabled="busy || products.current_page <= 1" @click="loadProducts(products.current_page - 1)">Sebelumnya</button><span>{{ products.current_page }} / {{ products.last_page }}</span><button type="button" class="secondary-button" :disabled="busy || products.current_page >= products.last_page" @click="loadProducts(products.current_page + 1)">Berikutnya</button></div>
+            <div class="security-actions"><button type="button" :disabled="busy || !selected" @click="save">Buat layanan pending</button><button type="button" class="secondary-button" :disabled="busy" @click="creating = false">Batal</button></div>
+        </div>
+        <p v-if="loading" aria-live="polite">Memuat layanan…</p>
+        <ul v-if="rows" class="admin-records"><li v-for="sub in rows.data" :key="sub.id"><div><strong>{{ sub.product_name }}</strong><p>Revisi {{ sub.product_revision }} · {{ rupiah(sub.monthly_price_idr) }}/bulan · {{ sub.access_type }}</p><p>{{ sub.status === 'cancelled' ? 'Dibatalkan' : 'Menunggu pemasangan' }} · Belum aktif</p></div></li><li v-if="!rows.data.length">Belum ada layanan.</li></ul>
+        <div class="admin-pagination"><button type="button" class="secondary-button" :disabled="busy || !rows || rows.current_page <= 1" @click="load((rows?.current_page ?? 1) - 1)">Sebelumnya</button><span v-if="rows">{{ rows.current_page }} / {{ rows.last_page }}</span><button type="button" class="secondary-button" :disabled="busy || !rows || rows.current_page >= rows.last_page" @click="load((rows?.current_page ?? 1) + 1)">Berikutnya</button><button type="button" class="secondary-button" :disabled="busy" @click="load(rows?.current_page ?? 1)">Muat ulang</button></div>
+    </section>
+</template>

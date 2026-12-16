@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { request } from './api';
+import SubscriptionWorkspace from './SubscriptionWorkspace.vue';
 
 type Segment = 'residential' | 'business';
 type Customer = { id: string; name: string; segment: Segment; phone: string | null; email: string | null; version: number };
@@ -36,6 +37,7 @@ const segment = ref<Segment>('residential');
 const phone = ref('');
 const email = ref('');
 const locationForm = ref(false);
+const serviceLocation = ref<Location | null>(null);
 const editingLocation = ref<Location | null>(null);
 const label = ref('');
 const address = ref('');
@@ -46,7 +48,7 @@ function message(e: unknown) { return e instanceof Error ? e.message : 'Perminta
 function segmentLabel(value: Segment) { return value === 'business' ? 'Bisnis' : 'Residensial'; }
 function clearDetail() {
     detailVersion++;
-    selected.value = null; locations.value = []; locationForm.value = false;
+    selected.value = null; serviceLocation.value = null; locations.value = []; locationForm.value = false;
     locationError.value = ''; locationTotal.value = 0; locationPage.value = 1; locationLast.value = 1;
     loadingLocations.value = false;
 }
@@ -77,7 +79,7 @@ function applyFilter() {
 
 async function loadLocations(customer: Customer, next = 1) {
     const version = ++detailVersion;
-    loadingLocations.value = true; locationError.value = ''; locations.value = []; locationTotal.value = 0;
+    loadingLocations.value = true; locationError.value = ''; locations.value = []; serviceLocation.value = null; locationTotal.value = 0;
     try {
         const result = await request<Page<Location>>(base.value + '/' + customer.id + '/locations?page=' + next);
         if (version !== detailVersion) return;
@@ -210,7 +212,7 @@ onMounted(() => void load());
             <ul v-else class="admin-records">
                 <li v-for="location in locations" :key="location.id">
                     <div><strong>{{ location.label }}</strong><p class="location-address">{{ location.address }}</p></div>
-                    <button v-if="canManage" type="button" class="secondary-button" :disabled="busy" @click="openLocation(location)">Edit</button>
+                    <div class="record-actions"><button v-if="organization.permissions.includes('subscriptions.read')" type="button" class="secondary-button" :disabled="busy" :aria-pressed="serviceLocation?.id === location.id" @click="serviceLocation = location">Layanan</button><button v-if="canManage" type="button" class="secondary-button" :disabled="busy" @click="openLocation(location)">Edit</button></div>
                 </li>
                 <li v-if="!locations.length">Belum ada lokasi pemasangan.</li>
             </ul>
@@ -218,6 +220,10 @@ onMounted(() => void load());
                 <button class="secondary-button" type="button" :disabled="busy || locationPage <= 1" @click="locationForm = false; loadLocations(selected, locationPage - 1)">Sebelumnya</button>
                 <span>{{ locationPage }} / {{ locationLast }}</span>
                 <button class="secondary-button" type="button" :disabled="busy || locationPage >= locationLast" @click="locationForm = false; loadLocations(selected, locationPage + 1)">Berikutnya</button>
+            </div>
+            <div v-if="serviceLocation && organization.permissions.includes('subscriptions.read')" class="admin-section">
+                <div class="admin-heading"><h3>{{ serviceLocation.label }}</h3><button type="button" class="secondary-button" :disabled="busy" @click="serviceLocation = null">Tutup layanan</button></div>
+                <SubscriptionWorkspace :key="serviceLocation.id" :organization="organization" :customer="selected.id" :location="serviceLocation.id" :disabled="busy" />
             </div>
         </section>
     </div>
