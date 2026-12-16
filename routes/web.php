@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\BillingController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\IdentitySecurityController;
@@ -65,6 +66,12 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::post('/subscriptions/{subscription}/installation-order', [InstallationOrderController::class, 'store'])->whereUuid('subscription');
             Route::post('/installation-orders/{order}/approve', [InstallationOrderController::class, 'approve'])->whereUuid('order');
             Route::post('/installation-orders/{order}/cancel', [InstallationOrderController::class, 'cancel'])->whereUuid('order');
+            Route::post('/billing/preview', [BillingController::class, 'preview']);
+            Route::get('/invoices', [BillingController::class, 'invoices']);
+            Route::post('/installation-orders/{order}/invoice', [BillingController::class, 'issueInstallation'])->whereUuid('order');
+            Route::get('/payments', [BillingController::class, 'payments']);
+            Route::post('/payments/verify', [BillingController::class, 'verify']);
+            Route::get('/finance/summary', [BillingController::class, 'summary']);
             Route::get('/audit-events', [OrganizationController::class, 'audit']);
             Route::patch('/settings/mfa', [IdentitySecurityController::class, 'organizationMfa'])->middleware('throttle:auth-factor');
         });

@@ -17,6 +17,8 @@ const fee = ref(props.subscription?.installation_fee_idr ?? 0);
 const timing = ref<Terms['installation_timing']>(props.subscription?.installation_timing ?? 'free');
 const reason = ref('');
 const cancelReason = ref('');
+const dueOn = ref('');
+const invoiceId = ref('');
 const cancelling = ref(false);
 const override = computed(() => props.subscription && (fee.value !== props.subscription.installation_fee_idr || timing.value !== props.subscription.installation_timing));
 const busy = computed(() => props.disabled || loading.value);
@@ -33,6 +35,16 @@ async function submit() {
         const result = await request<InstallationOrder>(path, 'POST', { installation_fee_idr: fee.value, installation_timing: timing.value, override_reason: override.value ? reason.value.trim() : null });
         if (!result) throw new Error('Respons order tidak tersedia.');
         order.value = result; notice.value = 'Order tersimpan, menunggu persetujuan.'; emit('changed');
+    } catch (e) { fail(e); } finally { loading.value = false; }
+}
+async function issueInvoice() {
+    if (!order.value || busy.value) return;
+    loading.value = true; error.value = ''; notice.value = '';
+    try {
+        const invoice = await request<{ id: string }>(base + '/installation-orders/' + order.value.id + '/invoice', 'POST', { due_on: dueOn.value });
+        if (!invoice) throw new Error('Invoice tidak tersedia.');
+        invoiceId.value = invoice.id;
+        notice.value = 'Invoice tersedia di menu Keuangan.';
     } catch (e) { fail(e); } finally { loading.value = false; }
 }
 async function transition(action: 'approve' | 'cancel') {
@@ -57,7 +69,14 @@ onMounted(() => void load());
         <p v-if="loading" aria-live="polite">Memproses order…</p>
         <template v-if="order">
             <ul class="admin-records"><li><div><strong>{{ orderLabels[order.status] }}</strong><p>{{ order.customer_name }} · {{ order.location_label }} · {{ order.product_name }} (revisi {{ order.product_revision }})</p><p>Biaya pemasangan {{ rupiah(order.installation_fee_idr) }} · {{ timingLabel(order.installation_timing) }}</p><p v-if="order.override_reason">Alasan khusus: {{ order.override_reason }}</p><p v-if="order.cancel_reason">Alasan batal: {{ order.cancel_reason }}</p><p class="account-id">{{ order.id }}</p></div></li></ul>
-            <p v-if="order.status === 'awaiting_installation_payment'">Pembayaran harus diverifikasi oleh modul pembayaran nanti. Tidak tersedia tombol bypass pembayaran.</p>
+            <template v-if="order.status === 'awaiting_installation_payment'">
+                <p>Terbitkan tagihan, lalu verifikasi penerimaan aktual di menu Keuangan. Tidak tersedia bypass pembayaran.</p>
+                <form v-if="['billing.read', 'billing.issue'].every(p => organization.permissions.includes(p))" class="identity-form admin-editor" @submit.prevent="issueInvoice">
+                    <label>Jatuh tempo pemasangan<input v-model="dueOn" type="date" required :disabled="busy"></label>
+                    <button type="submit" :disabled="busy">Terbitkan invoice</button>
+                    <p v-if="invoiceId" class="account-id">{{ invoiceId }}</p>
+                </form>
+            </template>
             <p v-else-if="order.status === 'ready_for_provisioning'">Gate biaya lolos. Provisioning, konfigurasi ONT, dan verifikasi aktivasi belum tersedia.</p>
             <div v-if="order.status === 'pending_approval'" class="security-actions">
                 <button v-if="approve" type="button" :disabled="busy" @click="transition('approve')">Setujui order</button>
