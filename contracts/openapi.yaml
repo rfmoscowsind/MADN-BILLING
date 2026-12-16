@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MADN ISP OS API",
-    "version": "0.6.0-alpha.4",
+    "version": "0.6.0-alpha.5",
     "description": "Installation ledger plus M2 planning slice. No production provisioning, actual AAA, automated recurring billing or verified external gateway."
   },
   "servers": [
@@ -13667,6 +13667,35 @@
           "network": {
             "type": "string",
             "pattern": "^[0-9.]+/(?:[89]|[12][0-9]|30)$"
+          },
+          "allocation_mode": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "dynamic_pppoe"
+            ]
+          },
+          "dynamic_nas_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "external_pool_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -13725,21 +13754,62 @@
             "format": "uuid"
           },
           "ip_address": {
-            "type": "string",
-            "format": "ipv4"
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "ipv4"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "pppoe_username": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "access_mode": {
             "type": "string",
-            "pattern": "^[a-z0-9][a-z0-9._@-]*$",
-            "maxLength": 64
+            "enum": [
+              "pppoe_fixed",
+              "pppoe_dynamic",
+              "ipoe_fixed"
+            ]
+          },
+          "mac_address": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 17
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "circuit_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "nas_id",
           "pool_id",
-          "mapping_id",
-          "ip_address",
-          "pppoe_username"
+          "mapping_id"
         ]
       },
       "RoutingDomain": {
@@ -13832,6 +13902,35 @@
           "network": {
             "type": "string",
             "pattern": "^[0-9.]+/(?:[89]|[12][0-9]|30)$"
+          },
+          "allocation_mode": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "dynamic_pppoe"
+            ]
+          },
+          "dynamic_nas_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "external_pool_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -13840,7 +13939,10 @@
           "created_at",
           "name",
           "domain_id",
-          "network"
+          "network",
+          "allocation_mode",
+          "dynamic_nas_id",
+          "external_pool_name"
         ]
       },
       "NetworkMapping": {
@@ -13916,13 +14018,26 @@
             "format": "uuid"
           },
           "ip_address": {
-            "type": "string",
-            "format": "ipv4"
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "ipv4"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "pppoe_username": {
-            "type": "string",
-            "pattern": "^[a-z0-9][a-z0-9._@-]*$",
-            "maxLength": 64
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "subscription_id": {
             "type": "string",
@@ -14034,6 +14149,56 @@
                 "type": "null"
               }
             ]
+          },
+          "access_mode": {
+            "type": "string",
+            "enum": [
+              "pppoe_fixed",
+              "pppoe_dynamic",
+              "ipoe_fixed"
+            ]
+          },
+          "mac_address": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 17
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "circuit_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dynamic_pool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dynamic_network": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -14057,7 +14222,12 @@
           "installation_confirmed_by",
           "installation_note",
           "first_period",
-          "activation_verified_at"
+          "activation_verified_at",
+          "access_mode",
+          "mac_address",
+          "circuit_id",
+          "dynamic_pool",
+          "dynamic_network"
         ]
       },
       "ProvisioningOutbox": {
@@ -14751,8 +14921,15 @@
                   "maxLength": 64
                 },
                 "ip_address": {
-                  "type": "string",
-                  "format": "ipv4"
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "ipv4"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "disabled": {
                   "type": "boolean"
@@ -14760,6 +14937,16 @@
                 "profile": {
                   "type": "string",
                   "maxLength": 100
+                },
+                "pool_name": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -14768,9 +14955,13 @@
                 "username",
                 "ip_address",
                 "disabled",
-                "profile"
+                "profile",
+                "pool_name"
               ]
             }
+          },
+          "blocked_reason": {
+            "type": "string"
           }
         },
         "required": [

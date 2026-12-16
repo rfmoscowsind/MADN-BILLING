@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Domain\Identity\Audit;
 use App\Domain\Identity\OrganizationAccess as Access;
+use App\Domain\Network\AddressMode;
 use App\Domain\Network\GenieAcs;
 use App\Domain\Network\Provisioning;
 use Illuminate\Http\JsonResponse;
@@ -42,10 +43,13 @@ final class ObservedBindingController
             abort_unless($sub && $sub->status !== 'cancelled', 404);
             abort_unless(DB::table('product_revisions')->where('organization_id', $organization)->where('product_id', $sub->product_id)->where('revision', $sub->product_revision)->where('access_type', 'pppoe')->exists(), 409);
             $intent = DB::table('network_intents')->where('organization_id', $organization)->where('subscription_id', $sub->id)->first();
-            abort_if($intent && ($intent->nas_id !== $data['nas_id'] || $intent->pppoe_username !== $observed['username'] || $intent->ip_address !== $observed['ip_address']), 409);
+            abort_if($intent && ($intent->nas_id !== $data['nas_id'] || $intent->pppoe_username !== $observed['username'] || ! AddressMode::matches($intent, $observed['ip_address'])), 409);
             abort_if(DB::table('network_intents')->where('organization_id', $organization)->where('subscription_id', '<>', $sub->id)->where('pppoe_username', $observed['username'])->exists(), 409);
             $nas = DB::table('nas_devices')->where('organization_id', $organization)->where('id', $data['nas_id'])->first();
             abort_if(DB::table('network_intents')->where('organization_id', $organization)->where('subscription_id', '<>', $sub->id)->where('domain_id', $nas->domain_id)->where('ip_address', $observed['ip_address'])->exists(), 409);
+            $dynamicPool = DB::table('ip_pools')->where('organization_id', $organization)->where('domain_id', $nas->domain_id)
+                ->where('allocation_mode', 'dynamic_pppoe')->whereRaw('CAST(? AS inet) <<= network', [$observed['ip_address']])->first();
+            abort_if($dynamicPool && (! $intent || $intent->pool_id !== $dynamicPool->id || $intent->access_mode !== 'pppoe_dynamic'), 409);
             $bindings = DB::table('observed_network_bindings')->where('organization_id', $organization)->whereNull('released_at');
             abort_if((clone $bindings)->where('subscription_id', '<>', $sub->id)->where('observed_ip', $observed['ip_address'])->whereIn('nas_id', DB::table('nas_devices')->where('organization_id', $organization)->where('domain_id', $nas->domain_id)->select('id'))->exists(), 409);
             $old = (clone $bindings)->where('subscription_id', $sub->id)->first();

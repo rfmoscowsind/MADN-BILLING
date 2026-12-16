@@ -60,6 +60,9 @@ final class Provisioning
                     if (! (clone $current)->whereIn('status', ['pending', 'failed'])->where('available_at', '<=', now())->exists()) {
                         return;
                     }
+                    if ($intent->access_mode === 'ipoe_fixed') {
+                        throw new RuntimeException('ipoe_adapter_not_verified');
+                    }
                     $router = self::router($organization, $intent->nas_id);
                     $ciphertext = DB::table('network_credentials')->where('organization_id', $organization)->where('intent_id', $id)->value('ciphertext');
                     if (! $ciphertext) {
@@ -68,6 +71,9 @@ final class Provisioning
                     $password = Crypt::decryptString($ciphertext);
                     $mapping = DB::table('network_profile_mappings')->where('organization_id', $organization)->where('id', $intent->mapping_id)->first();
                     $config = config('network.targets')[$intent->nas_id];
+                    if ($intent->auth_authority === 'radius' && ($config['radius_authority_verified'] ?? false) !== true) {
+                        throw new RuntimeException('radius_authority_not_verified');
+                    }
                     $restricted = $intent->desired_state === 'restricted';
                     $localProfile = $restricted ? ($config['restricted_local_profile'] ?? null) : $mapping->local_profile;
                     $radiusGroup = $restricted ? ($config['restricted_radius_group'] ?? null) : $mapping->radius_group;

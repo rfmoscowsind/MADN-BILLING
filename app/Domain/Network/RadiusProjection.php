@@ -17,9 +17,15 @@ final class RadiusProjection
             $name = $intent->pppoe_username;
             // Serialize the username across workers, even before its ownership row exists.
             $db->select('SELECT pg_advisory_xact_lock(hashtext(?))', ['madn:'.$name]);
-            $db->select('SELECT pg_advisory_xact_lock(hashtext(?))', ['madn-ip:'.$intent->ip_address]);
-            if ($db->table('radreply')->where('attribute', 'Framed-IP-Address')->where('value', $intent->ip_address)->where('username', '<>', $name)->exists()) {
-                throw new RuntimeException('radius_address_conflict');
+            $dynamic = ($intent->access_mode ?? 'pppoe_fixed') === 'pppoe_dynamic';
+            if (! $dynamic) {
+                $db->select('SELECT pg_advisory_xact_lock(hashtext(?))', ['madn-ip:'.$intent->ip_address]);
+                if ($db->table('radreply')->where('attribute', 'Framed-IP-Address')->where('value', $intent->ip_address)->where('username', '<>', $name)->exists()) {
+                    throw new RuntimeException('radius_address_conflict');
+                }
+            }
+            if ($db->table('radgroupreply')->where('groupname', $group)->whereIn('attribute', ['Framed-IP-Address', 'Framed-Pool'])->exists()) {
+                throw new RuntimeException('radius_group_address_override');
             }
             $owned = $db->table('madn_managed_identities')->where('username', $name)->lockForUpdate()->first();
             if ($owned && ($owned->intent_id !== $intent->id || $owned->version > $intent->version)) {
@@ -40,7 +46,7 @@ final class RadiusProjection
             if ($disabled) {
                 $checks[] = ['username' => $name, 'attribute' => 'Auth-Type', 'op' => ':=', 'value' => 'Reject'];
             }
-            $replies = [['username' => $name, 'attribute' => 'Framed-IP-Address', 'op' => ':=', 'value' => $intent->ip_address]];
+            $replies = [['username' => $name, 'attribute' => $dynamic ? 'Framed-Pool' : 'Framed-IP-Address', 'op' => ':=', 'value' => $dynamic ? $intent->dynamic_pool : $intent->ip_address]];
             $groups = [['username' => $name, 'groupname' => $group, 'priority' => 1]];
             foreach (['radcheck' => $checks, 'radreply' => $replies, 'radusergroup' => $groups] as $table => $rows) {
                 $db->table($table)->where('username', $name)->delete();

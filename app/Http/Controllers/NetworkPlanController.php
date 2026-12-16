@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Domain\Identity\Audit;
 use App\Domain\Identity\OrganizationAccess as Access;
+use App\Domain\Network\AddressMode;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -48,6 +49,9 @@ final class NetworkPlanController
                 'name' => ['required', 'string', 'max:100'],
                 'domain_id' => ['required', 'uuid'],
                 'network' => ['required', 'string', 'max:18', 'regex:/^[0-9.]+\/(?:[89]|[12][0-9]|30)$/D'],
+                'allocation_mode' => ['sometimes', Rule::in(['fixed', 'dynamic_pppoe'])],
+                'dynamic_nas_id' => ['nullable', 'uuid', 'required_if:allocation_mode,dynamic_pppoe'],
+                'external_pool_name' => ['nullable', 'string', 'max:100', 'regex:/^[A-Za-z0-9][A-Za-z0-9._-]*$/D', 'required_if:allocation_mode,dynamic_pppoe'],
             ]),
             'exclusions' => $request->validate([
                 'pool_id' => ['required', 'uuid'],
@@ -65,18 +69,32 @@ final class NetworkPlanController
         if (in_array($resource, ['pools', 'exclusions'], true)) {
             $data['network'] = $this->network($data['network']);
         }
+        if ($resource === 'pools') {
+            $data['allocation_mode'] ??= 'fixed';
+            $data['dynamic_nas_id'] = isset($data['dynamic_nas_id']) ? strtolower($data['dynamic_nas_id']) : null;
+            $data['external_pool_name'] ??= null;
+            abort_if($data['allocation_mode'] === 'fixed' && ($data['dynamic_nas_id'] !== null || $data['external_pool_name'] !== null), 422);
+        }
         $row = DB::transaction(function () use ($request, $organization, $resource, $data): object {
             $this->lockOrganization($organization);
             if (in_array($resource, ['nas', 'pools'], true)) {
                 abort_unless($this->table($organization, 'routing_domains')->where('id', $data['domain_id'])->exists(), 404);
             }
             if ($resource === 'pools') {
+                if ($data['allocation_mode'] === 'dynamic_pppoe') {
+                    abort_unless($this->table($organization, 'nas_devices')->where('id', $data['dynamic_nas_id'])
+                        ->where('domain_id', $data['domain_id'])->exists(), 409);
+                    abort_if($this->table($organization, 'observed_network_bindings')->whereNull('released_at')
+                        ->whereIn('nas_id', $this->table($organization, 'nas_devices')->where('domain_id', $data['domain_id'])->select('id'))
+                        ->whereRaw('observed_ip <<= CAST(? AS cidr)', [$data['network']])->exists(), 409);
+                }
                 abort_if($this->table($organization, 'ip_pools')->where('domain_id', $data['domain_id'])
                     ->whereRaw('network && CAST(? AS cidr)', [$data['network']])->exists(), 409);
             }
             if ($resource === 'exclusions') {
                 $pool = $this->table($organization, 'ip_pools')->where('id', $data['pool_id'])->first();
                 abort_unless($pool, 404);
+                abort_unless($pool->allocation_mode === 'fixed', 409, 'Dynamic pools must match the approved external range.');
                 abort_unless($this->table($organization, 'ip_pools')->where('id', $pool->id)
                     ->whereRaw('CAST(? AS cidr) <<= network', [$data['network']])->exists(), 422);
                 $data['domain_id'] = $pool->domain_id;
@@ -110,9 +128,25 @@ final class NetworkPlanController
             'nas_id' => ['required', 'uuid'],
             'pool_id' => ['required', 'uuid'],
             'mapping_id' => ['required', 'uuid'],
-            'ip_address' => ['required', 'ipv4'],
-            'pppoe_username' => ['required', 'string', 'max:64', 'regex:/^[a-z0-9][a-z0-9._@-]*$/D'],
+            'access_mode' => ['sometimes', Rule::in(['pppoe_fixed', 'pppoe_dynamic', 'ipoe_fixed'])],
+            'ip_address' => ['nullable', 'ipv4'],
+            'pppoe_username' => ['nullable', 'string', 'max:64', 'regex:/^[a-z0-9][a-z0-9._@-]*$/D'],
+            'mac_address' => ['nullable', 'string', 'regex:/^(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/D'],
+            'circuit_id' => ['nullable', 'string', 'max:120', 'regex:/^[A-Za-z0-9][A-Za-z0-9:._\/-]*$/D'],
         ]);
+        $input['access_mode'] ??= 'pppoe_fixed';
+        foreach (['ip_address', 'pppoe_username', 'mac_address', 'circuit_id'] as $key) {
+            $input[$key] ??= null;
+        }
+        $dynamic = $input['access_mode'] === 'pppoe_dynamic';
+        $ipoe = $input['access_mode'] === 'ipoe_fixed';
+        abort_unless(($dynamic ? $input['ip_address'] === null : $input['ip_address'] !== null)
+            && ($ipoe ? $input['pppoe_username'] === null && $input['mac_address'] !== null && $input['circuit_id'] !== null
+                : $input['pppoe_username'] !== null && $input['mac_address'] === null && $input['circuit_id'] === null), 422);
+        if ($ipoe) {
+            $input['mac_address'] = strtolower($input['mac_address']);
+            abort_if((hexdec(substr($input['mac_address'], 0, 2)) & 1) !== 0 || $input['mac_address'] === '00:00:00:00:00:00', 422);
+        }
         foreach (['nas_id', 'pool_id', 'mapping_id'] as $key) {
             $input[$key] = strtolower($input[$key]);
         }
@@ -143,28 +177,37 @@ final class NetworkPlanController
 
             $terms = $this->table($organization, 'product_revisions')->where('product_id', $sub->product_id)
                 ->where('revision', $sub->product_revision)->first();
-            abort_unless($terms && $terms->access_type === 'pppoe', 409);
+            $dynamic = $input['access_mode'] === 'pppoe_dynamic';
+            $ipoe = $input['access_mode'] === 'ipoe_fixed';
+            abort_unless($terms && $terms->access_type === ($ipoe ? 'ipoe' : 'pppoe'), 409);
             $nas = $this->table($organization, 'nas_devices')->where('id', $input['nas_id'])->first();
             $pool = $this->table($organization, 'ip_pools')->where('id', $input['pool_id'])->first();
             $mapping = $this->table($organization, 'network_profile_mappings')->where('id', $input['mapping_id'])->first();
             abort_unless($nas && $pool && $mapping, 404);
             abort_unless($nas->domain_id === $pool->domain_id && $mapping->nas_id === $nas->id
                 && $mapping->product_id === $sub->product_id && $mapping->product_revision === $sub->product_revision, 409);
-            $usable = $this->table($organization, 'ip_pools')->where('id', $pool->id)
-                ->whereRaw('CAST(? AS inet) <<= network AND host(CAST(? AS inet)) <> host(network(network)) AND host(CAST(? AS inet)) <> host(broadcast(network))',
-                    [$input['ip_address'], $input['ip_address'], $input['ip_address']])->exists();
-            abort_unless($usable, 422);
-            abort_if($this->table($organization, 'ip_exclusions')->where('domain_id', $nas->domain_id)
-                ->whereRaw('CAST(? AS inet) <<= network', [$input['ip_address']])->exists(), 409);
-
-            abort_if($this->table($organization, 'observed_network_bindings')->whereNull('released_at')
-                ->where(fn ($q) => $q->where('subscription_id', $sub->id)->orWhere('pppoe_username', $input['pppoe_username'])->orWhere(fn ($q) => $q->where('observed_ip', $input['ip_address'])->whereIn('nas_id', $this->table($organization, 'nas_devices')->where('domain_id', $nas->domain_id)->select('id'))))->exists(), 409);
+            abort_unless($dynamic ? $pool->allocation_mode === 'dynamic_pppoe' && $pool->dynamic_nas_id === $nas->id
+                : $pool->allocation_mode === 'fixed', 409);
+            if (! $dynamic) {
+                abort_unless(AddressMode::contains($pool->network, $input['ip_address']), 422);
+                abort_if($this->table($organization, 'ip_exclusions')->where('domain_id', $nas->domain_id)
+                    ->whereRaw('CAST(? AS inet) <<= network', [$input['ip_address']])->exists(), 409);
+            }
+            $observed = $this->table($organization, 'observed_network_bindings')->whereNull('released_at');
+            abort_if((clone $observed)->where('subscription_id', $sub->id)->exists(), 409);
+            if ($input['pppoe_username'] !== null) {
+                abort_if((clone $observed)->where('pppoe_username', $input['pppoe_username'])->exists(), 409);
+            }
+            $observed->whereIn('nas_id', $this->table($organization, 'nas_devices')->where('domain_id', $nas->domain_id)->select('id'));
+            abort_if($dynamic ? $observed->whereRaw('observed_ip <<= CAST(? AS cidr)', [$pool->network])->exists()
+                : $observed->where('observed_ip', $input['ip_address'])->exists(), 409);
             $id = (string) Str::uuid();
             DB::table('network_intents')->insert([
                 ...$input, 'id' => $id, 'organization_id' => $organization, 'subscription_id' => $sub->id,
                 'domain_id' => $nas->domain_id, 'auth_authority' => $nas->auth_authority, 'created_at' => now(),
+                'dynamic_pool' => $dynamic ? $pool->external_pool_name : null, 'dynamic_network' => $dynamic ? $pool->network : null,
             ]);
-            foreach (['mikrotik_local', 'radius'] as $target) {
+            foreach ($ipoe ? [] : ['mikrotik_local', 'radius'] as $target) {
                 DB::table('provisioning_outbox')->insert([
                     'id' => (string) Str::uuid(), 'organization_id' => $organization, 'intent_id' => $id,
                     'version' => 1, 'target' => $target, 'created_at' => now(),
@@ -286,6 +329,7 @@ final class NetworkPlanController
         abort_unless($nas->count() === count(array_unique($nasIds)), 404);
         $names = array_column($observations, 'pppoe_username');
         $intents = $this->table($organization, 'network_intents')->whereIn('pppoe_username', $names)->get()->keyBy('pppoe_username');
+        $dynamicPools = $this->table($organization, 'ip_pools')->where('allocation_mode', 'dynamic_pppoe')->whereIn('domain_id', $nas->pluck('domain_id')->unique())->get()->groupBy('domain_id');
         $reservations = $this->table($organization, 'network_intents')->whereIn('ip_address', array_column($observations, 'ip_address'))->get()
             ->keyBy(fn ($intent) => $intent->domain_id.':'.$intent->ip_address);
         $namesCount = array_count_values($names);
@@ -309,10 +353,12 @@ final class NetworkPlanController
 
                 return (ip2long($observation['ip_address']) & $mask) === ip2long($base);
             });
+            $dynamicPool = $dynamicPools->get($device->domain_id, collect())->first(fn ($pool) => AddressMode::contains($pool->network, $observation['ip_address']));
             $status = match (true) {
                 $age < 0 || $age > 900 => 'stale',
                 $namesCount[$observation['pppoe_username']] > 1 || $addressCounts[$addressKeys[$i]] > 1 => 'conflict',
-                $known && ($known->nas_id !== $device->id || $known->ip_address !== $observation['ip_address']) => 'conflict',
+                $known && ($known->nas_id !== $device->id || ! AddressMode::matches($known, $observation['ip_address'])) => 'conflict',
+                $dynamicPool && (! $known || $known->pool_id !== $dynamicPool->id) => 'conflict',
                 $reserved && (! $known || $reserved->id !== $known->id) => 'conflict',
                 $excluded => 'conflict',
                 $known !== null => 'candidate',

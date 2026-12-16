@@ -46,7 +46,7 @@ final class RouterOs
         $rows = $this->secrets($intent);
         $tag = 'madn:'.$intent->id.':v'.$intent->version;
         $fields = ['name' => $intent->pppoe_username, 'password' => $password, 'profile' => $profile,
-            'service' => 'pppoe', 'remote-address' => $intent->ip_address, 'disabled' => $disabled ? 'true' : 'false', 'comment' => $tag];
+            'service' => 'pppoe', 'remote-address' => $intent->dynamic_pool ?? $intent->ip_address, 'disabled' => $disabled ? 'true' : 'false', 'comment' => $tag];
         if (count($rows) > 1) {
             throw new RuntimeException('duplicate_router_identity');
         }
@@ -76,6 +76,21 @@ final class RouterOs
 
     public function assertAddressAvailable(object $intent): void
     {
+        if (($intent->access_mode ?? 'pppoe_fixed') === 'pppoe_dynamic') {
+            // An existing exclusive pool must be explicitly approved per NAS; never modify its ranges.
+            if (($this->config['dynamic_pools'][$intent->dynamic_pool] ?? null) !== $intent->dynamic_network) {
+                throw new RuntimeException('dynamic_pool_not_approved');
+            }
+            [$first, $last] = AddressMode::usableRange($intent->dynamic_network);
+            $rows = $this->rows('/ip/pool', ['name' => $intent->dynamic_pool, '.proplist' => 'name,ranges,next-pool']);
+            if (count($rows) !== 1 || ($rows[0]['name'] ?? null) !== $intent->dynamic_pool
+                || ($rows[0]['ranges'] ?? null) !== long2ip($first).'-'.long2ip($last)
+                || ! in_array($rows[0]['next-pool'] ?? 'none', ['none', ''], true)) {
+                throw new RuntimeException('dynamic_pool_drift');
+            }
+
+            return;
+        }
         foreach ([['/ppp/secret', 'remote-address'], ['/ppp/active', 'address']] as [$path, $field]) {
             $rows = $this->rows($path, [$field => $intent->ip_address, '.proplist' => 'name,'.$field]);
             foreach ($rows as $row) {
@@ -107,8 +122,12 @@ final class RouterOs
     {
         $rows = $this->rows('/ppp/active', ['name' => $intent->pppoe_username, '.proplist' => '.id,name,address,service']);
 
+        if (($intent->access_mode ?? 'pppoe_fixed') === 'pppoe_dynamic') {
+            $this->assertAddressAvailable($intent);
+        }
+
         return count($rows) === 1 && ($rows[0]['name'] ?? null) === $intent->pppoe_username
-            && ($rows[0]['address'] ?? null) === $intent->ip_address && ($rows[0]['service'] ?? null) === 'pppoe';
+            && AddressMode::matches($intent, (string) ($rows[0]['address'] ?? '')) && ($rows[0]['service'] ?? null) === 'pppoe';
     }
 
     public function disconnect(object $intent): void

@@ -23,11 +23,12 @@ final class ProvisioningPreviewController
         $manifest = $this->manifest($organization, $intent);
         $input = $request->validate([
             'observations' => ['present', 'array', 'list', 'max:2'],
-            'observations.*' => ['required', 'array:target,version,username,ip_address,profile,disabled,observed_at'],
+            'observations.*' => ['required', 'array:target,version,username,ip_address,pool_name,profile,disabled,observed_at'],
             'observations.*.target' => ['required', 'distinct', Rule::in(['mikrotik_local', 'radius'])],
             'observations.*.version' => ['required', 'integer', 'min:1'],
             'observations.*.username' => ['required', 'string', 'max:64'],
-            'observations.*.ip_address' => ['required', 'ipv4'],
+            'observations.*.ip_address' => ['present', 'nullable', 'ipv4'],
+            'observations.*.pool_name' => ['nullable', 'string', 'max:100'],
             'observations.*.profile' => ['required', 'string', 'max:100'],
             'observations.*.disabled' => ['required', 'boolean'],
             'observations.*.observed_at' => ['required', 'date_format:Y-m-d\TH:i:sP'],
@@ -43,11 +44,11 @@ final class ProvisioningPreviewController
                 if ($age < 0 || $age > 900) {
                     $status = 'stale';
                 } else {
-                    foreach (['version', 'username', 'ip_address', 'profile', 'disabled'] as $field) {
+                    foreach (['version', 'username', 'ip_address', 'pool_name', 'profile', 'disabled'] as $field) {
                         $value = match ($field) {
                             'version' => (int) $actual[$field],
                             'disabled' => (bool) $actual[$field],
-                            default => $actual[$field],
+                            default => $actual[$field] ?? null,
                         };
                         if ($value !== $target[$field]) {
                             $diff[] = $field;
@@ -71,9 +72,14 @@ final class ProvisioningPreviewController
         ]);
         abort_unless($row, 404);
 
+        if ($row->access_mode === 'ipoe_fixed') {
+            return ['intent_id' => $row->id, 'nas_id' => $row->nas_id, 'auth_authority' => $row->auth_authority, 'plan_only' => true,
+                'targets' => [], 'blocked_reason' => 'ipoe_trusted_circuit_adapter_not_verified'];
+        }
+
         $common = [
             'version' => $row->version, 'username' => $row->pppoe_username,
-            'ip_address' => $row->ip_address, 'disabled' => $row->desired_state === 'disabled',
+            'ip_address' => $row->ip_address, 'pool_name' => $row->dynamic_pool, 'disabled' => $row->desired_state === 'disabled',
         ];
 
         $config = config('network.targets')[$row->nas_id] ?? [];

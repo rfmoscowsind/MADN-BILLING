@@ -101,6 +101,8 @@ final class ProvisioningController
 
     private function configured(object $row): void
     {
+        abort_if($row->access_mode === 'ipoe_fixed', 409, 'IPoE reservation only: trusted circuit enforcement not verified.');
+        abort_if($row->auth_authority === 'radius' && (config('network.targets')[$row->nas_id]['radius_authority_verified'] ?? false) !== true, 409, 'RADIUS authority lab verification required.');
         try {
             Provisioning::router($row->organization_id, $row->nas_id);
         } catch (RuntimeException) {
