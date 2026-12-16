@@ -95,6 +95,7 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::post('/subscriptions/{subscription}/holds/{hold}/release', [ServiceHoldController::class, 'release'])->whereUuid('subscription')->whereUuid('hold');
             Route::post('/billing/preview', [BillingController::class, 'preview']);
             Route::post('/subscriptions/{subscription}/billing-preview', [BillingController::class, 'previewSubscription'])->whereUuid('subscription');
+            Route::get('/subscriptions/{subscription}/postpaid-forecast', [BillingController::class, 'postpaidForecast'])->whereUuid('subscription');
             Route::get('/invoices', [BillingController::class, 'invoices']);
             Route::post('/installation-orders/{order}/invoice', [BillingController::class, 'issueInstallation'])->whereUuid('order');
             Route::get('/payments/tripay', [TriPayController::class, 'index']);

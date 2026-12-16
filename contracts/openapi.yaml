@@ -12137,6 +12137,164 @@
           }
         }
       }
+    },
+    "/organizations/{organization}/subscriptions/{subscription}/postpaid-forecast": {
+      "get": {
+        "summary": "Read a non-payable postpaid estimate from the pinned active billing schedule; never issues an invoice",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "subscription",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Forecast status and optional estimate",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "not_applicable",
+                            "not_due",
+                            "blocked",
+                            "awaiting_finalization",
+                            "available"
+                          ]
+                        },
+                        "forecast": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "as_of": {
+                              "type": "string",
+                              "format": "date"
+                            },
+                            "forecast_on": {
+                              "type": "string",
+                              "format": "date"
+                            },
+                            "period_start": {
+                              "type": "string",
+                              "format": "date"
+                            },
+                            "period_end_exclusive": {
+                              "type": "string",
+                              "format": "date"
+                            },
+                            "final_invoice_not_before": {
+                              "type": "string",
+                              "format": "date"
+                            },
+                            "estimated_chargeable_days": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "period_days": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "estimated_discount_idr": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "estimated_total_idr": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "payable": {
+                              "type": "boolean",
+                              "enum": [
+                                false
+                              ]
+                            }
+                          },
+                          "required": [
+                            "as_of",
+                            "forecast_on",
+                            "period_start",
+                            "period_end_exclusive",
+                            "final_invoice_not_before",
+                            "estimated_chargeable_days",
+                            "period_days",
+                            "estimated_discount_idr",
+                            "estimated_total_idr",
+                            "payable"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "forecast"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped object not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {

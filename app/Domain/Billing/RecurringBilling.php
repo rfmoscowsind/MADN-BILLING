@@ -45,6 +45,81 @@ final class RecurringBilling
         return $month->startOfMonth()->addDays(min($anchor, $month->daysInMonth) - 1);
     }
 
+    private static function calculateCycle(int $organization, string $id, object $account, object $terms, CarbonImmutable $month, CarbonImmutable $start, CarbonImmutable $end, ?string $cutoff): array
+    {
+        $pauses = DB::table('billing_pauses')->where('organization_id', $organization)->where('subscription_id', $id)
+            ->where('start_on', '<', $end->toDateString())->where(fn ($q) => $q->whereNull('end_on')->orWhere('end_on', '>', $start->toDateString()))
+            ->get()->map(fn ($row) => ['start' => $row->start_on, 'end' => $row->end_on ?? $end->toDateString()])->all();
+        if ($cutoff !== null) {
+            $pauses[] = ['start' => $cutoff, 'end' => $end->toDateString()];
+        }
+        if ($account->first_cycle && $account->first_period === 'free_until_anchor' && $account->activated_on > $start->toDateString()) {
+            $pauses[] = ['start' => $start->toDateString(), 'end' => $end->toDateString()];
+        }
+        $discounts = DB::table('billing_discounts')->where('organization_id', $organization)->where('subscription_id', $id);
+        $discount = (clone $discounts)->whereNull('closed_at')->where('starts_on', '<=', $start->toDateString())->first();
+        $inputs = [
+            'cycle_month' => $month->format('Y-m'), 'anchor_day' => $account->anchor_day,
+            'billing_mode' => $terms->billing_mode, 'activation_date' => $account->charge_from ?? $account->activated_on,
+            'monthly_price_idr' => $terms->monthly_price_idr, 'lead_days' => $account->lead_days,
+            'grace_days' => $account->grace_days, 'rounding' => $account->rounding,
+            'excluded_intervals' => $pauses, 'discount_kind' => $discount?->kind ?? 'nominal', 'discount_value' => $discount?->value ?? 0,
+        ];
+        $calculation = BillingCalendar::preview($inputs);
+        unset($calculation['preview_only']);
+        $calculation['inputs'] = $inputs;
+        $calculation['discount_grant_id'] = $calculation['discount_idr'] > 0 ? $discount?->id : null;
+
+        return [$calculation, $discount];
+    }
+
+    public function postpaidForecast(int $organization, string $id): array
+    {
+        return DB::transaction(function () use ($organization, $id): array {
+            // Use the same organization lock protocol as the ledger writers for a consistent read.
+            DB::table('organizations')->where('id', $organization)->sharedLock()->first();
+            $sub = DB::table('subscriptions')->where('organization_id', $organization)->where('id', $id)->first();
+            abort_unless($sub, 404);
+            $terms = DB::table('product_revisions')->where('organization_id', $organization)->where('product_id', $sub->product_id)
+                ->where('revision', $sub->product_revision)->first();
+            $account = DB::table('billing_accounts')->where('organization_id', $organization)->where('subscription_id', $id)->first();
+            $empty = fn (string $status) => ['status' => $status, 'forecast' => null];
+            if ($sub->status !== 'active' || $terms?->billing_mode !== 'postpaid' || ! $account || ! $sub->activation_intent_id) {
+                return $empty('not_applicable');
+            }
+            $today = CarbonImmutable::now('Asia/Jakarta')->startOfDay();
+            $month = CarbonImmutable::parse($account->next_cycle_month, 'Asia/Jakarta');
+            $due = self::anchor($month, $account->anchor_day);
+            $forecastOn = $due->subDays($account->lead_days);
+            if ($today->lt($forecastOn)) {
+                return $empty('not_due');
+            }
+            $intent = DB::table('network_intents')->where('organization_id', $organization)->where('id', $sub->activation_intent_id)->first();
+            if (! $intent || ! $intent->activation_verified_at || $intent->applied_state !== 'enabled' || $intent->applied_version !== $intent->version
+                || ServiceHolds::open($organization, $id)->exists()
+                || ServiceHolds::unreviewedDebt($organization, $id)->where('isolation_eligible_on', '<=', $today->toDateString())->exists()
+                || DB::table('billing_pauses')->where('organization_id', $organization)->where('subscription_id', $id)->whereNull('end_on')->exists()
+                || DB::table('billing_review_items')->where('organization_id', $organization)->where('subscription_id', $id)->whereNull('resolved_at')->exists()
+                || DB::table('billing_rollovers')->where('organization_id', $organization)->where('subscription_id', $id)->whereNull('processed_at')->exists()) {
+                return $empty('blocked');
+            }
+            if ($today->gte($due)) {
+                return $empty('awaiting_finalization');
+            }
+            $start = self::anchor($month->subMonthNoOverflow(), $account->anchor_day);
+            [$calculation] = self::calculateCycle($organization, $id, $account, $terms, $month, $start, $due, null);
+
+            return ['status' => 'available', 'forecast' => [
+                'as_of' => $today->toDateString(), 'forecast_on' => $forecastOn->toDateString(),
+                'period_start' => $start->toDateString(), 'period_end_exclusive' => $due->toDateString(),
+                'final_invoice_not_before' => $due->toDateString(),
+                'estimated_chargeable_days' => $calculation['chargeable_days'],
+                'period_days' => $calculation['period_days'], 'estimated_discount_idr' => $calculation['discount_idr'],
+                'estimated_total_idr' => $calculation['total_idr'], 'payable' => false,
+            ]];
+        });
+    }
+
     public function run(int $organization, int $limit = 100): array
     {
         $today = CarbonImmutable::now('Asia/Jakarta')->startOfDay();
@@ -119,28 +194,8 @@ final class RecurringBilling
                     if ($today->lt($issue) && $cutoff === null) {
                         break;
                     }
-                    $pauses = DB::table('billing_pauses')->where('organization_id', $organization)->where('subscription_id', $id)
-                        ->where('start_on', '<', $end->toDateString())->where(fn ($q) => $q->whereNull('end_on')->orWhere('end_on', '>', $start->toDateString()))
-                        ->get()->map(fn ($row) => ['start' => $row->start_on, 'end' => $row->end_on ?? $end->toDateString()])->all();
-                    if ($cutoff !== null) {
-                        $pauses[] = ['start' => $cutoff, 'end' => $end->toDateString()];
-                    }
-                    if ($account->first_cycle && $account->first_period === 'free_until_anchor' && $account->activated_on > $start->toDateString()) {
-                        $pauses[] = ['start' => $start->toDateString(), 'end' => $end->toDateString()];
-                    }
+                    [$calculation, $discount] = self::calculateCycle($organization, $id, $account, $terms, $month, $start, $end, $cutoff);
                     $discounts = DB::table('billing_discounts')->where('organization_id', $organization)->where('subscription_id', $id);
-                    $discount = (clone $discounts)->whereNull('closed_at')->where('starts_on', '<=', $start->toDateString())->first();
-                    $inputs = [
-                        'cycle_month' => $month->format('Y-m'), 'anchor_day' => $account->anchor_day,
-                        'billing_mode' => $terms->billing_mode, 'activation_date' => $account->charge_from ?? $account->activated_on,
-                        'monthly_price_idr' => $terms->monthly_price_idr, 'lead_days' => $account->lead_days,
-                        'grace_days' => $account->grace_days, 'rounding' => $account->rounding,
-                        'excluded_intervals' => $pauses, 'discount_kind' => $discount?->kind ?? 'nominal', 'discount_value' => $discount?->value ?? 0,
-                    ];
-                    $calculation = BillingCalendar::preview($inputs);
-                    unset($calculation['preview_only']);
-                    $calculation['inputs'] = $inputs;
-                    $calculation['discount_grant_id'] = $calculation['discount_idr'] > 0 ? $discount?->id : null;
                     if ($discount && $calculation['discount_idr'] > 0) {
                         $used = $discount->cycles_used + 1;
                         $closed = $discount->cycle_limit !== null && $used >= $discount->cycle_limit;

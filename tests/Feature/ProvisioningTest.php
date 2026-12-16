@@ -346,6 +346,73 @@ final class ProvisioningTest extends TestCase
         $this->travelBack();
     }
 
+    public function test_postpaid_forecast_is_non_collectible_and_uses_actual_billing_snapshot(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2027-01-10 10:00:00', 'Asia/Jakarta'));
+        [$org, $base, $sub, $id] = $this->activeBillingFixture('postpaid', 'fixed_prorata');
+        $path = "$base/subscriptions/$sub/postpaid-forecast";
+        $billing = new RecurringBilling;
+        $this->travelTo(CarbonImmutable::parse('2027-02-02 23:59:59', 'Asia/Jakarta'));
+        $this->getJson($path)->assertOk()->assertJsonPath('data.status', 'not_due')->assertJsonPath('data.forecast', null);
+        $this->travelTo(CarbonImmutable::parse('2027-02-03 00:00:00', 'Asia/Jakarta'));
+        $this->getJson($path)->assertOk()->assertJsonPath('data.status', 'available')
+            ->assertJsonPath('data.forecast.forecast_on', '2027-02-03')
+            ->assertJsonPath('data.forecast.final_invoice_not_before', '2027-02-10')
+            ->assertJsonPath('data.forecast.estimated_total_idr', 150000)
+            ->assertJsonPath('data.forecast.payable', false);
+        $this->assertSame(0, $billing->run($org)['issued']);
+        $this->assertDatabaseMissing('invoices', ['subscription_id' => $sub]);
+        $this->assertDatabaseMissing('billing_cycles', ['subscription_id' => $sub]);
+        $this->assertDatabaseHas('billing_accounts', ['subscription_id' => $sub, 'next_cycle_month' => '2027-02-01']);
+        $hold = $this->postJson("$base/subscriptions/$sub/holds", ['kind' => 'cuti', 'reason' => 'QA leave'])->assertCreated()->json('data.id');
+        $this->fakeAppliedState($id, 'restricted');
+        $this->getJson($path)->assertOk()->assertJsonPath('data.status', 'blocked')->assertJsonPath('data.forecast', null);
+        $this->travelTo(CarbonImmutable::parse('2027-02-05 00:00:00', 'Asia/Jakarta'));
+        $this->postJson("$base/subscriptions/$sub/holds/$hold/release", ['reason' => 'QA restored'])->assertOk();
+        $this->fakeAppliedState($id, 'enabled');
+        $this->getJson($path)->assertOk()->assertJsonPath('data.status', 'available')
+            ->assertJsonPath('data.forecast.estimated_chargeable_days', 29)->assertJsonPath('data.forecast.estimated_total_idr', 140323);
+        $this->getJson("$base/subscriptions/".Str::uuid().'/postpaid-forecast')->assertNotFound();
+        $this->travelTo(CarbonImmutable::parse('2027-02-10 00:00:00', 'Asia/Jakarta'));
+        $this->getJson($path)->assertOk()->assertJsonPath('data.status', 'awaiting_finalization');
+        $this->assertSame(1, $billing->run($org)['issued']);
+        $this->assertSame(0, $billing->run($org)['issued']);
+        $this->assertDatabaseHas('invoices', ['subscription_id' => $sub, 'amount_idr' => 140323]);
+        $this->assertSame(1, DB::table('invoices')->where('subscription_id', $sub)->count());
+        $this->travelBack();
+    }
+
+    public function test_postpaid_forecast_does_not_consume_grant_and_is_organization_scoped(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2027-01-10 10:00:00', 'Asia/Jakarta'));
+        [$org, $base, $sub] = $this->activeBillingFixture('postpaid', 'fixed_prorata');
+        $grant = $this->postJson("$base/subscriptions/$sub/discounts", [
+            'request_id' => (string) Str::uuid(), 'kind' => 'nominal', 'value' => 10000,
+            'starts_on' => '2027-01-10', 'cycle_limit' => 1, 'reason' => 'QA forecast grant',
+        ])->assertCreated()->json('data.id');
+        $this->travelTo(CarbonImmutable::parse('2027-02-03 10:00:00', 'Asia/Jakarta'));
+        $path = "$base/subscriptions/$sub/postpaid-forecast";
+        for ($i = 0; $i < 2; $i++) {
+            $this->getJson($path)->assertOk()->assertJsonPath('data.forecast.estimated_discount_idr', 10000)
+                ->assertJsonPath('data.forecast.estimated_total_idr', 140000);
+        }
+        $this->assertDatabaseHas('billing_discounts', ['id' => $grant, 'cycles_used' => 0, 'closed_at' => null]);
+        $owner = auth()->user();
+        $other = $this->user('+6286200000892');
+        $otherOrg = $this->organization($other);
+        $this->signIn($other);
+        $this->getJson($path)->assertNotFound();
+        $this->getJson("/api/v1/organizations/$otherOrg/subscriptions/$sub/postpaid-forecast")->assertNotFound();
+        DB::table('organization_memberships')->insert(['organization_id' => $org, 'user_id' => $other->id, 'is_owner' => false]);
+        $this->getJson($path)->assertForbidden();
+        $this->signIn($owner);
+        $this->travelTo(CarbonImmutable::parse('2027-02-10 10:00:00', 'Asia/Jakarta'));
+        $this->assertSame(1, (new RecurringBilling)->run($org)['issued']);
+        $this->assertDatabaseHas('invoices', ['subscription_id' => $sub, 'amount_idr' => 140000]);
+        $this->assertDatabaseHas('billing_discounts', ['id' => $grant, 'cycles_used' => 1, 'close_reason' => 'Cycle limit reached']);
+        $this->travelBack();
+    }
+
     private function activeBillingFixture(string $mode, string $resume): array
     {
         $owner = $this->user('+6286200000891');

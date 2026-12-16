@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Domain\Billing\BillingCalendar;
 use App\Domain\Billing\InvoiceSettlement;
+use App\Domain\Billing\RecurringBilling;
 use App\Domain\Identity\Audit;
 use App\Domain\Identity\OrganizationAccess as Access;
 use Illuminate\Http\JsonResponse;
@@ -55,6 +56,15 @@ final class BillingController
             'configured_resume_mode' => $policy->override_resume ?? $policy->resume_mode,
             'resume_policy_applied' => false, 'hypothetical_activation' => true,
         ]]);
+    }
+
+    public function postpaidForecast(Request $request, int $organization, string $subscription): JsonResponse
+    {
+        foreach (['billing.read', 'customers.read', 'subscriptions.read'] as $permission) {
+            Access::requirePermission($request->user(), $organization, $permission);
+        }
+
+        return response()->json(['data' => (new RecurringBilling)->postpaidForecast($organization, $subscription)]);
     }
 
     private function previewInput(Request $request): array
