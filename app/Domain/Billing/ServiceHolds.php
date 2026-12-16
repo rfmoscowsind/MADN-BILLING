@@ -37,7 +37,7 @@ final class ServiceHolds
     {
         $today = now('Asia/Jakarta')->toDateString();
         if (DB::table('invoices')->where('organization_id', $organization)->where('subscription_id', $sub->id)
-            ->where('kind', 'recurring')->whereNull('paid_at')->where('due_on', '<', $today)->exists()) {
+            ->where('kind', 'recurring')->whereNull('paid_at')->whereNull('waived_at')->where('due_on', '<', $today)->exists()) {
             return;
         }
         $count = self::open($organization, $sub->id)->where('kind', 'financial')
@@ -105,23 +105,24 @@ final class ServiceHolds
                 $anchor = RecurringBilling::anchor($today, $account->anchor_day);
                 $end = $today->lte($anchor) ? $anchor : RecurringBilling::anchor($today->addMonthNoOverflow(), $account->anchor_day);
             }
-            // Rolling schedules may overlap previously invoiced periods; block automatic issuance for explicit reconciliation.
             if ($account && $account->resume_mode === 'rolling') {
-                $last = DB::table('invoices')->where('organization_id', $organization)->where('subscription_id', $subscription)
-                    ->where('kind', 'recurring')->orderByDesc('period_end')->first();
-                if ($last) {
-                    DB::table('billing_review_items')->insertOrIgnore([
-                        'id' => (string) Str::uuid(), 'organization_id' => $organization, 'subscription_id' => $subscription,
-                        'invoice_id' => $last->id, 'reason' => 'rolling_resume_review', 'created_at' => now(),
-                    ]);
-                } else {
-                    $mode = DB::table('subscriptions as s')->join('product_revisions as r', function ($join): void {
-                        $join->on('r.organization_id', '=', 's.organization_id')->on('r.product_id', '=', 's.product_id')->on('r.revision', '=', 's.product_revision');
-                    })->where('s.organization_id', $organization)->where('s.id', $subscription)->value('r.billing_mode');
-                    $month = $mode === 'postpaid' ? $today->addMonthNoOverflow()->startOfMonth() : $today->startOfMonth();
-                    DB::table('billing_accounts')->where('organization_id', $organization)->where('subscription_id', $subscription)
-                        ->update(['anchor_day' => $today->day, 'activated_on' => $today->toDateString(), 'next_cycle_month' => $month->toDateString(), 'updated_at' => now()]);
+                DB::table('billing_rollovers')->insertOrIgnore([
+                    'id' => (string) Str::uuid(), 'organization_id' => $organization, 'subscription_id' => $subscription,
+                    'restored_on' => $today->toDateString(), 'created_at' => now(),
+                ]);
+                // Existing issued periods must be corrected before the new calendar can issue overlapping service days.
+                $cycles = DB::table('billing_cycles')->where('organization_id', $organization)->where('subscription_id', $subscription)
+                    ->where('period_end', '>', $today->toDateString())
+                    ->where(fn ($query) => $query->whereNull('cutoff_on')->orWhere('cutoff_on', '>', $today->toDateString()));
+                foreach ((clone $cycles)->get() as $cycle) {
+                    if ($cycle->invoice_id) {
+                        DB::table('billing_review_items')->insertOrIgnore([
+                            'id' => (string) Str::uuid(), 'organization_id' => $organization, 'subscription_id' => $subscription,
+                            'invoice_id' => $cycle->invoice_id, 'reason' => 'rolling_resume_review', 'created_at' => now(),
+                        ]);
+                    }
                 }
+                $cycles->update(['cutoff_on' => $today->toDateString()]);
             }
             $pauses->update(['end_on' => $end->toDateString()]);
             Audit::record('service.reconnect_verified', null, $organization, $subscription);

@@ -73,7 +73,9 @@ final class ServiceHoldController
     {
         Access::requirePermission($request->user(), $organization, 'billing.read');
 
-        return response()->json(['data' => DB::table('billing_review_items')->where('organization_id', $organization)->orderByDesc('created_at')->paginate(50)]);
+        $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:100000']]);
+
+        return response()->json(['data' => DB::table('billing_review_items')->where('organization_id', $organization)->whereNull('resolved_at')->orderByDesc('created_at')->orderBy('id')->paginate(50)]);
     }
 
     private function subscription(int $organization, string $subscription, bool $lock = false): object

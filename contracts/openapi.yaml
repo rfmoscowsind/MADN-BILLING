@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MADN ISP OS API",
-    "version": "0.6.0-alpha.3",
+    "version": "0.6.0-alpha.4",
     "description": "Installation ledger plus M2 planning slice. No production provisioning, actual AAA, automated recurring billing or verified external gateway."
   },
   "servers": [
@@ -914,7 +914,8 @@
                               "network.credentials",
                               "network.activate",
                               "billing.holds",
-                              "billing.discounts"
+                              "billing.discounts",
+                              "billing.adjust"
                             ]
                           }
                         }
@@ -5677,7 +5678,8 @@
               "type": "string",
               "enum": [
                 "open",
-                "paid"
+                "paid",
+                "waived"
               ]
             }
           }
@@ -11319,6 +11321,299 @@
           }
         }
       }
+    },
+    "/organizations/{organization}/billing/reviews/{review}": {
+      "get": {
+        "summary": "Recompute invoice correction from actual pause history and original billing calculation",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "review",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "resolved": {
+                              "const": true
+                            },
+                            "adjustment": {
+                              "$ref": "#/components/schemas/InvoiceAdjustment"
+                            }
+                          },
+                          "required": [
+                            "resolved",
+                            "adjustment"
+                          ]
+                        },
+                        {
+                          "allOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "resolved": {
+                                  "const": false
+                                }
+                              },
+                              "required": [
+                                "resolved"
+                              ]
+                            },
+                            {
+                              "$ref": "#/components/schemas/InvoiceCorrection"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{organization}/billing/reviews/{review}/resolve": {
+      "post": {
+        "summary": "Record reviewed correction or actual refund; preserve original invoice",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "review",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": [],
+            "csrfToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceCorrectionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Identical replay",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/InvoiceAdjustment"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/InvoiceAdjustment"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "419": {
+            "description": "CSRF invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -11440,7 +11735,8 @@
                       "network.credentials",
                       "network.activate",
                       "billing.holds",
-                      "billing.discounts"
+                      "billing.discounts",
+                      "billing.adjust"
                     ]
                   }
                 },
@@ -11542,7 +11838,8 @@
                 "network.credentials",
                 "network.activate",
                 "billing.holds",
-                "billing.discounts"
+                "billing.discounts",
+                "billing.adjust"
               ]
             }
           }
@@ -11592,10 +11889,11 @@
                 "network.credentials",
                 "network.activate",
                 "billing.holds",
-                "billing.discounts"
+                "billing.discounts",
+                "billing.adjust"
               ]
             },
-            "maxItems": 27,
+            "maxItems": 28,
             "uniqueItems": true
           }
         },
@@ -13051,6 +13349,28 @@
                 "type": "null"
               }
             ]
+          },
+          "credited_idr": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "net_idr": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "waived_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "schedule_revision": {
+            "type": "integer",
+            "minimum": 1
           }
         },
         "required": [
@@ -13066,7 +13386,11 @@
           "updated_at",
           "period_start",
           "period_end",
-          "isolation_eligible_on"
+          "isolation_eligible_on",
+          "credited_idr",
+          "net_idr",
+          "waived_at",
+          "schedule_revision"
         ]
       },
       "Payment": {
@@ -13259,6 +13583,15 @@
           },
           "customer_paid_idr": {
             "type": "integer"
+          },
+          "credited_idr": {
+            "type": "integer"
+          },
+          "net_invoiced_idr": {
+            "type": "integer"
+          },
+          "allocated_refunded_idr": {
+            "type": "integer"
           }
         },
         "required": [
@@ -13274,7 +13607,10 @@
           "refunded_idr",
           "net_received_idr",
           "gateway_fee_idr",
-          "customer_paid_idr"
+          "customer_paid_idr",
+          "credited_idr",
+          "net_invoiced_idr",
+          "allocated_refunded_idr"
         ]
       },
       "RoutingDomainInput": {
@@ -15112,6 +15448,27 @@
           },
           "created_at": {
             "type": "string"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "adjustment_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -15120,7 +15477,9 @@
           "subscription_id",
           "invoice_id",
           "reason",
-          "created_at"
+          "created_at",
+          "resolved_at",
+          "adjustment_id"
         ]
       },
       "ObservedBindingInput": {
@@ -15462,6 +15821,167 @@
           "closed_at",
           "closed_by",
           "close_reason"
+        ]
+      },
+      "InvoiceCorrection": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "original_idr": {
+            "type": "integer"
+          },
+          "credited_idr": {
+            "type": "integer"
+          },
+          "current_net_idr": {
+            "type": "integer"
+          },
+          "corrected_idr": {
+            "type": "integer"
+          },
+          "delta_idr": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "credit",
+              "refund",
+              "no_change"
+            ]
+          },
+          "calculation": {
+            "$ref": "#/components/schemas/BillingPreview"
+          }
+        },
+        "required": [
+          "invoice_id",
+          "original_idr",
+          "credited_idr",
+          "current_net_idr",
+          "corrected_idr",
+          "delta_idr",
+          "kind",
+          "calculation"
+        ]
+      },
+      "InvoiceAdjustment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organization_id": {
+            "type": "integer"
+          },
+          "invoice_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "credit",
+              "refund",
+              "no_change"
+            ]
+          },
+          "amount_idr": {
+            "type": "integer"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "returned_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "calculation": {
+            "$ref": "#/components/schemas/InvoiceCorrection"
+          },
+          "recorded_by": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "organization_id",
+          "invoice_id",
+          "kind",
+          "amount_idr",
+          "reference",
+          "returned_on",
+          "note",
+          "calculation",
+          "recorded_by",
+          "created_at"
+        ]
+      },
+      "InvoiceCorrectionInput": {
+        "type": "object",
+        "properties": {
+          "expected_delta_idr": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "returned_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confirmed": {
+            "const": true
+          }
+        },
+        "required": [
+          "expected_delta_idr",
+          "note",
+          "confirmed"
         ]
       }
     }

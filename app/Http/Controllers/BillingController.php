@@ -92,7 +92,7 @@ final class BillingController
         Access::requirePermission($request->user(), $organization, 'billing.read');
         $filters = $request->validate([
             'page' => ['sometimes', 'integer', 'min:1', 'max:100000'],
-            'status' => ['nullable', Rule::in(['open', 'paid'])],
+            'status' => ['nullable', Rule::in(['open', 'paid', 'waived'])],
         ]);
         $query = DB::table('invoices as i')->join('subscriptions as s', function ($join): void {
             $join->on('s.organization_id', '=', 'i.organization_id')->on('s.id', '=', 'i.subscription_id');
@@ -100,9 +100,11 @@ final class BillingController
             $join->on('c.organization_id', '=', 's.organization_id')->on('c.id', '=', 's.customer_id');
         })->where('i.organization_id', $organization);
         if (($filters['status'] ?? null) === 'open') {
-            $query->whereNull('i.paid_at');
+            $query->whereNull('i.paid_at')->whereNull('i.waived_at');
         } elseif (($filters['status'] ?? null) === 'paid') {
             $query->whereNotNull('i.paid_at');
+        } elseif (($filters['status'] ?? null) === 'waived') {
+            $query->whereNotNull('i.waived_at');
         }
 
         return response()->json(['data' => $query->orderByDesc('i.issued_on')->orderBy('i.id')
@@ -193,8 +195,8 @@ final class BillingController
             abort_if((clone $payments)->where('method', $input['method'])->where('reference', $reference)->exists(), 409);
             $invoices = DB::table('invoices')->where('organization_id', $organization)->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
             abort_unless($invoices->count() === count($ids), 404);
-            abort_if($invoices->contains(fn ($invoice) => $invoice->paid_at !== null), 409);
-            $excess = $amount - (int) $invoices->sum('amount_idr');
+            abort_if($invoices->contains(fn ($invoice) => $invoice->paid_at !== null || $invoice->waived_at !== null), 409);
+            $excess = $amount - (int) $invoices->sum('net_idr');
             abort_if($excess < 0 || ($excess > 0 && empty($input['excess_reason'])) || ($excess === 0 && ! empty($input['excess_reason'])), 409);
 
             $subs = DB::table('subscriptions')->where('organization_id', $organization)
@@ -228,10 +230,12 @@ final class BillingController
         $row = DB::selectOne(
             'WITH i AS (
                 SELECT COALESCE(SUM(amount_idr), 0) AS invoiced_idr,
-                    COALESCE(SUM(amount_idr) FILTER (WHERE paid_at IS NULL), 0) AS outstanding_idr,
-                    COALESCE(SUM(amount_idr) FILTER (WHERE paid_at IS NULL AND due_on < CAST(? AS date)), 0) AS overdue_idr,
-                    COALESCE(SUM(amount_idr) FILTER (WHERE paid_at IS NULL AND due_on = CAST(? AS date)), 0) AS due_today_idr,
-                    COUNT(*) FILTER (WHERE paid_at IS NULL) AS open_count
+                    COALESCE(SUM(credited_idr), 0) AS credited_idr,
+                    COALESCE(SUM(net_idr), 0) AS net_invoiced_idr,
+                    COALESCE(SUM(net_idr) FILTER (WHERE paid_at IS NULL AND waived_at IS NULL), 0) AS outstanding_idr,
+                    COALESCE(SUM(net_idr) FILTER (WHERE paid_at IS NULL AND waived_at IS NULL AND due_on < CAST(? AS date)), 0) AS overdue_idr,
+                    COALESCE(SUM(net_idr) FILTER (WHERE paid_at IS NULL AND waived_at IS NULL AND due_on = CAST(? AS date)), 0) AS due_today_idr,
+                    COUNT(*) FILTER (WHERE paid_at IS NULL AND waived_at IS NULL) AS open_count
                 FROM invoices WHERE organization_id = ?
             ), p AS (
                 SELECT COALESCE(SUM(amount_idr), 0) AS received_idr,
@@ -241,13 +245,17 @@ final class BillingController
             ), r AS (
                 SELECT COALESCE(SUM(amount_idr), 0) AS refunded_idr
                 FROM payment_refunds WHERE organization_id = ?
+            ), a AS (
+                SELECT COALESCE(SUM(amount_idr) FILTER (WHERE kind = \'refund\'), 0) AS allocated_refunded_idr
+                FROM invoice_adjustments WHERE organization_id = ?
             )
             SELECT i.*, p.received_idr, p.received_idr - p.unallocated_idr AS allocated_idr,
-                p.unallocated_idr - r.refunded_idr AS unallocated_open_idr, r.refunded_idr,
-                p.received_idr - r.refunded_idr AS net_received_idr, p.gateway_fee_idr,
+                p.unallocated_idr - r.refunded_idr AS unallocated_open_idr,
+                r.refunded_idr + a.allocated_refunded_idr AS refunded_idr, a.allocated_refunded_idr,
+                p.received_idr - r.refunded_idr - a.allocated_refunded_idr AS net_received_idr, p.gateway_fee_idr,
                 p.received_idr + p.gateway_fee_idr AS customer_paid_idr
-            FROM i CROSS JOIN p CROSS JOIN r',
-            [$today, $today, $organization, $organization, $organization],
+            FROM i CROSS JOIN p CROSS JOIN r CROSS JOIN a',
+            [$today, $today, $organization, $organization, $organization, $organization],
         );
 
         return response()->json(['data' => [

@@ -68,16 +68,16 @@ final class TriPayController
             $id = (string) Str::uuid();
             DB::table('tripay_checkouts')->insert([
                 'id' => $id, 'organization_id' => $organization, 'customer_id' => $customer->id,
-                'request_id' => $key, 'channel' => $input['channel'], 'principal_idr' => (int) $invoices->sum('amount_idr'),
+                'request_id' => $key, 'channel' => $input['channel'], 'principal_idr' => (int) $invoices->sum('net_idr'),
                 'status' => 'creating', 'expires_at' => now()->addDay(), 'created_by' => $request->user()->id,
                 'created_at' => now(), 'updated_at' => now(),
             ]);
             $items = [];
             foreach ($invoices as $invoice) {
                 DB::table('tripay_checkout_items')->insert([
-                    'organization_id' => $organization, 'checkout_id' => $id, 'invoice_id' => $invoice->id, 'amount_idr' => $invoice->amount_idr,
+                    'organization_id' => $organization, 'checkout_id' => $id, 'invoice_id' => $invoice->id, 'amount_idr' => $invoice->net_idr,
                 ]);
-                $items[] = ['sku' => $invoice->id, 'name' => 'Invoice '.$invoice->id, 'price' => $invoice->amount_idr, 'quantity' => 1];
+                $items[] = ['sku' => $invoice->id, 'name' => 'Invoice '.$invoice->id, 'price' => $invoice->net_idr, 'quantity' => 1];
             }
             Audit::record('tripay.checkout_reserved', $request->user()->id, $organization, $id);
 
@@ -192,8 +192,8 @@ final class TriPayController
             DB::table('installation_orders')->where('organization_id', $organization)->whereIn('subscription_id', $subs->pluck('id'))
                 ->orderBy('subscription_id')->lockForUpdate()->get();
             $eligible = $items->isNotEmpty() && $invoices->count() === $items->count() && $subs->pluck('customer_id')->unique()->values()->all() === [$row->customer_id]
-                && $invoices->sum('amount_idr') === $row->principal_idr
-                && $invoices->every(fn ($invoice) => $invoice->amount_idr === $items[$invoice->id]->amount_idr)
+                && $invoices->sum('net_idr') === $row->principal_idr
+                && $invoices->every(fn ($invoice) => $invoice->net_idr === $items[$invoice->id]->amount_idr)
                 && InvoiceSettlement::eligible($organization, $invoices);
             $payment = (string) Str::uuid();
             DB::table('payments')->insert([

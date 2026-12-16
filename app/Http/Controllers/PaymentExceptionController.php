@@ -101,7 +101,8 @@ final class PaymentExceptionController
 
                 return [$old, false];
             }
-            abort_if((clone $refunds)->where('reference', $reference)->exists(), 409);
+            abort_if((clone $refunds)->where('reference', $reference)->exists()
+                || DB::table('invoice_adjustments')->where('organization_id', $organization)->where('reference', $reference)->exists(), 409);
             $id = (string) Str::uuid();
             DB::table('payment_refunds')->insert([
                 'id' => $id, 'organization_id' => $organization, 'payment_id' => $receipt->id,

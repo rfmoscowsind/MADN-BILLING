@@ -12,7 +12,7 @@ final class InvoiceSettlement
     public static function eligible(int $organization, Collection $invoices): bool
     {
         foreach ($invoices as $invoice) {
-            if ($invoice->paid_at !== null) {
+            if ($invoice->paid_at !== null || $invoice->waived_at !== null || $invoice->net_idr <= 0) {
                 return false;
             }
             $sub = DB::table('subscriptions')->where('organization_id', $organization)->where('id', $invoice->subscription_id)->first();
@@ -39,7 +39,7 @@ final class InvoiceSettlement
         $now = now();
         foreach ($invoices as $invoice) {
             DB::table('payment_allocations')->insert([
-                'organization_id' => $organization, 'payment_id' => $payment, 'invoice_id' => $invoice->id, 'amount_idr' => $invoice->amount_idr,
+                'organization_id' => $organization, 'payment_id' => $payment, 'invoice_id' => $invoice->id, 'amount_idr' => $invoice->net_idr,
             ]);
             DB::table('invoices')->where('organization_id', $organization)->where('id', $invoice->id)
                 ->update(['paid_at' => $now, 'updated_at' => $now]);

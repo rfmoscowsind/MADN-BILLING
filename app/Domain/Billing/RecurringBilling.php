@@ -67,7 +67,7 @@ final class RecurringBilling
                     return;
                 }
                 if (DB::table('invoices')->where('organization_id', $organization)->where('subscription_id', $id)
-                    ->where('kind', 'recurring')->whereNull('paid_at')->where('isolation_eligible_on', '<=', $today->toDateString())->exists()) {
+                    ->where('kind', 'recurring')->whereNull('paid_at')->whereNull('waived_at')->where('isolation_eligible_on', '<=', $today->toDateString())->exists()) {
                     if (ServiceHolds::add($organization, $sub, 'financial', 'Recurring invoice exceeded grace period', null)) {
                         $counts['holds_requested']++;
                     }
@@ -82,7 +82,7 @@ final class RecurringBilling
 
                     return;
                 }
-                if (DB::table('billing_review_items')->where('organization_id', $organization)->where('subscription_id', $id)->exists()) {
+                if (DB::table('billing_review_items')->where('organization_id', $organization)->where('subscription_id', $id)->whereNull('resolved_at')->exists()) {
                     $counts['blocked']++;
 
                     return;
@@ -95,14 +95,37 @@ final class RecurringBilling
                     $due = self::anchor($month, $account->anchor_day);
                     $start = $terms->billing_mode === 'prepaid' ? $due : self::anchor($month->subMonthNoOverflow(), $account->anchor_day);
                     $end = $terms->billing_mode === 'prepaid' ? self::anchor($month->addMonthNoOverflow(), $account->anchor_day) : $due;
+                    $rollover = DB::table('billing_rollovers')->where('organization_id', $organization)->where('subscription_id', $id)
+                        ->whereNull('processed_at')->orderBy('restored_on')->first();
+                    if ($rollover && $start->toDateString() >= $rollover->restored_on) {
+                        $reset = CarbonImmutable::parse($rollover->restored_on, 'Asia/Jakarta');
+                        $newMonth = $terms->billing_mode === 'prepaid' ? $reset->startOfMonth() : $reset->addMonthNoOverflow()->startOfMonth();
+                        $newSchedule = [
+                            'schedule_revision' => $account->schedule_revision + 1, 'anchor_day' => $reset->day,
+                            'charge_from' => $reset->toDateString(), 'next_cycle_month' => $newMonth->toDateString(), 'first_cycle' => false,
+                        ];
+                        DB::table('billing_accounts')->where('organization_id', $organization)->where('subscription_id', $id)->update([...$newSchedule, 'updated_at' => now()]);
+                        foreach ($newSchedule as $key => $value) {
+                            $account->$key = $value;
+                        }
+                        DB::table('billing_rollovers')->where('id', $rollover->id)->update(['processed_at' => now()]);
+                        Audit::record('billing.rolling_anchor_reset', null, $organization, $id, ['restored_on' => $rollover->restored_on, 'revision' => $account->schedule_revision]);
+
+                        continue;
+                    }
+                    // Complete an old calendar's final stub at rollover, but only charge eligible historical days.
+                    $cutoff = $rollover && $end->toDateString() > $rollover->restored_on ? $rollover->restored_on : null;
                     // Postpaid invoices use completed periods, avoiding forecasts of future chargeable days.
                     $issue = $terms->billing_mode === 'prepaid' ? $due->subDays($account->lead_days) : $due;
-                    if ($today->lt($issue)) {
+                    if ($today->lt($issue) && $cutoff === null) {
                         break;
                     }
                     $pauses = DB::table('billing_pauses')->where('organization_id', $organization)->where('subscription_id', $id)
                         ->where('start_on', '<', $end->toDateString())->where(fn ($q) => $q->whereNull('end_on')->orWhere('end_on', '>', $start->toDateString()))
                         ->get()->map(fn ($row) => ['start' => $row->start_on, 'end' => $row->end_on ?? $end->toDateString()])->all();
+                    if ($cutoff !== null) {
+                        $pauses[] = ['start' => $cutoff, 'end' => $end->toDateString()];
+                    }
                     if ($account->first_cycle && $account->first_period === 'free_until_anchor' && $account->activated_on > $start->toDateString()) {
                         $pauses[] = ['start' => $start->toDateString(), 'end' => $end->toDateString()];
                     }
@@ -110,7 +133,7 @@ final class RecurringBilling
                     $discount = (clone $discounts)->whereNull('closed_at')->where('starts_on', '<=', $start->toDateString())->first();
                     $inputs = [
                         'cycle_month' => $month->format('Y-m'), 'anchor_day' => $account->anchor_day,
-                        'billing_mode' => $terms->billing_mode, 'activation_date' => $account->activated_on,
+                        'billing_mode' => $terms->billing_mode, 'activation_date' => $account->charge_from ?? $account->activated_on,
                         'monthly_price_idr' => $terms->monthly_price_idr, 'lead_days' => $account->lead_days,
                         'grace_days' => $account->grace_days, 'rounding' => $account->rounding,
                         'excluded_intervals' => $pauses, 'discount_kind' => $discount?->kind ?? 'nominal', 'discount_value' => $discount?->value ?? 0,
@@ -140,6 +163,7 @@ final class RecurringBilling
                             'id' => $invoice, 'organization_id' => $organization, 'subscription_id' => $id,
                             'kind' => 'recurring', 'issued_on' => $today->toDateString(), 'due_on' => $payDue->toDateString(),
                             'period_start' => $start->toDateString(), 'period_end' => $end->toDateString(),
+                            'schedule_revision' => $account->schedule_revision,
                             'isolation_eligible_on' => $payDue->addDays($account->grace_days + 1)->toDateString(),
                             'amount_idr' => $amount, 'created_at' => now(), 'updated_at' => now(),
                         ]);
@@ -151,6 +175,7 @@ final class RecurringBilling
                     DB::table('billing_cycles')->insert([
                         'id' => (string) Str::uuid(), 'organization_id' => $organization, 'subscription_id' => $id,
                         'period_start' => $start->toDateString(), 'period_end' => $end->toDateString(), 'amount_idr' => $amount,
+                        'schedule_revision' => $account->schedule_revision, 'cutoff_on' => $cutoff,
                         'invoice_id' => $invoice, 'calculation' => json_encode($calculation, JSON_THROW_ON_ERROR), 'created_at' => now(),
                     ]);
                     $account->next_cycle_month = $month->addMonthNoOverflow()->toDateString();

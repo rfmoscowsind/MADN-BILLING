@@ -8,6 +8,7 @@ use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\IdentitySecurityController;
 use App\Http\Controllers\InstallationOrderController;
+use App\Http\Controllers\InvoiceAdjustmentController;
 use App\Http\Controllers\NetworkPlanController;
 use App\Http\Controllers\ObservedBindingController;
 use App\Http\Controllers\OrganizationController;
@@ -86,6 +87,8 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::post('/subscriptions/{subscription}/discounts', [BillingDiscountController::class, 'store'])->whereUuid('subscription');
             Route::post('/subscriptions/{subscription}/discounts/{discount}/close', [BillingDiscountController::class, 'close'])->whereUuid('subscription')->whereUuid('discount');
             Route::get('/billing/reviews', [ServiceHoldController::class, 'reviews']);
+            Route::get('/billing/reviews/{review}', [InvoiceAdjustmentController::class, 'preview'])->whereUuid('review');
+            Route::post('/billing/reviews/{review}/resolve', [InvoiceAdjustmentController::class, 'resolve'])->whereUuid('review');
             Route::get('/subscriptions/{subscription}/holds', [ServiceHoldController::class, 'index'])->whereUuid('subscription');
             Route::post('/subscriptions/{subscription}/holds', [ServiceHoldController::class, 'store'])->whereUuid('subscription');
             Route::post('/subscriptions/{subscription}/holds/{hold}/release', [ServiceHoldController::class, 'release'])->whereUuid('subscription')->whereUuid('hold');
