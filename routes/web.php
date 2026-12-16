@@ -1,8 +1,12 @@
 <?php
 
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\CatalogController;
+use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\IdentitySecurityController;
+use App\Http\Controllers\InstallationOrderController;
 use App\Http\Controllers\OrganizationController;
+use App\Http\Controllers\SubscriptionController;
 use App\Http\Middleware\IdentitySessionValid;
 use App\Http\Middleware\NoStore;
 use Illuminate\Support\Facades\Route;
@@ -40,6 +44,27 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::post('/members', [OrganizationController::class, 'addMember']);
             Route::put('/members/{membership}/roles', [OrganizationController::class, 'updateMember'])->whereNumber('membership');
             Route::delete('/members/{membership}', [OrganizationController::class, 'removeMember'])->whereNumber('membership');
+            Route::get('/customers', [CustomerController::class, 'index']);
+            Route::post('/customers', [CustomerController::class, 'store']);
+            Route::get('/customers/{customer}', [CustomerController::class, 'show'])->whereUuid('customer');
+            Route::patch('/customers/{customer}', [CustomerController::class, 'update'])->whereUuid('customer');
+            Route::get('/customers/{customer}/locations', [CustomerController::class, 'locations'])->whereUuid('customer');
+            Route::post('/customers/{customer}/locations', [CustomerController::class, 'storeLocation'])->whereUuid('customer');
+            Route::patch('/customers/{customer}/locations/{location}', [CustomerController::class, 'updateLocation'])
+                ->whereUuid('customer')->whereUuid('location');
+            Route::get('/products', [CatalogController::class, 'index']);
+            Route::post('/products', [CatalogController::class, 'store']);
+            Route::get('/products/{product}/revisions', [CatalogController::class, 'history'])->whereUuid('product');
+            Route::post('/products/{product}/revisions', [CatalogController::class, 'publish'])->whereUuid('product');
+            Route::get('/customers/{customer}/locations/{location}/subscriptions', [SubscriptionController::class, 'index'])
+                ->whereUuid('customer')->whereUuid('location');
+            Route::post('/customers/{customer}/locations/{location}/subscriptions', [SubscriptionController::class, 'store'])
+                ->whereUuid('customer')->whereUuid('location');
+            Route::get('/installation-orders', [InstallationOrderController::class, 'index']);
+            Route::get('/subscriptions/{subscription}/installation-order', [InstallationOrderController::class, 'show'])->whereUuid('subscription');
+            Route::post('/subscriptions/{subscription}/installation-order', [InstallationOrderController::class, 'store'])->whereUuid('subscription');
+            Route::post('/installation-orders/{order}/approve', [InstallationOrderController::class, 'approve'])->whereUuid('order');
+            Route::post('/installation-orders/{order}/cancel', [InstallationOrderController::class, 'cancel'])->whereUuid('order');
             Route::get('/audit-events', [OrganizationController::class, 'audit']);
             Route::patch('/settings/mfa', [IdentitySecurityController::class, 'organizationMfa'])->middleware('throttle:auth-factor');
         });

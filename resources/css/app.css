@@ -74,3 +74,15 @@ footer { margin-top: 30px; }
 .admin-pagination { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; font-size: 13px; }
 .danger-button { color: #9a2319; border-color: #b42318; background: #fff; }
 select:focus-visible, summary:focus-visible { outline: 3px solid #558b7e; outline-offset: 2px; }
+
+.customer-filter { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 14px 0; }
+.customer-filter label { display: grid; gap: 4px; font-size: 14px; font-weight: 600; min-width: 0; }
+.customer-filter label:first-child { flex: 1 1 220px; }
+.customer-filter input, .customer-filter select, .identity-form select, .identity-form textarea { width: 100%; min-height: 44px; padding: 9px 12px; border: 1px solid #81968d; border-radius: 6px; font: inherit; font-weight: 400; color: #182523; background: #fff; }
+.identity-form textarea { resize: vertical; }
+.customer-filter input:focus-visible, .identity-form textarea:focus-visible { outline: 3px solid #558b7e; outline-offset: 2px; }
+.location-address { white-space: pre-wrap; }
+.customer-workspace .record-actions button[aria-pressed="true"] { background: #174c42; color: #fff; }
+
+.catalog-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 10px; }
+.admin-editor button[aria-pressed="true"] { background: #174c42; color: #fff; }

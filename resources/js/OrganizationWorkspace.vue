@@ -1,20 +1,26 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { api, request } from './api';
+import CustomerWorkspace from './CustomerWorkspace.vue';
+import CatalogWorkspace from './CatalogWorkspace.vue';
+import InstallationQueue from './InstallationQueue.vue';
 
 type Role = { id: number; name: string; permissions: string[] };
 type RoleRef = { id: number; name: string };
 type Member = { id: number; user_id: string; name: string; is_owner: boolean; roles: RoleRef[] };
 type AuditEvent = { id: number; event: string; actor_id: string | null; subject_id: string | null; details: unknown; created_at: string };
 type Page<T> = { data: T[]; current_page: number; last_page: number; total: number };
-type Tab = 'roles' | 'members' | 'audit-events';
+type Tab = 'roles' | 'members' | 'audit-events' | 'customers' | 'products' | 'installation-orders';
 const props = defineProps<{ organization: { id: number; is_owner: boolean; permissions: string[] }; disabled: boolean }>();
 const tab = ref<Tab>('roles');
 const tabs = computed(() => ([
+    { id: 'installation-orders', label: 'Pemasangan', permission: 'orders.read' },
+    { id: 'products', label: 'Paket', permission: 'catalog.read' },
+    { id: 'customers', label: 'Pelanggan', permission: 'customers.read' },
     { id: 'roles', label: 'Role', permission: 'roles.read' },
     { id: 'members', label: 'Anggota', permission: 'members.read' },
     { id: 'audit-events', label: 'Audit log', permission: 'audit.read' },
-] as const).filter(item => props.organization.permissions.includes(item.permission)));
+] as const).filter(item => props.organization.permissions.includes(item.permission) && (item.id !== 'installation-orders' || ['customers.read', 'subscriptions.read'].every(p => props.organization.permissions.includes(p)))));
 const roles = ref<Role[]>([]);
 const members = ref<Member[]>([]);
 const events = ref<AuditEvent[]>([]);
@@ -70,6 +76,7 @@ async function load(nextPage = 1) {
     error.value = '';
     loading.value = true;
     clearRows();
+    if (currentTab === 'customers' || currentTab === 'products' || currentTab === 'installation-orders') { loading.value = false; return; }
     try {
         const path = base.value + '/' + currentTab + '?page=' + nextPage;
         let result: Page<Role | Member | AuditEvent> | null;
@@ -191,6 +198,10 @@ function displayTime(value: string) {
             <button v-for="item in tabs" :key="item.id" type="button" class="secondary-button"
                 :aria-pressed="tab === item.id" :disabled="busy" @click="chooseTab(item.id)">{{ item.label }}</button>
         </nav>
+        <CustomerWorkspace v-if="tab === 'customers'" :organization="organization" :disabled="disabled" />
+        <CatalogWorkspace v-else-if="tab === 'products'" :organization="organization" :disabled="disabled" />
+        <InstallationQueue v-else-if="tab === 'installation-orders'" :organization="organization" :disabled="disabled" />
+        <template v-else>
         <p v-if="error" role="alert" class="form-error">{{ error }}</p>
         <p v-if="notice" role="status" class="form-notice">{{ notice }}</p>
         <div class="admin-toolbar">
@@ -294,6 +305,7 @@ function displayTime(value: string) {
                 <span>Halaman {{ page }} / {{ lastPage }}</span>
                 <button type="button" class="secondary-button" :disabled="busy || page >= lastPage" @click="load(page + 1)">Berikutnya</button>
             </div>
+        </template>
         </template>
     </div>
 </template>
