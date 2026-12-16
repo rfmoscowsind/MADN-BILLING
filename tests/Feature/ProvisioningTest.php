@@ -393,6 +393,107 @@ final class ProvisioningTest extends TestCase
         }
     }
 
+    public function test_dynamic_pool_projection_and_verified_session_require_approved_exact_range(): void
+    {
+        $owner = $this->user('+6286200000911');
+        $org = $this->organization($owner);
+        $this->signIn($owner);
+        $base = "/api/v1/organizations/$org";
+        [$sub, $product] = $this->subscriptionFixture($base);
+        $network = $this->networkFixture($base, $product);
+        $domain = DB::table('nas_devices')->where('id', $network['nas_id'])->value('domain_id');
+        $poolInput = ['name' => 'Dynamic QA', 'domain_id' => $domain, 'network' => '192.0.2.0/24', 'allocation_mode' => 'dynamic_pppoe',
+            'dynamic_nas_id' => $network['nas_id'], 'external_pool_name' => 'qa-dynamic'];
+        $pool = $this->postJson("$base/network/pools", $poolInput)->assertCreated()->json('data.id');
+        $this->postJson("$base/network/pools", [...$poolInput, 'name' => 'Overlapping', 'network' => '192.0.2.0/25'])->assertConflict();
+        $this->postJson("$base/network/exclusions", ['pool_id' => $pool, 'network' => '192.0.2.5/32', 'reason' => 'QA'])->assertConflict();
+        $order = $this->postJson("$base/subscriptions/$sub/installation-order", [
+            'installation_fee_idr' => 0, 'installation_timing' => 'free', 'override_reason' => 'QA',
+        ])->assertCreated()->json('data.id');
+        $this->postJson("$base/installation-orders/$order/approve", ['expected_version' => 1])->assertOk();
+        $input = [...$network, 'pool_id' => $pool, 'access_mode' => 'pppoe_dynamic', 'pppoe_username' => 'qa-dynamic-user'];
+        $path = "$base/subscriptions/$sub/network-intent";
+        $this->postJson($path, [...$input, 'ip_address' => '192.0.2.10'])->assertUnprocessable();
+        $this->postJson($path, [...$input, 'pool_id' => $network['pool_id']])->assertConflict();
+        $id = $this->postJson($path, $input)->assertCreated()->assertJsonPath('data.ip_address', null)
+            ->assertJsonPath('data.dynamic_pool', 'qa-dynamic')->json('data.id');
+        $this->postJson($path, $input)->assertOk()->assertJsonPath('data.id', $id);
+        $this->getJson("$base/network/intents/$id/manifest")->assertOk()->assertJsonPath('data.targets.0.pool_name', 'qa-dynamic');
+        config(['network.enabled' => true, 'network.organization_id' => $org, 'network.targets' => [
+            $network['nas_id'] => ['url' => 'https://nas.qa.test', 'username' => 'qa', 'password' => 'synthetic',
+                'dynamic_pools' => ['qa-dynamic' => '192.0.2.0/24']],
+        ]]);
+        $secret = null;
+        $address = null;
+        $drift = true;
+        Http::fake(function ($request) use (&$secret, &$address, &$drift) {
+            if ($request->method() === 'GET') {
+                return Http::response(match (parse_url($request->url(), PHP_URL_PATH)) {
+                    '/rest/ip/pool' => [['name' => 'qa-dynamic', 'ranges' => $drift ? '192.0.2.5-192.0.2.254' : '192.0.2.1-192.0.2.254', 'next-pool' => 'none']],
+                    '/rest/ppp/profile' => [['name' => 'existing-qa-profile']],
+                    '/rest/ppp/secret' => $secret ? [$secret] : [],
+                    '/rest/ppp/active' => $address ? [['name' => 'qa-dynamic-user', 'address' => $address, 'service' => 'pppoe']] : [],
+                    default => throw new RuntimeException('Unexpected test route'),
+                });
+            }
+            $secret = ['.id' => '*A', ...$request->data()];
+
+            return Http::response($secret);
+        });
+        $this->postJson("$base/network/intents/$id/queue", ['expected_version' => 1])->assertOk();
+        $worker = new Provisioning;
+        $this->assertSame(1, $worker->sync($org)['failed']);
+        $this->assertNull($secret);
+        $this->assertDatabaseMissing('radreply', ['username' => 'qa-dynamic-user'], 'aaa');
+        $drift = false;
+        $this->travel(3)->minutes();
+        $this->assertSame(1, $worker->sync($org)['applied']);
+        $this->assertSame('qa-dynamic', $secret['remote-address']);
+        $this->assertDatabaseHas('radreply', ['username' => 'qa-dynamic-user', 'attribute' => 'Framed-Pool', 'value' => 'qa-dynamic'], 'aaa');
+        $this->putJson("$base/settings/billing", [
+            'anchor_day' => 10, 'lead_days' => 7, 'grace_days' => 3, 'rounding' => 'half_up', 'resume_mode' => 'fixed_prorata', 'expected_version' => 0,
+        ])->assertOk();
+        $this->postJson("$base/network/intents/$id/confirm-installation", ['expected_version' => 1, 'note' => 'QA', 'first_period' => 'prorata'])->assertOk();
+        $this->assertSame(1, $worker->sync($org)['applied']);
+        $address = '198.51.100.4';
+        $this->assertSame(0, $worker->sync($org)['activated']);
+        $address = '192.0.2.255';
+        $this->assertSame(0, $worker->sync($org)['activated']);
+        $address = '192.0.2.10';
+        $this->assertSame(1, $worker->sync($org)['activated']);
+        $this->assertDatabaseHas('subscriptions', ['id' => $sub, 'status' => 'active']);
+        $this->travelBack();
+    }
+
+    public function test_ipoe_reserves_mac_and_circuit_but_cannot_queue_ppp_or_activate(): void
+    {
+        $owner = $this->user('+6286200000912');
+        $org = $this->organization($owner);
+        $this->signIn($owner);
+        $base = "/api/v1/organizations/$org";
+        [$sub, $product] = $this->subscriptionFixture($base, 'ipoe', 'prepaid', 'ipoe');
+        $network = $this->networkFixture($base, $product);
+        $order = $this->postJson("$base/subscriptions/$sub/installation-order", [
+            'installation_fee_idr' => 0, 'installation_timing' => 'free', 'override_reason' => 'QA',
+        ])->assertCreated()->json('data.id');
+        $this->postJson("$base/installation-orders/$order/approve", ['expected_version' => 1])->assertOk();
+        $input = [...$network, 'access_mode' => 'ipoe_fixed', 'ip_address' => '192.168.100.5',
+            'mac_address' => '02:AA:00:00:00:01', 'circuit_id' => 'qa-port/vlan-100'];
+        $path = "$base/subscriptions/$sub/network-intent";
+        $this->postJson($path, [...$input, 'mac_address' => '01:AA:00:00:00:01'])->assertUnprocessable();
+        $this->postJson($path, [...$input, 'circuit_id' => null])->assertUnprocessable();
+        $id = $this->postJson($path, $input)->assertCreated()->assertJsonPath('data.mac_address', '02:aa:00:00:00:01')->json('data.id');
+        $this->postJson($path, $input)->assertOk()->assertJsonPath('data.id', $id);
+        $this->assertDatabaseCount('provisioning_outbox', 0);
+        $this->getJson("$base/network/intents/$id/manifest")->assertOk()->assertJsonCount(0, 'data.targets')
+            ->assertJsonPath('data.blocked_reason', 'ipoe_trusted_circuit_adapter_not_verified');
+        $this->postJson("$base/network/intents/$id/queue", ['expected_version' => 1])->assertConflict();
+        $this->postJson("$base/network/intents/$id/confirm-installation", ['expected_version' => 1, 'note' => 'QA', 'first_period' => 'prorata'])->assertConflict();
+        $this->assertDatabaseCount('network_credentials', 0);
+        $this->assertDatabaseHas('subscriptions', ['id' => $sub, 'status' => 'pending_installation']);
+        Http::assertNothingSent();
+    }
+
     private function networkFixture(string $base, string $product): array
     {
         $domain = $this->postJson("$base/network/domains", ['name' => 'Synthetic routing domain'])->assertCreated()->json('data.id');
@@ -405,10 +506,10 @@ final class ProvisioningTest extends TestCase
         return ['nas_id' => $nas, 'pool_id' => $pool, 'mapping_id' => $mapping];
     }
 
-    private function subscriptionFixture(string $base, string $code = 'test', string $mode = 'prepaid'): array
+    private function subscriptionFixture(string $base, string $code = 'test', string $mode = 'prepaid', string $access = 'pppoe'): array
     {
         [$customer, $location] = $this->locationFixture($base);
-        $product = $this->postJson("$base/products", ['code' => $code, ...$this->terms(), 'billing_mode' => $mode])->assertCreated()->json('data.id');
+        $product = $this->postJson("$base/products", ['code' => $code, ...$this->terms(), 'billing_mode' => $mode, 'access_type' => $access])->assertCreated()->json('data.id');
         $sub = $this->postJson("$base/customers/$customer/locations/$location/subscriptions", [
             'request_id' => (string) Str::uuid(), 'product_id' => $product, 'product_revision' => 1,
         ])->assertCreated()->json('data.id');

@@ -199,8 +199,12 @@ final class NetworkPlanController
                 abort_if((clone $observed)->where('pppoe_username', $input['pppoe_username'])->exists(), 409);
             }
             $observed->whereIn('nas_id', $this->table($organization, 'nas_devices')->where('domain_id', $nas->domain_id)->select('id'));
-            abort_if($dynamic ? $observed->whereRaw('observed_ip <<= CAST(? AS cidr)', [$pool->network])->exists()
-                : $observed->where('observed_ip', $input['ip_address'])->exists(), 409);
+            abort_if($dynamic ? $observed->whereRaw('observed_ip <<= CAST(? AS cidr)', [$pool->network])
+                ->whereNotExists(function ($query) use ($pool): void {
+                    $query->selectRaw('1')->from('network_intents as i')->whereColumn('i.organization_id', 'observed_network_bindings.organization_id')
+                        ->whereColumn('i.subscription_id', 'observed_network_bindings.subscription_id')->whereColumn('i.pppoe_username', 'observed_network_bindings.pppoe_username')
+                        ->whereColumn('i.nas_id', 'observed_network_bindings.nas_id')->where('i.pool_id', $pool->id)->where('i.access_mode', 'pppoe_dynamic');
+                })->exists() : $observed->where('observed_ip', $input['ip_address'])->exists(), 409);
             $id = (string) Str::uuid();
             DB::table('network_intents')->insert([
                 ...$input, 'id' => $id, 'organization_id' => $organization, 'subscription_id' => $sub->id,
