@@ -1,0 +1,204 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+final class TriPayTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->assertSame('madn_test', DB::connection()->getDatabaseName());
+        Http::preventStrayRequests();
+    }
+
+    public function test_va_callback_checks_signature_and_detail_then_allocates_once(): void
+    {
+        [$org, $base, $invoice, $input] = $this->checkoutFixture('+6286200000701');
+        $status = 'UNPAID';
+        $checkoutId = null;
+        Http::fake(function ($request) use (&$status, &$checkoutId) {
+            if (str_ends_with($request->url(), '/transaction/create')) {
+                $checkoutId = $request['merchant_ref'];
+                $this->assertSame(hash_hmac('sha256', 'QA'.$checkoutId.'100000', 'synthetic-private-key'), $request['signature']);
+                $this->assertSame(100000, $request['amount']);
+            }
+
+            return Http::response(['success' => true, 'data' => $this->providerData($checkoutId, $status)]);
+        });
+        $id = $this->postJson("$base/payments/tripay", $input)->assertCreated()
+            ->assertJsonPath('data.status', 'unpaid')->assertJsonPath('data.total_idr', 104000)->json('data.id');
+        $this->postJson("$base/payments/tripay", $input)->assertOk()->assertJsonPath('data.id', $id);
+        Http::assertSentCount(1);
+        $this->postJson("$base/payments/tripay", [...$input, 'request_id' => (string) Str::uuid()])->assertConflict();
+        $this->callback($id, false)->assertForbidden();
+        $this->callback($id)->assertOk();
+        $this->assertDatabaseCount('payments', 0);
+        $status = 'PAID';
+        $this->callback($id)->assertOk()->assertJsonPath('success', true);
+        $this->callback($id)->assertOk();
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertDatabaseCount('payment_allocations', 1);
+        $this->assertDatabaseHas('payments', ['method' => 'tripay', 'amount_idr' => 100000, 'gateway_fee_idr' => 4000, 'verified_by' => null]);
+        $this->assertNotNull(DB::table('invoices')->where('id', $invoice)->value('paid_at'));
+        $this->getJson("$base/finance/summary")->assertOk()->assertJsonPath('data.allocated_idr', 100000)
+            ->assertJsonPath('data.gateway_fee_idr', 4000)->assertJsonPath('data.customer_paid_idr', 104000);
+        $this->assertSame(1, DB::table('installation_orders')->where('organization_id', $org)->where('status', 'ready_for_provisioning')->count());
+    }
+
+    public function test_late_va_receipt_after_manual_payment_is_unallocated(): void
+    {
+        [$org, $base, $invoice, $input] = $this->checkoutFixture('+6286200000702');
+        $checkoutId = null;
+        $status = 'UNPAID';
+        Http::fake(function ($request) use (&$checkoutId, &$status) {
+            if (str_ends_with($request->url(), '/transaction/create')) {
+                $checkoutId = $request['merchant_ref'];
+            }
+
+            return Http::response(['success' => true, 'data' => $this->providerData($checkoutId, $status)]);
+        });
+        $id = $this->postJson("$base/payments/tripay", $input)->assertCreated()->json('data.id');
+        $this->postJson("$base/payments/verify", [
+            'request_id' => (string) Str::uuid(), 'invoice_ids' => [$invoice], 'method' => 'cash',
+            'reference' => 'manual-qa', 'amount_idr' => 100000, 'confirmed' => true,
+        ])->assertCreated();
+        $status = 'PAID';
+        $this->callback($id)->assertOk();
+        $this->callback($id)->assertOk();
+        $this->assertDatabaseCount('payments', 2);
+        $this->assertDatabaseCount('payment_allocations', 1);
+        $this->assertDatabaseHas('tripay_checkouts', ['id' => $id, 'status' => 'exception']);
+        $this->assertDatabaseHas('payments', ['organization_id' => $org, 'method' => 'tripay', 'unallocated_idr' => 100000]);
+    }
+
+    public function test_unknown_create_outcome_is_not_retried_and_amount_mismatch_does_not_settle(): void
+    {
+        [, $base, , $input] = $this->checkoutFixture('+6286200000703');
+        Http::fake(['https://tripay.co.id/api-sandbox/transaction/create' => Http::response([], 503)]);
+        $id = $this->postJson("$base/payments/tripay", $input)->assertCreated()
+            ->assertJsonPath('data.status', 'review_required')->json('data.id');
+        $this->postJson("$base/payments/tripay", $input)->assertOk();
+        Http::assertSentCount(1);
+        $this->postJson("$base/payments/tripay", [...$input, 'request_id' => (string) Str::uuid()])->assertConflict();
+        Http::fake(['https://tripay.co.id/api-sandbox/transaction/detail*' => Http::response([
+            'success' => true, 'data' => [...$this->providerData($id, 'PAID'), 'amount_received' => 99999],
+        ])]);
+        $this->callback($id)->assertOk();
+        $this->assertDatabaseCount('payments', 0);
+        $this->assertDatabaseHas('tripay_checkouts', ['id' => $id, 'review_reason' => 'provider_terms_mismatch']);
+    }
+
+    private function callback(string $id, bool $valid = true)
+    {
+        $body = json_encode(['merchant_ref' => $id, 'reference' => 'QA-VA-001', 'status' => 'PAID', 'is_closed_payment' => 1], JSON_THROW_ON_ERROR);
+
+        return $this->call('POST', '/api/v1/payments/tripay/callback', [], [], [], [
+            'CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json',
+            'HTTP_X_CALLBACK_EVENT' => 'payment_status',
+            'HTTP_X_CALLBACK_SIGNATURE' => $valid ? hash_hmac('sha256', $body, 'synthetic-private-key') : 'invalid',
+        ], $body);
+    }
+
+    private function providerData(string $id, string $status): array
+    {
+        return [
+            'merchant_ref' => $id, 'reference' => 'QA-VA-001', 'payment_method' => 'BRIVA',
+            'amount' => 104000, 'fee_customer' => 4000, 'fee_merchant' => 0, 'total_fee' => 4000, 'amount_received' => 100000,
+            'pay_code' => '1234567890', 'status' => $status, 'paid_at' => now()->timestamp,
+        ];
+    }
+
+    private function checkoutFixture(string $phone): array
+    {
+        $owner = $this->user($phone);
+        $org = $this->organization($owner);
+        $this->signIn($owner);
+        config(['tripay.enabled' => true, 'tripay.sandbox' => true, 'tripay.organization_id' => $org,
+            'tripay.merchant_code' => 'QA', 'tripay.api_key' => 'synthetic-api-key',
+            'tripay.private_key' => 'synthetic-private-key', 'tripay.channels' => ['BRIVA']]);
+        $base = "/api/v1/organizations/$org";
+        [$sub] = $this->subscriptionFixture($base);
+        $customer = DB::table('subscriptions')->where('id', $sub)->value('customer_id');
+        DB::table('customer_accounts')->where('id', $customer)->update(['email' => 'qa@example.test']);
+        $invoice = $this->invoiceFixture($base, $sub);
+
+        return [$org, $base, $invoice, ['request_id' => (string) Str::uuid(), 'invoice_ids' => [$invoice], 'channel' => 'BRIVA']];
+    }
+
+    private function invoiceFixture(string $base, string $sub): string
+    {
+        $order = $this->postJson("$base/subscriptions/$sub/installation-order", [
+            'installation_fee_idr' => 100000, 'installation_timing' => 'before_install',
+        ])->assertCreated()->json('data.id');
+        $this->postJson("$base/installation-orders/$order/approve", ['expected_version' => 1])->assertOk();
+        $path = "$base/installation-orders/$order/invoice";
+        $body = ['due_on' => now('Asia/Jakarta')->addDays(3)->toDateString()];
+        $id = $this->postJson($path, $body)->assertCreated()->assertJsonPath('data.amount_idr', 100000)->json('data.id');
+        $this->postJson($path, $body)->assertOk()->assertJsonPath('data.id', $id);
+
+        return $id;
+    }
+
+    private function subscriptionFixture(string $base, string $code = 'test'): array
+    {
+        [$customer, $location] = $this->locationFixture($base);
+        $product = $this->postJson("$base/products", ['code' => $code, ...$this->terms()])->assertCreated()->json('data.id');
+        $sub = $this->postJson("$base/customers/$customer/locations/$location/subscriptions", [
+            'request_id' => (string) Str::uuid(), 'product_id' => $product, 'product_revision' => 1,
+        ])->assertCreated()->json('data.id');
+
+        return [$sub, $product];
+    }
+
+    private function terms(): array
+    {
+        return [
+            'name' => 'Synthetic internet', 'billing_mode' => 'prepaid', 'access_type' => 'pppoe',
+            'monthly_price_idr' => 150000, 'download_kbps' => 10000, 'upload_kbps' => 5000,
+            'installation_fee_idr' => 100000, 'installation_timing' => 'before_install', 'available' => true,
+        ];
+    }
+
+    private function locationFixture(string $base): array
+    {
+        $customer = $this->postJson("$base/customers", [
+            'name' => 'Synthetic', 'segment' => 'residential', 'phone' => null, 'email' => null,
+        ])->assertCreated()->json('data.id');
+        $location = $this->postJson("$base/customers/$customer/locations", [
+            'label' => 'Test site', 'address' => 'Synthetic address',
+        ])->assertCreated()->json('data.id');
+
+        return [$customer, $location];
+    }
+
+    private function user(string $phone): User
+    {
+        $user = User::create(['name' => 'Synthetic', 'phone' => $phone, 'password' => Hash::make('test-password-long')]);
+        $user->forceFill(['phone_verified_at' => now()])->save();
+
+        return $user;
+    }
+
+    private function organization(User $owner): int
+    {
+        $id = DB::table('organizations')->insertGetId(['name' => 'Synthetic', 'slug' => 'customer-'.bin2hex(random_bytes(6))]);
+        DB::table('organization_memberships')->insert(['organization_id' => $id, 'user_id' => $owner->id, 'is_owner' => true]);
+
+        return $id;
+    }
+
+    private function signIn(User $user): void
+    {
+        $this->actingAs($user)->withSession(['auth_version' => $user->auth_version, 'mfa_authenticated' => false]);
+    }
+}

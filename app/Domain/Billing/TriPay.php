@@ -1,0 +1,82 @@
+<?php
+
+namespace App\Domain\Billing;
+
+use Illuminate\Support\Facades\Http;
+use Throwable;
+
+final class TriPay
+{
+    public static function organization(): int
+    {
+        abort_unless(config('tripay.enabled') && config('tripay.api_key') && config('tripay.private_key')
+            && config('tripay.merchant_code') && (int) config('tripay.organization_id') > 0, 503);
+
+        return (int) config('tripay.organization_id');
+    }
+
+    public static function create(object $checkout, object $customer, array $items): array
+    {
+        $payload = [
+            'method' => $checkout->channel, 'merchant_ref' => $checkout->id, 'amount' => $checkout->principal_idr,
+            'customer_name' => $customer->name, 'customer_email' => $customer->email, 'customer_phone' => $customer->phone,
+            'order_items' => $items, 'expired_time' => strtotime($checkout->expires_at),
+            'signature' => hash_hmac('sha256', config('tripay.merchant_code').$checkout->id.$checkout->principal_idr, config('tripay.private_key')),
+        ];
+        if (config('tripay.callback_url')) {
+            $payload['callback_url'] = config('tripay.callback_url');
+        }
+
+        return self::request('POST', '/transaction/create', $payload);
+    }
+
+    public static function detail(string $reference): array
+    {
+        return self::request('GET', '/transaction/detail', ['reference' => $reference]);
+    }
+
+    private static function request(string $method, string $path, array $payload): array
+    {
+        self::organization();
+        $base = config('tripay.sandbox') ? 'https://tripay.co.id/api-sandbox' : 'https://tripay.co.id/api';
+        $client = Http::acceptJson()->withToken(config('tripay.api_key'))->connectTimeout(3)->timeout(10)
+            ->withOptions(['allow_redirects' => false]);
+        try {
+            $response = $method === 'POST' ? $client->asForm()->post($base.$path, $payload) : $client->get($base.$path, $payload);
+            $data = $response->json();
+        } catch (Throwable) {
+            abort(503, 'Gateway unavailable.');
+        }
+        abort_unless($response->successful() && is_array($data) && ($data['success'] ?? false) === true && is_array($data['data'] ?? null), 503);
+
+        return $data['data'];
+    }
+
+    public static function signatureValid(string $body, string $signature): bool
+    {
+        self::organization();
+
+        return hash_equals(hash_hmac('sha256', $body, config('tripay.private_key')), $signature);
+    }
+
+    public static function matches(object $checkout, array $data, string $reference): bool
+    {
+        foreach (['amount', 'fee_customer', 'fee_merchant', 'total_fee', 'amount_received'] as $key) {
+            if (! isset($data[$key]) || filter_var($data[$key], FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 51000000000000]]) === false) {
+                return false;
+            }
+        }
+        $fee = (int) $data['fee_customer'];
+
+        return ($data['merchant_ref'] ?? null) === $checkout->id
+            && ($data['reference'] ?? null) === $reference
+            && ($data['payment_method'] ?? null) === $checkout->channel
+            && (int) $data['fee_merchant'] === 0
+            && (int) $data['total_fee'] === $fee
+            && (int) $data['amount'] === $checkout->principal_idr + $fee
+            && (int) $data['amount_received'] === $checkout->principal_idr
+            && ($checkout->provider_reference === null || $checkout->provider_reference === $reference)
+            && ($checkout->fee_customer_idr === null || $checkout->fee_customer_idr === $fee)
+            && $fee <= 1000000000000;
+    }
+}

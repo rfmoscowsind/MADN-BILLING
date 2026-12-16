@@ -12,6 +12,7 @@ use App\Http\Controllers\OrganizationController;
 use App\Http\Controllers\PaymentExceptionController;
 use App\Http\Controllers\ProvisioningPreviewController;
 use App\Http\Controllers\SubscriptionController;
+use App\Http\Controllers\TriPayController;
 use App\Http\Middleware\IdentitySessionValid;
 use App\Http\Middleware\NoStore;
 use Illuminate\Support\Facades\Route;
@@ -81,6 +82,9 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::post('/subscriptions/{subscription}/billing-preview', [BillingController::class, 'previewSubscription'])->whereUuid('subscription');
             Route::get('/invoices', [BillingController::class, 'invoices']);
             Route::post('/installation-orders/{order}/invoice', [BillingController::class, 'issueInstallation'])->whereUuid('order');
+            Route::get('/payments/tripay', [TriPayController::class, 'index']);
+            Route::post('/payments/tripay', [TriPayController::class, 'store']);
+            Route::post('/payments/tripay/{checkout}/refresh', [TriPayController::class, 'refresh'])->whereUuid('checkout');
             Route::get('/payments', [BillingController::class, 'payments']);
             Route::post('/payments/verify', [BillingController::class, 'verify']);
             Route::get('/finance/summary', [BillingController::class, 'summary']);

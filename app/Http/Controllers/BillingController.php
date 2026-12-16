@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Domain\Billing\BillingCalendar;
+use App\Domain\Billing\InvoiceSettlement;
 use App\Domain\Identity\Audit;
 use App\Domain\Identity\OrganizationAccess as Access;
 use Illuminate\Http\JsonResponse;
@@ -197,14 +198,9 @@ final class BillingController
             $subs = DB::table('subscriptions')->where('organization_id', $organization)
                 ->whereIn('id', $invoices->pluck('subscription_id'))->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             abort_unless($subs->pluck('customer_id')->unique()->count() === 1, 409);
-            $orders = DB::table('installation_orders')->where('organization_id', $organization)
-                ->whereIn('subscription_id', $subs->keys())->orderBy('subscription_id')->lockForUpdate()->get()->keyBy('subscription_id');
-            foreach ($invoices as $invoice) {
-                $sub = $subs[$invoice->subscription_id];
-                $order = $orders->get($sub->id);
-                abort_unless($sub->status === 'pending_installation' && $order && $order->status === 'awaiting_installation_payment'
-                    && $order->installation_fee_idr === $invoice->amount_idr, 409);
-            }
+            DB::table('installation_orders')->where('organization_id', $organization)
+                ->whereIn('subscription_id', $subs->keys())->orderBy('subscription_id')->lockForUpdate()->get();
+            abort_unless(InvoiceSettlement::eligible($organization, $invoices), 409);
             $id = (string) Str::uuid();
             $now = now();
             DB::table('payments')->insert([
@@ -213,16 +209,7 @@ final class BillingController
                 'unallocated_idr' => $excess, 'exception_reason' => $excess > 0 ? $input['excess_reason'] : null,
                 'verified_by' => $request->user()->id, 'verified_at' => $now,
             ]);
-            foreach ($invoices as $invoice) {
-                DB::table('payment_allocations')->insert([
-                    'organization_id' => $organization, 'payment_id' => $id, 'invoice_id' => $invoice->id, 'amount_idr' => $invoice->amount_idr,
-                ]);
-                DB::table('invoices')->where('organization_id', $organization)->where('id', $invoice->id)
-                    ->update(['paid_at' => $now, 'updated_at' => $now]);
-                DB::table('installation_orders')->where('organization_id', $organization)->where('subscription_id', $invoice->subscription_id)
-                    ->update(['status' => 'ready_for_provisioning', 'version' => 3, 'updated_at' => $now]);
-                Audit::record('invoice.paid', $request->user()->id, $organization, $invoice->id, ['payment_id' => $id]);
-            }
+            InvoiceSettlement::allocate($organization, $id, $invoices, $request->user()->id);
             Audit::record('payment.verified', $request->user()->id, $organization, $id, ['amount_idr' => $amount, 'invoice_count' => count($ids), 'unallocated_idr' => $excess]);
 
             return [(clone $payments)->where('id', $id)->first(), true];
@@ -246,7 +233,8 @@ final class BillingController
                 FROM invoices WHERE organization_id = ?
             ), p AS (
                 SELECT COALESCE(SUM(amount_idr), 0) AS received_idr,
-                    COALESCE(SUM(unallocated_idr), 0) AS unallocated_idr
+                    COALESCE(SUM(unallocated_idr), 0) AS unallocated_idr,
+                    COALESCE(SUM(gateway_fee_idr), 0) AS gateway_fee_idr
                 FROM payments WHERE organization_id = ?
             ), r AS (
                 SELECT COALESCE(SUM(amount_idr), 0) AS refunded_idr
@@ -254,7 +242,8 @@ final class BillingController
             )
             SELECT i.*, p.received_idr, p.received_idr - p.unallocated_idr AS allocated_idr,
                 p.unallocated_idr - r.refunded_idr AS unallocated_open_idr, r.refunded_idr,
-                p.received_idr - r.refunded_idr AS net_received_idr
+                p.received_idr - r.refunded_idr AS net_received_idr, p.gateway_fee_idr,
+                p.received_idr + p.gateway_fee_idr AS customer_paid_idr
             FROM i CROSS JOIN p CROSS JOIN r',
             [$today, $today, $organization, $organization, $organization],
         );
