@@ -1,0 +1,145 @@
+<?php
+
+namespace App\Domain\Billing;
+
+use App\Domain\Identity\Audit;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use RuntimeException;
+
+final class RecurringBilling
+{
+    public static function enroll(object $subscription, object $intent): void
+    {
+        $organization = $subscription->organization_id;
+        $policy = DB::table('billing_policies as p')->leftJoin('customer_billing_overrides as o', function ($join) use ($subscription): void {
+            $join->on('o.organization_id', '=', 'p.organization_id')->where('o.customer_id', $subscription->customer_id);
+        })->where('p.organization_id', $organization)->first(['p.*', 'o.anchor_day as override_anchor', 'o.resume_mode as override_resume']);
+        if (! $policy || ! in_array($intent->first_period, ['prorata', 'free_until_anchor'], true)) {
+            throw new RuntimeException('billing_policy_not_configured');
+        }
+        $terms = DB::table('product_revisions')->where('organization_id', $organization)->where('product_id', $subscription->product_id)
+            ->where('revision', $subscription->product_revision)->first();
+        $date = CarbonImmutable::now('Asia/Jakarta')->startOfDay();
+        $anchor = $policy->override_anchor ?? $policy->anchor_day;
+        $month = $date->startOfMonth();
+        $boundary = self::anchor($month, $anchor);
+        if ($date->lt($boundary)) {
+            $month = $month->subMonthNoOverflow();
+        }
+        if ($terms->billing_mode === 'postpaid') {
+            $month = $month->addMonthNoOverflow();
+        }
+        DB::table('billing_accounts')->insert([
+            'organization_id' => $organization, 'subscription_id' => $subscription->id,
+            'anchor_day' => $anchor, 'lead_days' => $policy->lead_days, 'grace_days' => $policy->grace_days,
+            'rounding' => $policy->rounding, 'resume_mode' => $policy->override_resume ?? $policy->resume_mode,
+            'first_period' => $intent->first_period, 'activated_on' => $date->toDateString(),
+            'next_cycle_month' => $month->toDateString(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    public static function anchor(CarbonImmutable $month, int $anchor): CarbonImmutable
+    {
+        return $month->startOfMonth()->addDays(min($anchor, $month->daysInMonth) - 1);
+    }
+
+    public function run(int $organization, int $limit = 100): array
+    {
+        $today = CarbonImmutable::now('Asia/Jakarta')->startOfDay();
+        $ids = DB::table('billing_accounts')->where('organization_id', $organization)
+            ->where('next_cycle_month', '<=', $today->addMonthNoOverflow()->startOfMonth()->toDateString())
+            ->orderBy('next_cycle_month')->orderBy('subscription_id')->limit($limit)->pluck('subscription_id');
+        $counts = ['issued' => 0, 'zero_cycles' => 0, 'holds_requested' => 0, 'blocked' => 0];
+        foreach ($ids as $id) {
+            DB::transaction(function () use ($organization, $id, $today, &$counts): void {
+                DB::table('organizations')->where('id', $organization)->lockForUpdate()->first();
+                $sub = DB::table('subscriptions')->where('organization_id', $organization)->where('id', $id)->lockForUpdate()->first();
+                if (! $sub || $sub->status !== 'active' || $sub->activation_intent_id === null) {
+                    return;
+                }
+                $account = DB::table('billing_accounts')->where('organization_id', $organization)->where('subscription_id', $id)->lockForUpdate()->first();
+                $intent = DB::table('network_intents')->where('organization_id', $organization)->where('id', $sub->activation_intent_id)->first();
+                if (! $intent || ! $intent->activation_verified_at) {
+                    $counts['blocked']++;
+
+                    return;
+                }
+                if (DB::table('invoices')->where('organization_id', $organization)->where('subscription_id', $id)
+                    ->where('kind', 'recurring')->whereNull('paid_at')->where('isolation_eligible_on', '<=', $today->toDateString())->exists()) {
+                    if (ServiceHolds::add($organization, $sub, 'financial', 'Recurring invoice exceeded grace period', null)) {
+                        $counts['holds_requested']++;
+                    }
+                }
+                if (ServiceHolds::open($organization, $id)->exists() || $intent->applied_state !== 'enabled' || $intent->applied_version !== $intent->version) {
+                    $counts['blocked']++;
+
+                    return;
+                }
+                if (DB::table('billing_review_items')->where('organization_id', $organization)->where('subscription_id', $id)->exists()) {
+                    $counts['blocked']++;
+
+                    return;
+                }
+                $terms = DB::table('product_revisions')->where('organization_id', $organization)->where('product_id', $sub->product_id)
+                    ->where('revision', $sub->product_revision)->first();
+                // At most twelve catch-up cycles per account in one scheduler pass.
+                for ($i = 0; $i < 12; $i++) {
+                    $month = CarbonImmutable::parse($account->next_cycle_month, 'Asia/Jakarta');
+                    $due = self::anchor($month, $account->anchor_day);
+                    $start = $terms->billing_mode === 'prepaid' ? $due : self::anchor($month->subMonthNoOverflow(), $account->anchor_day);
+                    $end = $terms->billing_mode === 'prepaid' ? self::anchor($month->addMonthNoOverflow(), $account->anchor_day) : $due;
+                    // Postpaid invoices use completed periods, avoiding forecasts of future chargeable days.
+                    $issue = $terms->billing_mode === 'prepaid' ? $due->subDays($account->lead_days) : $due;
+                    if ($today->lt($issue)) {
+                        break;
+                    }
+                    $pauses = DB::table('billing_pauses')->where('organization_id', $organization)->where('subscription_id', $id)
+                        ->where('start_on', '<', $end->toDateString())->where(fn ($q) => $q->whereNull('end_on')->orWhere('end_on', '>', $start->toDateString()))
+                        ->get()->map(fn ($row) => ['start' => $row->start_on, 'end' => $row->end_on ?? $end->toDateString()])->all();
+                    if ($account->first_cycle && $account->first_period === 'free_until_anchor' && $account->activated_on > $start->toDateString()) {
+                        $pauses[] = ['start' => $start->toDateString(), 'end' => $end->toDateString()];
+                    }
+                    $calculation = BillingCalendar::preview([
+                        'cycle_month' => $month->format('Y-m'), 'anchor_day' => $account->anchor_day,
+                        'billing_mode' => $terms->billing_mode, 'activation_date' => $account->activated_on,
+                        'monthly_price_idr' => $terms->monthly_price_idr, 'lead_days' => $account->lead_days,
+                        'grace_days' => $account->grace_days, 'rounding' => $account->rounding,
+                        'excluded_intervals' => $pauses, 'discount_kind' => 'nominal', 'discount_value' => 0,
+                    ]);
+                    unset($calculation['preview_only']);
+                    $invoice = null;
+                    $amount = $calculation['total_idr'];
+                    if ($amount > 0) {
+                        // Late issuance must not immediately isolate a customer before an actual grace interval.
+                        $payDue = $due->lt($today) ? $today : $due;
+                        $invoice = (string) Str::uuid();
+                        DB::table('invoices')->insert([
+                            'id' => $invoice, 'organization_id' => $organization, 'subscription_id' => $id,
+                            'kind' => 'recurring', 'issued_on' => $today->toDateString(), 'due_on' => $payDue->toDateString(),
+                            'period_start' => $start->toDateString(), 'period_end' => $end->toDateString(),
+                            'isolation_eligible_on' => $payDue->addDays($account->grace_days + 1)->toDateString(),
+                            'amount_idr' => $amount, 'created_at' => now(), 'updated_at' => now(),
+                        ]);
+                        Audit::record('invoice.recurring_issued', null, $organization, $invoice, ['amount_idr' => $amount]);
+                        $counts['issued']++;
+                    } else {
+                        $counts['zero_cycles']++;
+                    }
+                    DB::table('billing_cycles')->insert([
+                        'id' => (string) Str::uuid(), 'organization_id' => $organization, 'subscription_id' => $id,
+                        'period_start' => $start->toDateString(), 'period_end' => $end->toDateString(), 'amount_idr' => $amount,
+                        'invoice_id' => $invoice, 'calculation' => json_encode($calculation, JSON_THROW_ON_ERROR), 'created_at' => now(),
+                    ]);
+                    $account->next_cycle_month = $month->addMonthNoOverflow()->toDateString();
+                    $account->first_cycle = false;
+                    DB::table('billing_accounts')->where('organization_id', $organization)->where('subscription_id', $id)
+                        ->update(['next_cycle_month' => $account->next_cycle_month, 'first_cycle' => false, 'updated_at' => now()]);
+                }
+            });
+        }
+
+        return $counts;
+    }
+}

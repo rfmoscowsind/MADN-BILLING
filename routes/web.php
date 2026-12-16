@@ -12,6 +12,7 @@ use App\Http\Controllers\OrganizationController;
 use App\Http\Controllers\PaymentExceptionController;
 use App\Http\Controllers\ProvisioningController;
 use App\Http\Controllers\ProvisioningPreviewController;
+use App\Http\Controllers\ServiceHoldController;
 use App\Http\Controllers\SubscriptionController;
 use App\Http\Controllers\TriPayController;
 use App\Http\Middleware\IdentitySessionValid;
@@ -79,6 +80,10 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::get('/payments/exceptions', [PaymentExceptionController::class, 'index']);
             Route::post('/payments/exceptions', [PaymentExceptionController::class, 'record']);
             Route::post('/payments/{payment}/refund', [PaymentExceptionController::class, 'refund'])->whereUuid('payment');
+            Route::get('/billing/reviews', [ServiceHoldController::class, 'reviews']);
+            Route::get('/subscriptions/{subscription}/holds', [ServiceHoldController::class, 'index'])->whereUuid('subscription');
+            Route::post('/subscriptions/{subscription}/holds', [ServiceHoldController::class, 'store'])->whereUuid('subscription');
+            Route::post('/subscriptions/{subscription}/holds/{hold}/release', [ServiceHoldController::class, 'release'])->whereUuid('subscription')->whereUuid('hold');
             Route::post('/billing/preview', [BillingController::class, 'preview']);
             Route::post('/subscriptions/{subscription}/billing-preview', [BillingController::class, 'previewSubscription'])->whereUuid('subscription');
             Route::get('/invoices', [BillingController::class, 'invoices']);

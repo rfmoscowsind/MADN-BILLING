@@ -128,7 +128,9 @@ final class BillingController
 
                 return [$existing, false];
             }
-            abort_unless($row->status === 'awaiting_installation_payment' && $sub->status === 'pending_installation', 409);
+            $before = $row->status === 'awaiting_installation_payment' && $sub->status === 'pending_installation';
+            $after = $row->status === 'ready_for_provisioning' && $row->installation_timing === 'after_install' && $sub->status === 'active';
+            abort_unless($before || $after, 409);
             abort_if($data['due_on'] < $today, 422);
             $id = (string) Str::uuid();
             DB::table('invoices')->insert([

@@ -2,6 +2,8 @@
 
 namespace App\Domain\Network;
 
+use App\Domain\Billing\RecurringBilling;
+use App\Domain\Billing\ServiceHolds;
 use App\Domain\Identity\Audit;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -90,6 +92,9 @@ final class Provisioning
                     (clone $current)->update(['status' => 'applied', 'reason' => 'readback_verified', 'applied_at' => now(), 'attempts' => DB::raw('attempts + 1')]);
                     DB::table('network_intents')->where('organization_id', $organization)->where('id', $id)
                         ->update(['applied_version' => $version, 'applied_state' => $intent->desired_state, 'applied_at' => now()]);
+                    if ($intent->activation_verified_at) {
+                        ServiceHolds::applied($intent);
+                    }
                     Audit::record('network.projection_applied', null, $organization, $id, ['version' => $version]);
                     $counts['applied']++;
                 });
@@ -119,6 +124,7 @@ final class Provisioning
                     if (! $sub || $sub->status !== 'pending_installation') {
                         return;
                     }
+                    RecurringBilling::enroll($sub, $intent);
                     DB::table('subscriptions')->where('organization_id', $organization)->where('id', $sub->id)
                         ->update(['status' => 'active', 'activation_intent_id' => $id, 'activated_at' => now(), 'updated_at' => now()]);
                     DB::table('network_intents')->where('organization_id', $organization)->where('id', $id)->update(['activation_verified_at' => now()]);
