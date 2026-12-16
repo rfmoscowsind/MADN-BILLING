@@ -124,6 +124,7 @@ final class BillingController
             'reference' => ['required', 'string', 'max:120', 'regex:/^[A-Za-z0-9][A-Za-z0-9._-]*$/D'],
             'amount_idr' => ['required', 'integer', 'min:1', 'max:50000000000000'],
             'confirmed' => ['required', 'accepted'],
+            'excess_reason' => ['nullable', 'string', 'max:500'],
         ]);
         $ids = array_map('strtolower', $input['invoice_ids']);
         sort($ids);
@@ -140,14 +141,17 @@ final class BillingController
                 $allocated = DB::table('payment_allocations')->where('organization_id', $organization)
                     ->where('payment_id', $old->id)->orderBy('invoice_id')->pluck('invoice_id')->all();
                 abort_unless($old->amount_idr === $amount && $old->method === $input['method']
-                    && $old->reference === $reference && $allocated === $ids, 409);
+                    && $old->reference === $reference && $allocated === $ids
+                    && $old->exception_reason === ($input['excess_reason'] ?? null), 409);
 
                 return [$old, false];
             }
             abort_if((clone $payments)->where('method', $input['method'])->where('reference', $reference)->exists(), 409);
             $invoices = DB::table('invoices')->where('organization_id', $organization)->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
             abort_unless($invoices->count() === count($ids), 404);
-            abort_if($invoices->contains(fn ($invoice) => $invoice->paid_at !== null) || $invoices->sum('amount_idr') !== $amount, 409);
+            abort_if($invoices->contains(fn ($invoice) => $invoice->paid_at !== null), 409);
+            $excess = $amount - (int) $invoices->sum('amount_idr');
+            abort_if($excess < 0 || ($excess > 0 && empty($input['excess_reason'])) || ($excess === 0 && ! empty($input['excess_reason'])), 409);
 
             $subs = DB::table('subscriptions')->where('organization_id', $organization)
                 ->whereIn('id', $invoices->pluck('subscription_id'))->orderBy('id')->lockForUpdate()->get()->keyBy('id');
@@ -164,7 +168,9 @@ final class BillingController
             $now = now();
             DB::table('payments')->insert([
                 'id' => $id, 'organization_id' => $organization, 'request_id' => $key, 'method' => $input['method'],
-                'reference' => $reference, 'amount_idr' => $amount, 'verified_by' => $request->user()->id, 'verified_at' => $now,
+                'reference' => $reference, 'amount_idr' => $amount, 'customer_id' => $subs->first()->customer_id,
+                'unallocated_idr' => $excess, 'exception_reason' => $excess > 0 ? $input['excess_reason'] : null,
+                'verified_by' => $request->user()->id, 'verified_at' => $now,
             ]);
             foreach ($invoices as $invoice) {
                 DB::table('payment_allocations')->insert([
@@ -176,7 +182,7 @@ final class BillingController
                     ->update(['status' => 'ready_for_provisioning', 'version' => 3, 'updated_at' => $now]);
                 Audit::record('invoice.paid', $request->user()->id, $organization, $invoice->id, ['payment_id' => $id]);
             }
-            Audit::record('payment.verified', $request->user()->id, $organization, $id, ['amount_idr' => $amount, 'invoice_count' => count($ids)]);
+            Audit::record('payment.verified', $request->user()->id, $organization, $id, ['amount_idr' => $amount, 'invoice_count' => count($ids), 'unallocated_idr' => $excess]);
 
             return [(clone $payments)->where('id', $id)->first(), true];
         });
@@ -192,10 +198,19 @@ final class BillingController
         $invoices = DB::table('invoices')->where('organization_id', $organization);
         $open = (clone $invoices)->whereNull('paid_at');
 
+        $receipts = DB::table('payments')->where('organization_id', $organization);
+        $received = (int) (clone $receipts)->sum('amount_idr');
+        $unallocated = (int) (clone $receipts)->sum('unallocated_idr');
+        $refunded = (int) DB::table('payment_refunds')->where('organization_id', $organization)->sum('amount_idr');
+
         return response()->json(['data' => [
             'as_of_wib' => $today,
             'invoiced_idr' => (int) (clone $invoices)->sum('amount_idr'),
-            'received_idr' => (int) DB::table('payments')->where('organization_id', $organization)->sum('amount_idr'),
+            'received_idr' => $received,
+            'allocated_idr' => $received - $unallocated,
+            'unallocated_open_idr' => $unallocated - $refunded,
+            'refunded_idr' => $refunded,
+            'net_received_idr' => $received - $refunded,
             'outstanding_idr' => (int) (clone $open)->sum('amount_idr'),
             'overdue_idr' => (int) (clone $open)->where('due_on', '<', $today)->sum('amount_idr'),
             'due_today_idr' => (int) (clone $open)->where('due_on', $today)->sum('amount_idr'),

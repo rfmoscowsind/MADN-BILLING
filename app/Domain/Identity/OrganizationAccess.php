@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\DB;
 final class OrganizationAccess
 {
     // Owner-only mutations are deliberately not grantable until delegated administration is designed.
-    public const PERMISSIONS = ['organization.read', 'roles.read', 'members.read', 'audit.read', 'customers.read', 'customers.manage', 'catalog.read', 'catalog.manage', 'subscriptions.read', 'subscriptions.manage', 'orders.read', 'orders.manage', 'orders.approve', 'billing.read', 'billing.issue', 'payments.read', 'payments.verify', 'network.read', 'network.manage'];
+    public const PERMISSIONS = ['organization.read', 'roles.read', 'members.read', 'audit.read', 'customers.read', 'customers.manage', 'catalog.read', 'catalog.manage', 'subscriptions.read', 'subscriptions.manage', 'orders.read', 'orders.manage', 'orders.approve', 'billing.read', 'billing.issue', 'payments.read', 'payments.verify', 'network.read', 'network.manage', 'billing.configure', 'payments.refund'];
 
     public static function membership(User $user, int $organizationId): object
     {

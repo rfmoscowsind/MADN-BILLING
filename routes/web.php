@@ -2,12 +2,14 @@
 
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BillingController;
+use App\Http\Controllers\BillingPolicyController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\IdentitySecurityController;
 use App\Http\Controllers\InstallationOrderController;
 use App\Http\Controllers\NetworkPlanController;
 use App\Http\Controllers\OrganizationController;
+use App\Http\Controllers\PaymentExceptionController;
 use App\Http\Controllers\SubscriptionController;
 use App\Http\Middleware\IdentitySessionValid;
 use App\Http\Middleware\NoStore;
@@ -67,6 +69,13 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::post('/subscriptions/{subscription}/installation-order', [InstallationOrderController::class, 'store'])->whereUuid('subscription');
             Route::post('/installation-orders/{order}/approve', [InstallationOrderController::class, 'approve'])->whereUuid('order');
             Route::post('/installation-orders/{order}/cancel', [InstallationOrderController::class, 'cancel'])->whereUuid('order');
+            Route::get('/settings/billing', [BillingPolicyController::class, 'show']);
+            Route::put('/settings/billing', [BillingPolicyController::class, 'save']);
+            Route::get('/customers/{customer}/billing-policy', [BillingPolicyController::class, 'customer'])->whereUuid('customer');
+            Route::put('/customers/{customer}/billing-policy', [BillingPolicyController::class, 'saveCustomer'])->whereUuid('customer');
+            Route::get('/payments/exceptions', [PaymentExceptionController::class, 'index']);
+            Route::post('/payments/exceptions', [PaymentExceptionController::class, 'record']);
+            Route::post('/payments/{payment}/refund', [PaymentExceptionController::class, 'refund'])->whereUuid('payment');
             Route::post('/billing/preview', [BillingController::class, 'preview']);
             Route::get('/invoices', [BillingController::class, 'invoices']);
             Route::post('/installation-orders/{order}/invoice', [BillingController::class, 'issueInstallation'])->whereUuid('order');

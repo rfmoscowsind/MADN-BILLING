@@ -1,0 +1,183 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+final class BillingPolicyRefundTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->assertSame('madn_test', DB::connection()->getDatabaseName());
+    }
+
+    public function test_explicit_billing_policy_customer_override_and_stale_edit(): void
+    {
+        $owner = $this->user('+6286200000601');
+        $org = $this->organization($owner);
+        $this->signIn($owner);
+        $base = "/api/v1/organizations/$org";
+        [$customer] = $this->locationFixture($base);
+        $this->getJson("$base/settings/billing")->assertOk()->assertJsonPath('data', null);
+        $override = ['anchor_day' => 20, 'resume_mode' => 'rolling', 'expected_version' => 0];
+        $this->putJson("$base/customers/$customer/billing-policy", $override)->assertConflict();
+        $policy = ['anchor_day' => 10, 'lead_days' => 7, 'grace_days' => 3, 'rounding' => 'half_up', 'resume_mode' => 'fixed_prorata', 'expected_version' => 0];
+        $this->putJson("$base/settings/billing", [...$policy, 'resume_mode' => 'rolling'])->assertUnprocessable();
+        $this->putJson("$base/settings/billing", $policy)->assertOk()->assertJsonPath('data.version', 1);
+        $this->putJson("$base/settings/billing", $policy)->assertConflict();
+        $this->putJson("$base/customers/$customer/billing-policy", $override)->assertOk()->assertJsonPath('data.version', 1);
+        $this->getJson("$base/customers/$customer/billing-policy")->assertOk()
+            ->assertJsonPath('data.effective.anchor_day', 20)->assertJsonPath('data.effective.resume_mode', 'rolling')
+            ->assertJsonPath('data.effective.grace_days', 3);
+        $this->putJson("$base/customers/$customer/billing-policy", ['anchor_day' => null, 'resume_mode' => null, 'expected_version' => 1])->assertOk();
+        $this->getJson("$base/customers/$customer/billing-policy")->assertOk()
+            ->assertJsonPath('data.effective.anchor_day', 10)->assertJsonPath('data.effective.resume_mode', 'fixed_prorata');
+        $this->assertDatabaseCount('invoices', 0);
+    }
+
+    public function test_excess_and_duplicate_receipt_refunds_preserve_valid_invoice(): void
+    {
+        $owner = $this->user('+6286200000602');
+        $org = $this->organization($owner);
+        $this->signIn($owner);
+        $base = "/api/v1/organizations/$org";
+        [$sub] = $this->subscriptionFixture($base);
+        $customer = DB::table('subscriptions')->where('id', $sub)->value('customer_id');
+        $invoice = $this->invoiceFixture($base, $sub);
+        $receipt = [
+            'request_id' => (string) Str::uuid(), 'invoice_ids' => [$invoice], 'method' => 'transfer',
+            'reference' => 'QA-EXCESS', 'amount_idr' => 125000, 'confirmed' => true,
+        ];
+        $this->postJson("$base/payments/verify", $receipt)->assertConflict();
+        $receipt['excess_reason'] = 'Verified excess receipt';
+        $payment = $this->postJson("$base/payments/verify", $receipt)->assertCreated()
+            ->assertJsonPath('data.unallocated_idr', 25000)->json('data.id');
+        $this->postJson("$base/payments/verify", $receipt)->assertOk()->assertJsonPath('data.id', $payment);
+        $this->assertDatabaseHas('payment_allocations', ['invoice_id' => $invoice, 'amount_idr' => 100000]);
+        $duplicate = [
+            'request_id' => (string) Str::uuid(), 'customer_id' => $customer, 'method' => 'transfer',
+            'reference' => 'QA-DUPLICATE', 'amount_idr' => 100000, 'reason' => 'Separate duplicate receipt', 'confirmed' => true,
+        ];
+        $this->postJson("$base/payments/exceptions", [...$duplicate, 'reference' => 'QA-EXCESS'])->assertConflict();
+        $other = $this->postJson("$base/payments/exceptions", $duplicate)->assertCreated()
+            ->assertJsonPath('data.unallocated_idr', 100000)->json('data.id');
+        $this->postJson("$base/payments/exceptions", $duplicate)->assertOk()->assertJsonPath('data.id', $other);
+        $this->getJson("$base/payments/exceptions")->assertOk()->assertJsonCount(2, 'data.data');
+
+        $refund = ['amount_idr' => 25000, 'reference' => 'QA-RETURN-1', 'reason' => 'Actual return verified',
+            'returned_on' => now('Asia/Jakarta')->toDateString(), 'confirmed' => true];
+        $this->postJson("$base/payments/$payment/refund", [...$refund, 'amount_idr' => 125000])->assertConflict();
+        $this->postJson("$base/payments/$payment/refund", [...$refund, 'confirmed' => false])->assertUnprocessable();
+        $id = $this->postJson("$base/payments/$payment/refund", $refund)->assertCreated()->json('data.id');
+        $this->postJson("$base/payments/$payment/refund", $refund)->assertOk()->assertJsonPath('data.id', $id);
+        $this->postJson("$base/payments/$payment/refund", [...$refund, 'reference' => 'different'])->assertConflict();
+        $this->getJson("$base/finance/summary")->assertOk()->assertJsonPath('data.received_idr', 225000)
+            ->assertJsonPath('data.allocated_idr', 100000)->assertJsonPath('data.unallocated_open_idr', 100000)
+            ->assertJsonPath('data.refunded_idr', 25000)->assertJsonPath('data.net_received_idr', 200000)
+            ->assertJsonPath('data.outstanding_idr', 0);
+        $this->assertDatabaseCount('payment_allocations', 1);
+        $this->assertDatabaseCount('payment_refunds', 1);
+        $this->assertNotNull(DB::table('invoices')->where('id', $invoice)->value('paid_at'));
+        $this->assertDatabaseHas('installation_orders', ['subscription_id' => $sub, 'status' => 'ready_for_provisioning']);
+    }
+
+    public function test_refund_permission_and_cross_organization_scope(): void
+    {
+        $owner = $this->user('+6286200000603');
+        $outsider = $this->user('+6286200000604');
+        $clerk = $this->user('+6286200000605');
+        $org = $this->organization($owner);
+        $otherOrg = $this->organization($outsider);
+        $base = "/api/v1/organizations/$org";
+        $this->signIn($owner);
+        [$customer] = $this->locationFixture($base);
+        $receipt = $this->postJson("$base/payments/exceptions", [
+            'request_id' => (string) Str::uuid(), 'customer_id' => $customer, 'method' => 'cash',
+            'reference' => 'QA-OTHER', 'amount_idr' => 10000, 'reason' => 'Unmatched receipt', 'confirmed' => true,
+        ])->assertCreated()->json('data.id');
+        $role = $this->postJson("$base/roles", ['name' => 'Clerk', 'permissions' => ['payments.read', 'payments.verify']])->assertCreated()->json('data.id');
+        $this->postJson("$base/members", ['user_id' => $clerk->id, 'role_ids' => [$role]])->assertCreated();
+        $refund = ['amount_idr' => 10000, 'reference' => 'RETURN', 'reason' => 'Manual return',
+            'returned_on' => now('Asia/Jakarta')->toDateString(), 'confirmed' => true];
+        $this->signIn($clerk);
+        $this->postJson("$base/payments/$receipt/refund", $refund)->assertForbidden();
+        $this->signIn($outsider);
+        $this->postJson("/api/v1/organizations/$otherOrg/payments/$receipt/refund", $refund)->assertNotFound();
+        $this->assertDatabaseCount('payment_refunds', 0);
+    }
+
+    private function invoiceFixture(string $base, string $sub): string
+    {
+        $order = $this->postJson("$base/subscriptions/$sub/installation-order", [
+            'installation_fee_idr' => 100000, 'installation_timing' => 'before_install',
+        ])->assertCreated()->json('data.id');
+        $this->postJson("$base/installation-orders/$order/approve", ['expected_version' => 1])->assertOk();
+        $path = "$base/installation-orders/$order/invoice";
+        $body = ['due_on' => now('Asia/Jakarta')->addDays(3)->toDateString()];
+        $id = $this->postJson($path, $body)->assertCreated()->assertJsonPath('data.amount_idr', 100000)->json('data.id');
+        $this->postJson($path, $body)->assertOk()->assertJsonPath('data.id', $id);
+
+        return $id;
+    }
+
+    private function subscriptionFixture(string $base, string $code = 'test'): array
+    {
+        [$customer, $location] = $this->locationFixture($base);
+        $product = $this->postJson("$base/products", ['code' => $code, ...$this->terms()])->assertCreated()->json('data.id');
+        $sub = $this->postJson("$base/customers/$customer/locations/$location/subscriptions", [
+            'request_id' => (string) Str::uuid(), 'product_id' => $product, 'product_revision' => 1,
+        ])->assertCreated()->json('data.id');
+
+        return [$sub, $product];
+    }
+
+    private function terms(): array
+    {
+        return [
+            'name' => 'Synthetic internet', 'billing_mode' => 'prepaid', 'access_type' => 'pppoe',
+            'monthly_price_idr' => 150000, 'download_kbps' => 10000, 'upload_kbps' => 5000,
+            'installation_fee_idr' => 100000, 'installation_timing' => 'before_install', 'available' => true,
+        ];
+    }
+
+    private function locationFixture(string $base): array
+    {
+        $customer = $this->postJson("$base/customers", [
+            'name' => 'Synthetic', 'segment' => 'residential', 'phone' => null, 'email' => null,
+        ])->assertCreated()->json('data.id');
+        $location = $this->postJson("$base/customers/$customer/locations", [
+            'label' => 'Test site', 'address' => 'Synthetic address',
+        ])->assertCreated()->json('data.id');
+
+        return [$customer, $location];
+    }
+
+    private function user(string $phone): User
+    {
+        $user = User::create(['name' => 'Synthetic', 'phone' => $phone, 'password' => Hash::make('test-password-long')]);
+        $user->forceFill(['phone_verified_at' => now()])->save();
+
+        return $user;
+    }
+
+    private function organization(User $owner): int
+    {
+        $id = DB::table('organizations')->insertGetId(['name' => 'Synthetic', 'slug' => 'customer-'.bin2hex(random_bytes(6))]);
+        DB::table('organization_memberships')->insert(['organization_id' => $id, 'user_id' => $owner->id, 'is_owner' => true]);
+
+        return $id;
+    }
+
+    private function signIn(User $user): void
+    {
+        $this->actingAs($user)->withSession(['auth_version' => $user->auth_version, 'mfa_authenticated' => false]);
+    }
+}
