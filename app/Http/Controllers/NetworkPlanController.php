@@ -20,6 +20,7 @@ final class NetworkPlanController
         'mappings' => 'network_profile_mappings',
         'intents' => 'network_intents',
         'outbox' => 'provisioning_outbox',
+        'exclusions' => 'ip_exclusions',
     ];
 
     public function index(Request $request, int $organization, string $resource): JsonResponse
@@ -35,7 +36,7 @@ final class NetworkPlanController
     public function create(Request $request, int $organization, string $resource): JsonResponse
     {
         $this->authorizeWrite($request, $organization);
-        abort_unless(in_array($resource, ['domains', 'nas', 'pools', 'mappings'], true), 404);
+        abort_unless(in_array($resource, ['domains', 'nas', 'pools', 'mappings', 'exclusions'], true), 404);
         $data = match ($resource) {
             'domains' => $request->validate(['name' => ['required', 'string', 'max:100']]),
             'nas' => $request->validate([
@@ -48,6 +49,11 @@ final class NetworkPlanController
                 'domain_id' => ['required', 'uuid'],
                 'network' => ['required', 'string', 'max:18', 'regex:/^[0-9.]+\/(?:[89]|[12][0-9]|30)$/D'],
             ]),
+            'exclusions' => $request->validate([
+                'pool_id' => ['required', 'uuid'],
+                'network' => ['required', 'string', 'max:18', 'regex:/^[0-9.]+\/(?:[89]|[12][0-9]|3[012])$/D'],
+                'reason' => ['required', 'string', 'max:250'],
+            ]),
             'mappings' => $request->validate([
                 'nas_id' => ['required', 'uuid'],
                 'product_id' => ['required', 'uuid'],
@@ -56,7 +62,7 @@ final class NetworkPlanController
                 'radius_group' => ['required', 'string', 'max:100'],
             ]),
         };
-        if ($resource === 'pools') {
+        if (in_array($resource, ['pools', 'exclusions'], true)) {
             $data['network'] = $this->network($data['network']);
         }
         $row = DB::transaction(function () use ($request, $organization, $resource, $data): object {
@@ -66,6 +72,17 @@ final class NetworkPlanController
             }
             if ($resource === 'pools') {
                 abort_if($this->table($organization, 'ip_pools')->where('domain_id', $data['domain_id'])
+                    ->whereRaw('network && CAST(? AS cidr)', [$data['network']])->exists(), 409);
+            }
+            if ($resource === 'exclusions') {
+                $pool = $this->table($organization, 'ip_pools')->where('id', $data['pool_id'])->first();
+                abort_unless($pool, 404);
+                abort_unless($this->table($organization, 'ip_pools')->where('id', $pool->id)
+                    ->whereRaw('CAST(? AS cidr) <<= network', [$data['network']])->exists(), 422);
+                $data['domain_id'] = $pool->domain_id;
+                abort_if($this->table($organization, 'network_intents')->where('domain_id', $pool->domain_id)
+                    ->whereRaw('ip_address <<= CAST(? AS cidr)', [$data['network']])->exists(), 409);
+                abort_if($this->table($organization, 'ip_exclusions')->where('domain_id', $pool->domain_id)
                     ->whereRaw('network && CAST(? AS cidr)', [$data['network']])->exists(), 409);
             }
             if ($resource === 'mappings') {
@@ -137,6 +154,8 @@ final class NetworkPlanController
                 ->whereRaw('CAST(? AS inet) <<= network AND host(CAST(? AS inet)) <> host(network(network)) AND host(CAST(? AS inet)) <> host(broadcast(network))',
                     [$input['ip_address'], $input['ip_address'], $input['ip_address']])->exists();
             abort_unless($usable, 422);
+            abort_if($this->table($organization, 'ip_exclusions')->where('domain_id', $nas->domain_id)
+                ->whereRaw('CAST(? AS inet) <<= network', [$input['ip_address']])->exists(), 409);
 
             $id = (string) Str::uuid();
             DB::table('network_intents')->insert([
@@ -160,6 +179,91 @@ final class NetworkPlanController
     public function migrationPreview(Request $request, int $organization): JsonResponse
     {
         Access::requirePermission($request->user(), $organization, 'network.read');
+        return response()->json(['data' => $this->classify($organization, $this->observationInput($request))]);
+    }
+
+    public function batches(Request $request, int $organization): JsonResponse
+    {
+        Access::requirePermission($request->user(), $organization, 'network.read');
+        $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:100000']]);
+
+        return response()->json(['data' => $this->table($organization, 'migration_batches')
+            ->orderByDesc('created_at')->orderBy('id')->paginate(50)->through(fn ($row) => $this->batchData($row))]);
+    }
+
+    public function saveBatch(Request $request, int $organization): JsonResponse
+    {
+        $this->authorizeWrite($request, $organization);
+        $meta = $request->validate([
+            'request_id' => ['required', 'uuid'],
+            'source' => ['required', 'string', 'max:120'],
+        ]);
+        $observations = $this->observationInput($request);
+        $key = strtolower($meta['request_id']);
+        [$row, $created] = DB::transaction(function () use ($request, $organization, $meta, $observations, $key): array {
+            $this->lockOrganization($organization);
+            $batches = $this->table($organization, 'migration_batches');
+            $old = (clone $batches)->where('request_id', $key)->first();
+            if ($old) {
+                abort_unless($old->source === $meta['source']
+                    && json_decode($old->observations, true, 512, JSON_THROW_ON_ERROR) == $observations, 409);
+
+                return [$old, false];
+            }
+            $preview = $this->classify($organization, $observations);
+            $id = (string) Str::uuid();
+            DB::table('migration_batches')->insert([
+                'id' => $id, 'organization_id' => $organization, 'request_id' => $key, 'source' => $meta['source'],
+                'observations' => json_encode($observations, JSON_THROW_ON_ERROR),
+                'preview' => json_encode($preview, JSON_THROW_ON_ERROR),
+                'created_by' => $request->user()->id, 'created_at' => now(),
+            ]);
+            Audit::record('migration.snapshot_saved', $request->user()->id, $organization, $id, ['rows' => count($observations)]);
+
+            return [(clone $batches)->where('id', $id)->first(), true];
+        });
+
+        return response()->json(['data' => $this->batchData($row)], $created ? 201 : 200);
+    }
+
+    public function reviewBatch(Request $request, int $organization, string $batch): JsonResponse
+    {
+        $this->authorizeWrite($request, $organization);
+        Access::requirePermission($request->user(), $organization, 'network.review');
+        $input = $request->validate(['note' => ['required', 'string', 'max:500']]);
+        $row = DB::transaction(function () use ($request, $organization, $batch, $input): object {
+            $this->lockOrganization($organization);
+            $query = $this->table($organization, 'migration_batches')->where('id', $batch);
+            $row = $query->lockForUpdate()->first();
+            abort_unless($row, 404);
+            if ($row->reviewed_at !== null) {
+                abort_unless($row->review_note === $input['note'], 409);
+
+                return $row;
+            }
+            $observations = json_decode($row->observations, true, 512, JSON_THROW_ON_ERROR);
+            $current = $this->classify($organization, $observations);
+            abort_unless($current == json_decode($row->preview, true, 512, JSON_THROW_ON_ERROR), 409);
+            abort_if(collect($current['rows'])->contains(fn ($row) => $row['status'] === 'stale'), 409);
+            $query->update(['reviewed_by' => $request->user()->id, 'review_note' => $input['note'], 'reviewed_at' => now()]);
+            Audit::record('migration.snapshot_reviewed', $request->user()->id, $organization, $batch, ['binding' => false]);
+
+            return $query->first();
+        });
+
+        return response()->json(['data' => $this->batchData($row)]);
+    }
+
+    private function batchData(object $row): object
+    {
+        $row->observations = json_decode($row->observations, true, 512, JSON_THROW_ON_ERROR);
+        $row->preview = json_decode($row->preview, true, 512, JSON_THROW_ON_ERROR);
+
+        return $row;
+    }
+
+    private function observationInput(Request $request): array
+    {
         $input = $request->validate([
             'observations' => ['required', 'array', 'list', 'min:1', 'max:100'],
             'observations.*' => ['required', 'array:nas_id,pppoe_username,ip_address,observed_at'],
@@ -168,38 +272,52 @@ final class NetworkPlanController
             'observations.*.ip_address' => ['required', 'ipv4'],
             'observations.*.observed_at' => ['required', 'date_format:Y-m-d\TH:i:sP'],
         ]);
-        $nasIds = array_map('strtolower', array_column($input['observations'], 'nas_id'));
+        return $input['observations'];
+    }
+
+    private function classify(int $organization, array $observations): array
+    {
+        $nasIds = array_map('strtolower', array_column($observations, 'nas_id'));
         $nas = $this->table($organization, 'nas_devices')->whereIn('id', $nasIds)->get()->keyBy('id');
         abort_unless($nas->count() === count(array_unique($nasIds)), 404);
-        $names = array_column($input['observations'], 'pppoe_username');
+        $names = array_column($observations, 'pppoe_username');
         $intents = $this->table($organization, 'network_intents')->whereIn('pppoe_username', $names)->get()->keyBy('pppoe_username');
-        $reservations = $this->table($organization, 'network_intents')->whereIn('ip_address', array_column($input['observations'], 'ip_address'))->get()
+        $reservations = $this->table($organization, 'network_intents')->whereIn('ip_address', array_column($observations, 'ip_address'))->get()
             ->keyBy(fn ($intent) => $intent->domain_id.':'.$intent->ip_address);
         $namesCount = array_count_values($names);
         $addressKeys = [];
-        foreach ($input['observations'] as $i => $observation) {
+        foreach ($observations as $i => $observation) {
             $addressKeys[] = $nas[$nasIds[$i]]->domain_id.':'.$observation['ip_address'];
         }
         $addressCounts = array_count_values($addressKeys);
+        $exclusions = $this->table($organization, 'ip_exclusions')->whereIn('domain_id', $nas->pluck('domain_id')->unique())
+            ->get(['domain_id', 'network'])->groupBy('domain_id');
         $rows = [];
         $now = now();
-        foreach ($input['observations'] as $i => $observation) {
+        foreach ($observations as $i => $observation) {
             $device = $nas[$nasIds[$i]];
             $known = $intents->get($observation['pppoe_username']);
             $reserved = $reservations->get($device->domain_id.':'.$observation['ip_address']);
             $age = $now->timestamp - strtotime($observation['observed_at']);
+            $excluded = $exclusions->get($device->domain_id, collect())->contains(function ($range) use ($observation): bool {
+                [$base, $prefix] = explode('/', $range->network);
+                $mask = (0xFFFFFFFF << (32 - (int) $prefix)) & 0xFFFFFFFF;
+
+                return (ip2long($observation['ip_address']) & $mask) === ip2long($base);
+            });
             $status = match (true) {
                 $age < 0 || $age > 900 => 'stale',
                 $namesCount[$observation['pppoe_username']] > 1 || $addressCounts[$addressKeys[$i]] > 1 => 'conflict',
                 $known && ($known->nas_id !== $device->id || $known->ip_address !== $observation['ip_address']) => 'conflict',
                 $reserved && (! $known || $reserved->id !== $known->id) => 'conflict',
+                $excluded => 'conflict',
                 $known !== null => 'candidate',
                 default => 'unbound',
             };
             $rows[] = ['row' => $i, 'status' => $status, 'candidate_intent_id' => $status === 'candidate' ? $known->id : null];
         }
 
-        return response()->json(['data' => ['preview_only' => true, 'rows' => $rows]]);
+        return ['preview_only' => true, 'rows' => $rows];
     }
 
     private function network(string $network): string

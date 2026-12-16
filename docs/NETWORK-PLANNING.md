@@ -10,3 +10,8 @@ API: GET /api/v1/organizations/{org}/network/{resource} with resource domains/na
 
 ## Initial QA evidence (2026-12-16)
 CT157 synthetic local PostgreSQL: e2aa05a migration PASS, 38 PHPUnit tests/611 assertions, Pint50, Vue typecheck/build PASS. No remote network actions. Additional duplicate-IP and verified-payment-to-plan checks added for final regression.
+
+## IP exclusions, target manifests, migration review snapshots
+Reserved CIDR ranges can be recorded per pool, including single IPv4 /32 gateway/used addresses, under the same organization lock. Reject overlapping exclusions, out-of-pool ranges, or exclusions that would cover an existing reservation; new intents cannot use excluded addresses. Observations of excluded addresses are conflicts. Exclusions are operator-supplied, not live IP occupancy proof.
+GET /network/intents/{intent}/manifest exposes a deterministic, credential-free disabled plan for local and RADIUS targets; POST reconcile-preview compares supplied fresh observations against version/name/IP/profile/disabled state, classifies match/drift/stale/unknown. No change to blocked outbox or applied state. Do not feed unverified manual observations into any activation gate. Actual transport, credential handling and authority switching remain pending.
+GET/POST /network/migration-batches store a bounded (100-row) source-labelled, idempotent dry-run snapshot. POST /network/migration-batches/{batch}/review requires network.review and unchanged freshly reclassified results; stale snapshots require new observations. Review records note/actor/time, not approval to bind or change network identity. All storage and checks organization-scoped. No automatic linking, remote discovery, ACS correlation or legacy balance migration.

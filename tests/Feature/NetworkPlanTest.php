@@ -38,10 +38,25 @@ final class NetworkPlanTest extends TestCase
         $this->postJson($path, [...$input, 'ip_address' => '192.168.100.0'])->assertUnprocessable();
         $this->postJson($path, [...$input, 'ip_address' => '192.168.100.255'])->assertUnprocessable();
         $this->postJson($path, [...$input, 'ip_address' => '192.168.101.5'])->assertUnprocessable();
+        $exclusion = ['pool_id' => $network['pool_id'], 'network' => '192.168.100.1/32', 'reason' => 'Gateway'];
+        $this->postJson("$base/network/exclusions", $exclusion)->assertCreated();
+        $this->postJson("$base/network/exclusions", $exclusion)->assertConflict();
+        $this->postJson("$base/network/exclusions", [...$exclusion, 'network' => '192.168.101.1/32'])->assertUnprocessable();
+        $this->postJson($path, [...$input, 'ip_address' => '192.168.100.1'])->assertConflict();
         $id = $this->postJson($path, [...$input, 'desired_state' => 'active'])->assertCreated()
             ->assertJsonPath('data.desired_state', 'disabled')->assertJsonPath('data.auth_authority', 'local')->json('data.id');
         $this->postJson($path, $input)->assertOk()->assertJsonPath('data.id', $id);
+        $this->postJson("$base/network/exclusions", [...$exclusion, 'network' => '192.168.100.4/30'])->assertConflict();
         $this->postJson($path, [...$input, 'ip_address' => '192.168.100.6'])->assertConflict();
+        $manifest = $this->getJson("$base/network/intents/$id/manifest")->assertOk()->assertJsonPath('data.plan_only', true)->json('data.targets');
+        $observed = array_map(fn ($target) => [...$target, 'observed_at' => now()->subMinute()->format('Y-m-d\TH:i:sP')], $manifest);
+        $this->postJson("$base/network/intents/$id/reconcile-preview", ['observations' => $observed])->assertOk()
+            ->assertJsonPath('data.applied_verified', false)->assertJsonPath('data.rows.0.status', 'match')->assertJsonPath('data.rows.1.status', 'match');
+        $observed[1]['disabled'] = false;
+        $this->postJson("$base/network/intents/$id/reconcile-preview", ['observations' => $observed])->assertOk()
+            ->assertJsonPath('data.rows.1.status', 'drift')->assertJsonPath('data.rows.1.different_fields.0', 'disabled');
+        $this->postJson("$base/network/intents/$id/reconcile-preview", ['observations' => []])->assertOk()
+            ->assertJsonPath('data.rows.0.status', 'unknown')->assertJsonPath('data.rows.1.status', 'unknown');
         $this->getJson("$base/network/outbox")->assertOk()->assertJsonCount(2, 'data.data');
         $this->assertSame(2, DB::table('provisioning_outbox')->where('status', 'blocked')->count());
         $this->assertDatabaseHas('subscriptions', ['id' => $sub, 'status' => 'pending_installation', 'activated_at' => null]);
@@ -72,7 +87,19 @@ final class NetworkPlanTest extends TestCase
             ->assertJsonPath('data.rows.0.candidate_intent_id', $id)->assertJsonPath('data.rows.1.status', 'conflict')
             ->assertJsonPath('data.rows.2.status', 'conflict')->assertJsonPath('data.rows.3.status', 'unbound')
             ->assertJsonPath('data.rows.4.status', 'stale');
+        $snapshot = ['request_id' => (string) Str::uuid(), 'source' => 'Synthetic NAS inventory', 'observations' => [$observations[0]]];
+        $batch = $this->postJson("$base/network/migration-batches", $snapshot)->assertCreated()
+            ->assertJsonPath('data.preview.rows.0.status', 'candidate')->json('data.id');
+        $this->postJson("$base/network/migration-batches", $snapshot)->assertOk()->assertJsonPath('data.id', $batch);
+        $this->postJson("$base/network/migration-batches/$batch/review", ['note' => 'Checked supplied snapshot only'])->assertOk();
+        $this->postJson("$base/network/migration-batches/$batch/review", ['note' => 'Different review'])->assertConflict();
+        $this->getJson("$base/network/migration-batches")->assertOk()->assertJsonCount(1, 'data.data');
+        $late = $this->postJson("$base/network/migration-batches", [...$snapshot, 'request_id' => (string) Str::uuid()])->assertCreated()->json('data.id');
+        $this->travel(16)->minutes();
+        $this->postJson("$base/network/migration-batches/$late/review", ['note' => 'Too late'])->assertConflict();
+        $this->travelBack();
         $this->assertDatabaseCount('network_intents', 1);
+        $this->assertSame(2, DB::table('provisioning_outbox')->where('status', 'blocked')->count());
     }
 
     public function test_pool_overlap_and_scope_are_enforced(): void
