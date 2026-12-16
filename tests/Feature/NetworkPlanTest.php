@@ -1,0 +1,169 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+final class NetworkPlanTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->assertSame('madn_test', DB::connection()->getDatabaseName());
+    }
+
+    public function test_reserved_ip_and_blocked_dual_target_intent_require_commercial_gate(): void
+    {
+        $owner = $this->user('+6286200000501');
+        $org = $this->organization($owner);
+        $this->signIn($owner);
+        $base = "/api/v1/organizations/$org";
+        [$sub, $product] = $this->subscriptionFixture($base);
+        $network = $this->networkFixture($base, $product);
+        $path = "$base/subscriptions/$sub/network-intent";
+        $input = [...$network, 'ip_address' => '192.168.100.5', 'pppoe_username' => 'qa-new'];
+        $this->postJson($path, $input)->assertConflict();
+
+        $order = $this->postJson("$base/subscriptions/$sub/installation-order", [
+            'installation_fee_idr' => 0, 'installation_timing' => 'free', 'override_reason' => 'Synthetic promotion',
+        ])->assertCreated()->json('data.id');
+        $this->postJson("$base/installation-orders/$order/approve", ['expected_version' => 1])->assertOk();
+        $this->postJson($path, [...$input, 'ip_address' => '192.168.100.0'])->assertUnprocessable();
+        $this->postJson($path, [...$input, 'ip_address' => '192.168.100.255'])->assertUnprocessable();
+        $this->postJson($path, [...$input, 'ip_address' => '192.168.101.5'])->assertUnprocessable();
+        $id = $this->postJson($path, [...$input, 'desired_state' => 'active'])->assertCreated()
+            ->assertJsonPath('data.desired_state', 'disabled')->assertJsonPath('data.auth_authority', 'local')->json('data.id');
+        $this->postJson($path, $input)->assertOk()->assertJsonPath('data.id', $id);
+        $this->postJson($path, [...$input, 'ip_address' => '192.168.100.6'])->assertConflict();
+        $this->getJson("$base/network/outbox")->assertOk()->assertJsonCount(2, 'data.data');
+        $this->assertSame(2, DB::table('provisioning_outbox')->where('status', 'blocked')->count());
+        $this->assertDatabaseHas('subscriptions', ['id' => $sub, 'status' => 'pending_installation', 'activated_at' => null]);
+
+        $row = DB::table('subscriptions')->where('id', $sub)->first();
+        $another = $this->postJson("$base/customers/$row->customer_id/locations/$row->location_id/subscriptions", [
+            'request_id' => (string) Str::uuid(), 'product_id' => $product, 'product_revision' => 1,
+        ])->assertCreated()->json('data.id');
+        $newOrder = $this->postJson("$base/subscriptions/$another/installation-order", [
+            'installation_fee_idr' => 0, 'installation_timing' => 'free', 'override_reason' => 'Synthetic promotion',
+        ])->assertCreated()->json('data.id');
+        $this->postJson("$base/installation-orders/$newOrder/approve", ['expected_version' => 1])->assertOk();
+        $otherPath = "$base/subscriptions/$another/network-intent";
+        $this->postJson($otherPath, [...$input, 'pppoe_username' => 'qa-other'])->assertConflict();
+        $this->postJson($otherPath, [...$input, 'ip_address' => '192.168.100.6'])->assertConflict();
+        $this->assertDatabaseCount('network_intents', 1);
+        $this->assertDatabaseCount('provisioning_outbox', 2);
+
+        $observations = [
+            ['nas_id' => $network['nas_id'], 'pppoe_username' => 'qa-new', 'ip_address' => '192.168.100.5', 'observed_at' => now()->subMinute()->format('Y-m-d\TH:i:sP')],
+            ['nas_id' => $network['nas_id'], 'pppoe_username' => 'other-name', 'ip_address' => '192.168.100.5', 'observed_at' => now()->subMinute()->format('Y-m-d\TH:i:sP')],
+            ['nas_id' => $network['nas_id'], 'pppoe_username' => 'unmapped', 'ip_address' => '192.168.100.7', 'observed_at' => now()->subMinute()->format('Y-m-d\TH:i:sP')],
+            ['nas_id' => $network['nas_id'], 'pppoe_username' => 'old', 'ip_address' => '192.168.100.8', 'observed_at' => now()->subHour()->format('Y-m-d\TH:i:sP')],
+        ];
+        $this->postJson("$base/network/migration-preview", ['observations' => $observations])->assertOk()
+            ->assertJsonPath('data.preview_only', true)->assertJsonPath('data.rows.0.status', 'candidate')
+            ->assertJsonPath('data.rows.0.candidate_intent_id', $id)->assertJsonPath('data.rows.1.status', 'conflict')
+            ->assertJsonPath('data.rows.2.status', 'unbound')->assertJsonPath('data.rows.3.status', 'stale');
+        $this->assertDatabaseCount('network_intents', 1);
+    }
+
+    public function test_pool_overlap_and_scope_are_enforced(): void
+    {
+        $owner = $this->user('+6286200000502');
+        $other = $this->user('+6286200000503');
+        $org = $this->organization($owner);
+        $foreignOrg = $this->organization($other);
+        $base = "/api/v1/organizations/$org/network";
+        $this->signIn($other);
+        $foreign = $this->postJson("/api/v1/organizations/$foreignOrg/network/domains", ['name' => 'Foreign'])->assertCreated()->json('data.id');
+        $this->signIn($owner);
+        $domain = $this->postJson("$base/domains", ['name' => 'Default'])->assertCreated()->json('data.id');
+        $second = $this->postJson("$base/domains", ['name' => 'Separate'])->assertCreated()->json('data.id');
+        $this->postJson("$base/nas", ['name' => 'Foreign', 'domain_id' => $foreign, 'auth_authority' => 'local'])->assertNotFound();
+        $this->postJson("$base/pools", ['name' => 'LAN', 'domain_id' => $domain, 'network' => '192.168.100.0/24'])->assertCreated();
+        $this->postJson("$base/pools", ['name' => 'Overlap', 'domain_id' => $domain, 'network' => '192.168.100.128/25'])->assertConflict();
+        $this->postJson("$base/pools", ['name' => 'Bad base', 'domain_id' => $domain, 'network' => '192.168.100.1/24'])->assertUnprocessable();
+        $this->postJson("$base/pools", ['name' => 'Separate', 'domain_id' => $second, 'network' => '192.168.100.0/24'])->assertCreated();
+        $this->getJson("$base/domains")->assertOk()->assertJsonCount(2, 'data.data');
+        $this->getJson("/api/v1/organizations/$foreignOrg/network/domains")->assertNotFound();
+
+        $reader = $this->user('+6286200000504');
+        $orgBase = "/api/v1/organizations/$org";
+        $role = $this->postJson("$orgBase/roles", ['name' => 'Network reader', 'permissions' => ['network.read']])->assertCreated()->json('data.id');
+        $this->postJson("$orgBase/members", ['user_id' => $reader->id, 'role_ids' => [$role]])->assertCreated();
+        $this->signIn($reader);
+        $this->getJson("$base/pools")->assertOk();
+        $this->postJson("$base/domains", ['name' => 'Denied'])->assertForbidden();
+    }
+
+    private function networkFixture(string $base, string $product): array
+    {
+        $domain = $this->postJson("$base/network/domains", ['name' => 'Synthetic routing domain'])->assertCreated()->json('data.id');
+        $nas = $this->postJson("$base/network/nas", ['name' => 'Synthetic NAS', 'domain_id' => $domain, 'auth_authority' => 'local'])->assertCreated()->json('data.id');
+        $pool = $this->postJson("$base/network/pools", ['name' => 'Synthetic pool', 'domain_id' => $domain, 'network' => '192.168.100.0/24'])->assertCreated()->json('data.id');
+        $mapping = $this->postJson("$base/network/mappings", [
+            'nas_id' => $nas, 'product_id' => $product, 'product_revision' => 1, 'local_profile' => 'existing-qa-profile', 'radius_group' => 'existing-qa-group',
+        ])->assertCreated()->json('data.id');
+
+        return ['nas_id' => $nas, 'pool_id' => $pool, 'mapping_id' => $mapping];
+    }
+
+    private function subscriptionFixture(string $base, string $code = 'test'): array
+    {
+        [$customer, $location] = $this->locationFixture($base);
+        $product = $this->postJson("$base/products", ['code' => $code, ...$this->terms()])->assertCreated()->json('data.id');
+        $sub = $this->postJson("$base/customers/$customer/locations/$location/subscriptions", [
+            'request_id' => (string) Str::uuid(), 'product_id' => $product, 'product_revision' => 1,
+        ])->assertCreated()->json('data.id');
+
+        return [$sub, $product];
+    }
+
+    private function terms(): array
+    {
+        return [
+            'name' => 'Synthetic internet', 'billing_mode' => 'prepaid', 'access_type' => 'pppoe',
+            'monthly_price_idr' => 150000, 'download_kbps' => 10000, 'upload_kbps' => 5000,
+            'installation_fee_idr' => 100000, 'installation_timing' => 'before_install', 'available' => true,
+        ];
+    }
+
+    private function locationFixture(string $base): array
+    {
+        $customer = $this->postJson("$base/customers", [
+            'name' => 'Synthetic', 'segment' => 'residential', 'phone' => null, 'email' => null,
+        ])->assertCreated()->json('data.id');
+        $location = $this->postJson("$base/customers/$customer/locations", [
+            'label' => 'Test site', 'address' => 'Synthetic address',
+        ])->assertCreated()->json('data.id');
+
+        return [$customer, $location];
+    }
+
+    private function user(string $phone): User
+    {
+        $user = User::create(['name' => 'Synthetic', 'phone' => $phone, 'password' => Hash::make('test-password-long')]);
+        $user->forceFill(['phone_verified_at' => now()])->save();
+
+        return $user;
+    }
+
+    private function organization(User $owner): int
+    {
+        $id = DB::table('organizations')->insertGetId(['name' => 'Synthetic', 'slug' => 'customer-'.bin2hex(random_bytes(6))]);
+        DB::table('organization_memberships')->insert(['organization_id' => $id, 'user_id' => $owner->id, 'is_owner' => true]);
+
+        return $id;
+    }
+
+    private function signIn(User $user): void
+    {
+        $this->actingAs($user)->withSession(['auth_version' => $user->auth_version, 'mfa_authenticated' => false]);
+    }
+}

@@ -45,3 +45,5 @@ M0.2b: [identity security and operator assistance](IDENTITY-SECURITY.md). Regist
 M1.1a: [customer accounts and service locations](CUSTOMERS.md). Apply the new migrations only to authorized local QA databases. Do not enable billing or network provisioning based on directory creation.
 
 M1.1b/c: [versioned catalog and subscriptions](CATALOG-SUBSCRIPTIONS.md), [installation quote and commercial gate](INSTALLATION-ORDERS.md). Run new migrations only in authorized QA; no actual payment, activation or provisioning endpoints. Product revision and order state tests use synthetic local PostgreSQL.
+
+M1.2/M1.3 and M2 initial slices: [billing/payment](BILLING-PAYMENTS.md), [network planning](NETWORK-PLANNING.md). Continue all modules in cumulative feat/m1-billing branch; one final integration PR to main after review. Do not deploy individual stacked branches. No actual network changes or production release authorization.

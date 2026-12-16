@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MADN ISP OS API",
-    "version": "0.4.0-alpha.1",
-    "description": "Candidate installation invoice ledger and manual verified receipt; recurring calendar preview only. No real network activation, gateway callback or automatic isolation."
+    "version": "0.5.0-alpha.1",
+    "description": "Installation ledger plus M2 planning slice. No production provisioning, actual AAA, automated recurring billing or verified external gateway."
   },
   "servers": [
     {
@@ -904,7 +904,9 @@
                               "billing.read",
                               "billing.issue",
                               "payments.read",
-                              "payments.verify"
+                              "payments.verify",
+                              "network.read",
+                              "network.manage"
                             ]
                           }
                         }
@@ -6341,6 +6343,609 @@
           }
         }
       }
+    },
+    "/organizations/{organization}/network/{resource}": {
+      "get": {
+        "summary": "List internal network planning records",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "resource",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "domains",
+                "nas",
+                "pools",
+                "mappings",
+                "intents",
+                "outbox"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/RoutingDomain"
+                              },
+                              {
+                                "$ref": "#/components/schemas/Nas"
+                              },
+                              {
+                                "$ref": "#/components/schemas/IpPool"
+                              },
+                              {
+                                "$ref": "#/components/schemas/NetworkMapping"
+                              },
+                              {
+                                "$ref": "#/components/schemas/NetworkIntent"
+                              },
+                              {
+                                "$ref": "#/components/schemas/ProvisioningOutbox"
+                              }
+                            ]
+                          }
+                        },
+                        "current_page": {
+                          "type": "integer"
+                        },
+                        "last_page": {
+                          "type": "integer"
+                        },
+                        "per_page": {
+                          "type": "integer"
+                        },
+                        "total": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "current_page",
+                        "last_page",
+                        "per_page",
+                        "total"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create manual inventory or existing profile mapping",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "resource",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "domains",
+                "nas",
+                "pools",
+                "mappings"
+              ]
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": [],
+            "csrfToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RoutingDomainInput"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NasInput"
+                  },
+                  {
+                    "$ref": "#/components/schemas/IpPoolInput"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NetworkMappingInput"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/RoutingDomain"
+                        },
+                        {
+                          "$ref": "#/components/schemas/Nas"
+                        },
+                        {
+                          "$ref": "#/components/schemas/IpPool"
+                        },
+                        {
+                          "$ref": "#/components/schemas/NetworkMapping"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "419": {
+            "description": "CSRF invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{organization}/subscriptions/{subscription}/network-intent": {
+      "post": {
+        "summary": "Reserve fixed IP and disabled PPPoE plan; both targets blocked",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "subscription",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": [],
+            "csrfToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkIntentInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Identical replay",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/NetworkIntent"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/NetworkIntent"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "419": {
+            "description": "CSRF invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{organization}/network/migration-preview": {
+      "post": {
+        "summary": "Classify supplied observations against internal plans without binding",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": [],
+            "csrfToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MigrationPreviewInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MigrationPreview"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "419": {
+            "description": "CSRF invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6452,7 +7057,9 @@
                       "billing.read",
                       "billing.issue",
                       "payments.read",
-                      "payments.verify"
+                      "payments.verify",
+                      "network.read",
+                      "network.manage"
                     ]
                   }
                 },
@@ -6544,7 +7151,9 @@
                 "billing.read",
                 "billing.issue",
                 "payments.read",
-                "payments.verify"
+                "payments.verify",
+                "network.read",
+                "network.manage"
               ]
             }
           }
@@ -6584,10 +7193,12 @@
                 "billing.read",
                 "billing.issue",
                 "payments.read",
-                "payments.verify"
+                "payments.verify",
+                "network.read",
+                "network.manage"
               ]
             },
-            "maxItems": 17,
+            "maxItems": 19,
             "uniqueItems": true
           }
         },
@@ -8126,6 +8737,490 @@
           "overdue_idr",
           "due_today_idr",
           "open_count"
+        ]
+      },
+      "RoutingDomainInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "NasInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "domain_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "auth_authority": {
+            "type": "string",
+            "enum": [
+              "local",
+              "radius"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "domain_id",
+          "auth_authority"
+        ]
+      },
+      "IpPoolInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "domain_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "network": {
+            "type": "string",
+            "pattern": "^[0-9.]+/(?:[89]|[12][0-9]|30)$"
+          }
+        },
+        "required": [
+          "name",
+          "domain_id",
+          "network"
+        ]
+      },
+      "NetworkMappingInput": {
+        "type": "object",
+        "properties": {
+          "nas_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "product_revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "local_profile": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "radius_group": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "nas_id",
+          "product_id",
+          "product_revision",
+          "local_profile",
+          "radius_group"
+        ]
+      },
+      "NetworkIntentInput": {
+        "type": "object",
+        "properties": {
+          "nas_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pool_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mapping_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ip_address": {
+            "type": "string",
+            "format": "ipv4"
+          },
+          "pppoe_username": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._@-]*$",
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "nas_id",
+          "pool_id",
+          "mapping_id",
+          "ip_address",
+          "pppoe_username"
+        ]
+      },
+      "RoutingDomain": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organization_id": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "id",
+          "organization_id",
+          "created_at",
+          "name"
+        ]
+      },
+      "Nas": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organization_id": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "domain_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "auth_authority": {
+            "type": "string",
+            "enum": [
+              "local",
+              "radius"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "organization_id",
+          "created_at",
+          "name",
+          "domain_id",
+          "auth_authority"
+        ]
+      },
+      "IpPool": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organization_id": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "domain_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "network": {
+            "type": "string",
+            "pattern": "^[0-9.]+/(?:[89]|[12][0-9]|30)$"
+          }
+        },
+        "required": [
+          "id",
+          "organization_id",
+          "created_at",
+          "name",
+          "domain_id",
+          "network"
+        ]
+      },
+      "NetworkMapping": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organization_id": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "nas_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "product_revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "local_profile": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "radius_group": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "id",
+          "organization_id",
+          "created_at",
+          "nas_id",
+          "product_id",
+          "product_revision",
+          "local_profile",
+          "radius_group"
+        ]
+      },
+      "NetworkIntent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organization_id": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "nas_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pool_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mapping_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ip_address": {
+            "type": "string",
+            "format": "ipv4"
+          },
+          "pppoe_username": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._@-]*$",
+            "maxLength": 64
+          },
+          "subscription_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "domain_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "auth_authority": {
+            "type": "string",
+            "enum": [
+              "local",
+              "radius"
+            ]
+          },
+          "version": {
+            "const": 1
+          },
+          "desired_state": {
+            "const": "disabled"
+          }
+        },
+        "required": [
+          "id",
+          "organization_id",
+          "created_at",
+          "nas_id",
+          "pool_id",
+          "mapping_id",
+          "ip_address",
+          "pppoe_username",
+          "subscription_id",
+          "domain_id",
+          "auth_authority",
+          "version",
+          "desired_state"
+        ]
+      },
+      "ProvisioningOutbox": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organization_id": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "intent_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "const": 1
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "mikrotik_local",
+              "radius"
+            ]
+          },
+          "status": {
+            "const": "blocked"
+          },
+          "reason": {
+            "const": "adapter_not_verified"
+          }
+        },
+        "required": [
+          "id",
+          "organization_id",
+          "created_at",
+          "intent_id",
+          "version",
+          "target",
+          "status",
+          "reason"
+        ]
+      },
+      "MigrationPreviewInput": {
+        "type": "object",
+        "properties": {
+          "observations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nas_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "pppoe_username": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._@-]*$",
+                  "maxLength": 64
+                },
+                "ip_address": {
+                  "type": "string",
+                  "format": "ipv4"
+                },
+                "observed_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "nas_id",
+                "pppoe_username",
+                "ip_address",
+                "observed_at"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "observations"
+        ]
+      },
+      "MigrationPreview": {
+        "type": "object",
+        "properties": {
+          "preview_only": {
+            "const": true
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "row": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "stale",
+                    "conflict",
+                    "candidate",
+                    "unbound"
+                  ]
+                },
+                "candidate_intent_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "row",
+                "status",
+                "candidate_intent_id"
+              ]
+            }
+          }
+        },
+        "required": [
+          "preview_only",
+          "rows"
         ]
       }
     }

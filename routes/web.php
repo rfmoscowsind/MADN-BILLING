@@ -6,6 +6,7 @@ use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\IdentitySecurityController;
 use App\Http\Controllers\InstallationOrderController;
+use App\Http\Controllers\NetworkPlanController;
 use App\Http\Controllers\OrganizationController;
 use App\Http\Controllers\SubscriptionController;
 use App\Http\Middleware\IdentitySessionValid;
@@ -72,6 +73,10 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::get('/payments', [BillingController::class, 'payments']);
             Route::post('/payments/verify', [BillingController::class, 'verify']);
             Route::get('/finance/summary', [BillingController::class, 'summary']);
+            Route::get('/network/{resource}', [NetworkPlanController::class, 'index'])->whereIn('resource', ['domains', 'nas', 'pools', 'mappings', 'intents', 'outbox']);
+            Route::post('/network/{resource}', [NetworkPlanController::class, 'create'])->whereIn('resource', ['domains', 'nas', 'pools', 'mappings']);
+            Route::post('/subscriptions/{subscription}/network-intent', [NetworkPlanController::class, 'prepare'])->whereUuid('subscription');
+            Route::post('/network/migration-preview', [NetworkPlanController::class, 'migrationPreview']);
             Route::get('/audit-events', [OrganizationController::class, 'audit']);
             Route::patch('/settings/mfa', [IdentitySecurityController::class, 'organizationMfa'])->middleware('throttle:auth-factor');
         });
