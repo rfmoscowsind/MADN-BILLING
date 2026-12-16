@@ -159,6 +159,53 @@ final class NetworkPlanTest extends TestCase
         $this->assertDatabaseHas('subscriptions', ['id' => $sub, 'activated_at' => null, 'status' => 'pending_installation']);
     }
 
+    public function test_ipv6_prefix_planning_enforces_domain_and_nonoverlap_without_network_writes(): void
+    {
+        $owner = $this->user('+6286200000506');
+        $org = $this->organization($owner);
+        $this->signIn($owner);
+        $base = "/api/v1/organizations/$org";
+        [$sub, $product] = $this->subscriptionFixture($base);
+        $network = $this->networkFixture($base, $product);
+        $domain = DB::table('nas_devices')->where('id', $network['nas_id'])->value('domain_id');
+        $order = $this->postJson("$base/subscriptions/$sub/installation-order", [
+            'installation_fee_idr' => 0, 'installation_timing' => 'free', 'override_reason' => 'Synthetic QA',
+        ])->assertCreated()->json('data.id');
+        $this->postJson("$base/installation-orders/$order/approve", ['expected_version' => 1])->assertOk();
+        $intent = $this->postJson("$base/subscriptions/$sub/network-intent", [
+            ...$network, 'ip_address' => '192.168.100.5', 'pppoe_username' => 'qa-ipv6',
+        ])->assertCreated()->json('data.id');
+        $path = "$base/network/ipv6-pools";
+        $input = ['name' => 'QA IPv6', 'domain_id' => $domain, 'network' => '2001:0db8:100::/48', 'delegation_length' => 56];
+        $pool = $this->postJson($path, $input)->assertCreated()->assertJsonPath('data.network', '2001:db8:100::/48')->json('data.id');
+        $this->postJson($path, [...$input, 'name' => 'Overlap', 'network' => '2001:db8:100:100::/56'])->assertConflict();
+        $this->postJson($path, [...$input, 'name' => 'Host bits', 'network' => '2001:db8:100::1/48'])->assertUnprocessable();
+        $this->postJson($path, [...$input, 'name' => 'Multicast', 'network' => 'ff00::/48'])->assertUnprocessable();
+        $this->postJson($path, [...$input, 'name' => 'Invalid length', 'network' => '2001:db8:200::/64'])->assertUnprocessable();
+        $reserve = "$base/network/ipv6-reservations";
+        $exclude = ['pool_id' => $pool, 'kind' => 'excluded', 'network' => '2001:db8:100:100::/56', 'reason' => 'External QA'];
+        $this->postJson($reserve, $exclude)->assertCreated();
+        $data = ['pool_id' => $pool, 'kind' => 'delegated', 'intent_id' => $intent, 'network' => '2001:db8:100:200::/56', 'reason' => 'QA'];
+        $this->postJson($reserve, [...$data, 'network' => '2001:db8:100:100::/56'])->assertConflict();
+        $this->postJson($reserve, [...$data, 'network' => '2001:db8:200::/56'])->assertUnprocessable();
+        $this->postJson($reserve, [...$data, 'network' => '2001:db8:100:200::/64'])->assertUnprocessable();
+        $this->postJson($reserve, $data)->assertCreated();
+        $this->postJson($reserve, [...$data, 'network' => '2001:db8:100:300::/56'])->assertConflict();
+        $this->postJson($reserve, [...$exclude, 'network' => '2001:db8:100:200::1/128'])->assertConflict();
+        $anotherDomain = $this->postJson("$base/network/domains", ['name' => 'Separate IPv6'])->assertCreated()->json('data.id');
+        $separate = $this->postJson($path, [...$input, 'domain_id' => $anotherDomain])->assertCreated()->json('data.id');
+        $this->postJson($reserve, [...$data, 'pool_id' => $separate])->assertConflict();
+        $this->getJson($reserve)->assertOk()->assertJsonCount(2, 'data.data');
+        $this->assertDatabaseCount('provisioning_outbox', 2);
+        $this->assertDatabaseHas('network_intents', ['id' => $intent, 'version' => 1, 'desired_state' => 'disabled']);
+        $this->assertDatabaseCount('network_credentials', 0);
+        $other = $this->user('+6286200000507');
+        $otherOrg = $this->organization($other);
+        $this->signIn($other);
+        $this->getJson($reserve)->assertNotFound();
+        $this->postJson("/api/v1/organizations/$otherOrg/network/ipv6-reservations", $data)->assertNotFound();
+    }
+
     private function networkFixture(string $base, string $product): array
     {
         $domain = $this->postJson("$base/network/domains", ['name' => 'Synthetic routing domain'])->assertCreated()->json('data.id');

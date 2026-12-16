@@ -22,6 +22,8 @@ final class NetworkPlanController
         'intents' => 'network_intents',
         'outbox' => 'provisioning_outbox',
         'exclusions' => 'ip_exclusions',
+        'ipv6-pools' => 'ipv6_pools',
+        'ipv6-reservations' => 'ipv6_reservations',
     ];
 
     public function index(Request $request, int $organization, string $resource): JsonResponse
@@ -37,7 +39,7 @@ final class NetworkPlanController
     public function create(Request $request, int $organization, string $resource): JsonResponse
     {
         $this->authorizeWrite($request, $organization);
-        abort_unless(in_array($resource, ['domains', 'nas', 'pools', 'mappings', 'exclusions'], true), 404);
+        abort_unless(in_array($resource, ['domains', 'nas', 'pools', 'mappings', 'exclusions', 'ipv6-pools', 'ipv6-reservations'], true), 404);
         $data = match ($resource) {
             'domains' => $request->validate(['name' => ['required', 'string', 'max:100']]),
             'nas' => $request->validate([
@@ -58,6 +60,19 @@ final class NetworkPlanController
                 'network' => ['required', 'string', 'max:18', 'regex:/^[0-9.]+\/(?:[89]|[12][0-9]|3[012])$/D'],
                 'reason' => ['required', 'string', 'max:250'],
             ]),
+            'ipv6-pools' => $request->validate([
+                'name' => ['required', 'string', 'max:100'],
+                'domain_id' => ['required', 'uuid'],
+                'network' => ['required', 'string', 'max:43'],
+                'delegation_length' => ['required', 'integer', 'min:48', 'max:64'],
+            ]),
+            'ipv6-reservations' => $request->validate([
+                'pool_id' => ['required', 'uuid'],
+                'network' => ['required', 'string', 'max:43'],
+                'kind' => ['required', Rule::in(['delegated', 'excluded'])],
+                'intent_id' => ['nullable', 'uuid', 'required_if:kind,delegated'],
+                'reason' => ['required', 'string', 'max:250'],
+            ]),
             'mappings' => $request->validate([
                 'nas_id' => ['required', 'uuid'],
                 'product_id' => ['required', 'uuid'],
@@ -68,6 +83,16 @@ final class NetworkPlanController
         };
         if (in_array($resource, ['pools', 'exclusions'], true)) {
             $data['network'] = $this->network($data['network']);
+        }
+        if (in_array($resource, ['ipv6-pools', 'ipv6-reservations'], true)) {
+            $data['network'] = $this->ipv6Network($data['network'], $resource === 'ipv6-pools' ? 64 : 128);
+            if ($resource === 'ipv6-pools') {
+                $data['delegation_length'] = (int) $data['delegation_length'];
+                abort_if($data['delegation_length'] < (int) explode('/', $data['network'])[1], 422);
+            } else {
+                $data['intent_id'] = isset($data['intent_id']) ? strtolower($data['intent_id']) : null;
+                abort_unless(($data['kind'] === 'delegated') === ($data['intent_id'] !== null), 422);
+            }
         }
         if ($resource === 'pools') {
             $data['allocation_mode'] ??= 'fixed';
@@ -101,6 +126,29 @@ final class NetworkPlanController
                 abort_if($this->table($organization, 'network_intents')->where('domain_id', $pool->domain_id)
                     ->whereRaw('ip_address <<= CAST(? AS cidr)', [$data['network']])->exists(), 409);
                 abort_if($this->table($organization, 'ip_exclusions')->where('domain_id', $pool->domain_id)
+                    ->whereRaw('network && CAST(? AS cidr)', [$data['network']])->exists(), 409);
+            }
+            if ($resource === 'ipv6-pools') {
+                abort_unless($this->table($organization, 'routing_domains')->where('id', $data['domain_id'])->exists(), 404);
+                abort_if($this->table($organization, 'ipv6_pools')->where('domain_id', $data['domain_id'])
+                    ->where(fn ($q) => $q->where('name', $data['name'])->orWhereRaw('network && CAST(? AS cidr)', [$data['network']]))->exists(), 409);
+            }
+            if ($resource === 'ipv6-reservations') {
+                $pool = $this->table($organization, 'ipv6_pools')->where('id', $data['pool_id'])->first();
+                abort_unless($pool, 404);
+                abort_unless($this->table($organization, 'ipv6_pools')->where('id', $pool->id)
+                    ->whereRaw('CAST(? AS cidr) <<= network', [$data['network']])->exists(), 422);
+                $data['domain_id'] = $pool->domain_id;
+                if ($data['kind'] === 'delegated') {
+                    Access::requirePermission($request->user(), $organization, 'subscriptions.read');
+                    abort_unless((int) explode('/', $data['network'])[1] === $pool->delegation_length, 422);
+                    $intent = $this->table($organization, 'network_intents')->where('id', $data['intent_id'])->first();
+                    abort_unless($intent, 404);
+                    abort_unless($intent->domain_id === $pool->domain_id, 409);
+                    abort_if($this->table($organization, 'subscriptions')->where('id', $intent->subscription_id)->where('status', 'cancelled')->exists(), 409);
+                    abort_if($this->table($organization, 'ipv6_reservations')->where('intent_id', $intent->id)->exists(), 409);
+                }
+                abort_if($this->table($organization, 'ipv6_reservations')->where('domain_id', $pool->domain_id)
                     ->whereRaw('network && CAST(? AS cidr)', [$data['network']])->exists(), 409);
             }
             if ($resource === 'mappings') {
@@ -372,6 +420,24 @@ final class NetworkPlanController
         }
 
         return ['preview_only' => true, 'rows' => $rows];
+    }
+
+    private function ipv6Network(string $network, int $maxPrefix): string
+    {
+        abort_unless(preg_match('/^([0-9a-fA-F:]+)\/([0-9]{1,3})$/D', $network, $match), 422);
+        $length = (int) $match[2];
+        abort_unless($length >= 32 && $length <= $maxPrefix && filter_var($match[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6), 422);
+        $packed = inet_pton($match[1]);
+        // Only global-unicast and ULA prefixes. Never multicast, link-local or mapped IPv4.
+        $first = ord($packed[0]);
+        abort_unless(($first & 0xE0) === 0x20 || ($first & 0xFE) === 0xFC, 422);
+        for ($i = 0; $i < 16; $i++) {
+            $bits = max(0, min(8, $length - 8 * $i));
+            $hostMask = (1 << (8 - $bits)) - 1;
+            abort_if((ord($packed[$i]) & $hostMask) !== 0, 422);
+        }
+
+        return inet_ntop($packed).'/'.$length;
     }
 
     private function network(string $network): string

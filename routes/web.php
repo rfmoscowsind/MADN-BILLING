@@ -104,8 +104,8 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::get('/payments', [BillingController::class, 'payments']);
             Route::post('/payments/verify', [BillingController::class, 'verify']);
             Route::get('/finance/summary', [BillingController::class, 'summary']);
-            Route::get('/network/{resource}', [NetworkPlanController::class, 'index'])->whereIn('resource', ['domains', 'nas', 'pools', 'mappings', 'intents', 'outbox', 'exclusions']);
-            Route::post('/network/{resource}', [NetworkPlanController::class, 'create'])->whereIn('resource', ['domains', 'nas', 'pools', 'mappings', 'exclusions']);
+            Route::get('/network/{resource}', [NetworkPlanController::class, 'index'])->whereIn('resource', ['domains', 'nas', 'pools', 'mappings', 'intents', 'outbox', 'exclusions', 'ipv6-pools', 'ipv6-reservations']);
+            Route::post('/network/{resource}', [NetworkPlanController::class, 'create'])->whereIn('resource', ['domains', 'nas', 'pools', 'mappings', 'exclusions', 'ipv6-pools', 'ipv6-reservations']);
             Route::post('/subscriptions/{subscription}/network-intent', [NetworkPlanController::class, 'prepare'])->whereUuid('subscription');
             Route::post('/network/intents/{intent}/queue', [ProvisioningController::class, 'queue'])->whereUuid('intent');
             Route::post('/network/intents/{intent}/credentials', [ProvisioningController::class, 'credentials'])->whereUuid('intent')->middleware('throttle:network-credential');
@@ -118,6 +118,7 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::post('/network/bindings/{binding}/release', [ObservedBindingController::class, 'release'])->whereUuid('binding');
             Route::get('/migration/imports', [LegacyImportController::class, 'index']);
             Route::post('/migration/imports', [LegacyImportController::class, 'stage']);
+            Route::post('/migration/imports/billingnew', [LegacyImportController::class, 'stageBillingNew']);
             Route::get('/migration/imports/{batch}', [LegacyImportController::class, 'show'])->whereUuid('batch');
             Route::post('/migration/imports/{batch}/commit', [LegacyImportController::class, 'commit'])->whereUuid('batch');
             Route::get('/network/migration-batches', [NetworkPlanController::class, 'batches']);

@@ -94,6 +94,42 @@ final class LegacyImportTest extends TestCase
         $this->assertDatabaseCount('legacy_import_keys', 0);
     }
 
+    public function test_billingnew_snapshot_maps_actual_legacy_columns_and_rejects_uncertain_balances(): void
+    {
+        [$org, $base, $product] = $this->fixture('+6286200000931');
+        $path = "$base/migration/imports/billingnew";
+        $row = ['id' => 11, 'nama' => 'Synthetic legacy', 'nomor_hpwa' => '086200000939', 'email' => null,
+            'paket_id' => 7, 'access_type' => 'pppoe', 'deleted_at' => null, 'segment' => 'residential',
+            'site_label' => 'QA site', 'site_address' => 'Operator supplied synthetic location'];
+        $invoice = ['id' => 90, 'customer_id' => 11, 'status' => 'pending', 'issued_on' => '2026-11-01',
+            'due_date' => '2026-11-10', 'amount' => '150000.00', 'active_paid_count' => 0];
+        $input = ['format' => 'billingnew-v1', 'request_id' => (string) Str::uuid(), 'source' => 'billingnew-qa',
+            'cutoff_on' => '2026-12-01', 'expected_totals' => ['customers' => 1, 'locations' => 1, 'services' => 1, 'open_items' => 1, 'opening_idr' => 150000],
+            'product_map' => [['paket_id' => 7, 'access_type' => 'pppoe', 'product_id' => $product, 'product_revision' => 1]],
+            'customers' => [$row], 'invoices' => [$invoice]];
+        $this->postJson($path, [...$input, 'invoices' => [[...$invoice, 'active_paid_count' => 1]]])->assertUnprocessable();
+        $this->postJson($path, [...$input, 'invoices' => [[...$invoice, 'amount' => '150000.50']]])->assertUnprocessable();
+        $this->postJson($path, [...$input, 'invoices' => [[...$invoice, 'status' => 'paid']]])->assertUnprocessable();
+        $this->postJson($path, [...$input, 'invoices' => [[...$invoice, 'customer_id' => 99]]])->assertUnprocessable();
+        $this->postJson($path, [...$input, 'customers' => [[...$row, 'deleted_at' => '2026-11-01']]])->assertUnprocessable();
+        $this->postJson($path, [...$input, 'customers' => [[...$row, 'password_pppoe' => 'synthetic-should-not-import']]])->assertUnprocessable();
+        $this->postJson($path, [...$input, 'customers' => [[...$row, 'paket_id' => 8]]])->assertUnprocessable();
+        $this->postJson($path, [...$input, 'expected_totals' => [...$input['expected_totals'], 'opening_idr' => 149999]])->assertUnprocessable();
+        $this->assertDatabaseCount('legacy_imports', 0);
+        $draft = $this->postJson($path, $input)->assertCreated()->assertJsonPath('data.totals.opening_idr', 150000)
+            ->assertJsonPath('data.services.0.service_key', 'service-11')->assertJsonCount(0, 'data.conflicts')->json('data');
+        $this->assertDatabaseCount('subscriptions', 0);
+        $this->postJson("$base/migration/imports/{$draft['id']}/commit", [
+            'expected_digest' => $draft['digest'], 'note' => 'QA source reconciled', 'confirmed' => true,
+        ])->assertOk()->assertJsonCount(4, 'data.mapping');
+        $this->assertDatabaseHas('legacy_import_keys', ['source' => 'billingnew-qa', 'kind' => 'invoice', 'external_id' => 'invoice-90']);
+        $this->assertDatabaseHas('subscriptions', ['organization_id' => $org, 'status' => 'legacy_unbound']);
+        $this->assertDatabaseHas('invoices', ['organization_id' => $org, 'kind' => 'legacy_opening', 'amount_idr' => 150000]);
+        $this->assertDatabaseCount('network_intents', 0);
+        $this->assertDatabaseCount('payments', 0);
+        Http::assertNothingSent();
+    }
+
     private function fixture(string $phone): array
     {
         $owner = User::create(['name' => 'QA owner', 'phone' => $phone, 'password' => Hash::make('synthetic-long-password')]);

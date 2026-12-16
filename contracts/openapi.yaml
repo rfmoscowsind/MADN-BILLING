@@ -6381,7 +6381,9 @@
                 "mappings",
                 "intents",
                 "outbox",
-                "exclusions"
+                "exclusions",
+                "ipv6-pools",
+                "ipv6-reservations"
               ]
             }
           },
@@ -6435,6 +6437,12 @@
                               },
                               {
                                 "$ref": "#/components/schemas/IpExclusion"
+                              },
+                              {
+                                "$ref": "#/components/schemas/Ipv6Pool"
+                              },
+                              {
+                                "$ref": "#/components/schemas/Ipv6Reservation"
                               }
                             ]
                           }
@@ -6553,7 +6561,9 @@
                 "nas",
                 "pools",
                 "mappings",
-                "exclusions"
+                "exclusions",
+                "ipv6-pools",
+                "ipv6-reservations"
               ]
             }
           }
@@ -6584,6 +6594,12 @@
                   },
                   {
                     "$ref": "#/components/schemas/IpExclusionInput"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Ipv6PoolInput"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Ipv6ReservationInput"
                   }
                 ]
               }
@@ -6614,6 +6630,12 @@
                         },
                         {
                           "$ref": "#/components/schemas/IpExclusion"
+                        },
+                        {
+                          "$ref": "#/components/schemas/Ipv6Pool"
+                        },
+                        {
+                          "$ref": "#/components/schemas/Ipv6Reservation"
                         }
                       ]
                     }
@@ -12295,6 +12317,149 @@
           }
         }
       }
+    },
+    "/organizations/{organization}/migration/imports/billingnew": {
+      "post": {
+        "summary": "Normalize a verified BILLINGNEW v1 snapshot and stage it without adopting services",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": [],
+            "csrfToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BillingNewImportInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Identical replay",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LegacyImportDetail"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Staged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LegacyImportDetail"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload exceeds 512 KiB"
+          },
+          "419": {
+            "description": "CSRF invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -17374,6 +17539,416 @@
           "note",
           "confirmed"
         ]
+      },
+      "Ipv6PoolInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "domain_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "network": {
+            "type": "string",
+            "maxLength": 43
+          },
+          "delegation_length": {
+            "type": "integer",
+            "minimum": 48,
+            "maximum": 64
+          }
+        },
+        "required": [
+          "name",
+          "domain_id",
+          "network",
+          "delegation_length"
+        ]
+      },
+      "Ipv6Pool": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organization_id": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "domain_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "network": {
+            "type": "string",
+            "maxLength": 43
+          },
+          "delegation_length": {
+            "type": "integer",
+            "minimum": 48,
+            "maximum": 64
+          }
+        },
+        "required": [
+          "id",
+          "organization_id",
+          "created_at",
+          "name",
+          "domain_id",
+          "network",
+          "delegation_length"
+        ]
+      },
+      "Ipv6ReservationInput": {
+        "type": "object",
+        "properties": {
+          "pool_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "network": {
+            "type": "string",
+            "maxLength": 43
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "delegated",
+              "excluded"
+            ]
+          },
+          "intent_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 250
+          }
+        },
+        "required": [
+          "pool_id",
+          "network",
+          "kind",
+          "reason"
+        ]
+      },
+      "Ipv6Reservation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organization_id": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "pool_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "network": {
+            "type": "string",
+            "maxLength": 43
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "delegated",
+              "excluded"
+            ]
+          },
+          "intent_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 250
+          },
+          "domain_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "id",
+          "organization_id",
+          "created_at",
+          "pool_id",
+          "network",
+          "kind",
+          "intent_id",
+          "reason",
+          "domain_id"
+        ]
+      },
+      "BillingNewProductMapping": {
+        "type": "object",
+        "properties": {
+          "paket_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "access_type": {
+            "type": "string",
+            "enum": [
+              "pppoe",
+              "ipoe"
+            ]
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "product_revision": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "paket_id",
+          "access_type",
+          "product_id",
+          "product_revision"
+        ],
+        "additionalProperties": false
+      },
+      "BillingNewCustomerRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "nama": {
+            "type": "string"
+          },
+          "nomor_hpwa": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "paket_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "access_type": {
+            "type": "string",
+            "enum": [
+              "pppoe",
+              "ipoe"
+            ]
+          },
+          "deleted_at": {
+            "type": "null"
+          },
+          "segment": {
+            "type": "string",
+            "enum": [
+              "residential",
+              "business"
+            ]
+          },
+          "site_label": {
+            "type": "string"
+          },
+          "site_address": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nama",
+          "nomor_hpwa",
+          "email",
+          "paket_id",
+          "access_type",
+          "deleted_at",
+          "segment",
+          "site_label",
+          "site_address"
+        ],
+        "additionalProperties": false
+      },
+      "BillingNewInvoiceRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "customer_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending"
+            ]
+          },
+          "issued_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "due_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,9}(?:\\.0{1,2})?$"
+          },
+          "active_paid_count": {
+            "type": "integer",
+            "enum": [
+              0
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "customer_id",
+          "status",
+          "issued_on",
+          "due_date",
+          "amount",
+          "active_paid_count"
+        ],
+        "additionalProperties": false
+      },
+      "BillingNewImportInput": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "billingnew-v1"
+            ]
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "source": {
+            "type": "string"
+          },
+          "cutoff_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "expected_totals": {
+            "type": "object",
+            "properties": {
+              "customers": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "locations": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "services": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "open_items": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "opening_idr": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "customers",
+              "locations",
+              "services",
+              "open_items",
+              "opening_idr"
+            ],
+            "additionalProperties": false
+          },
+          "product_map": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BillingNewProductMapping"
+            },
+            "minItems": 1,
+            "maxItems": 100
+          },
+          "customers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BillingNewCustomerRow"
+            },
+            "minItems": 1,
+            "maxItems": 100
+          },
+          "invoices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BillingNewInvoiceRow"
+            },
+            "minItems": 0,
+            "maxItems": 200
+          }
+        },
+        "required": [
+          "format",
+          "request_id",
+          "source",
+          "cutoff_on",
+          "expected_totals",
+          "product_map",
+          "customers",
+          "invoices"
+        ],
+        "additionalProperties": false
       }
     }
   }
