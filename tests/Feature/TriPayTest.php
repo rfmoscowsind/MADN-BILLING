@@ -40,12 +40,12 @@ final class TriPayTest extends TestCase
         $this->postJson("$base/payments/tripay", $input)->assertOk()->assertJsonPath('data.id', $id);
         Http::assertSentCount(1);
         $this->postJson("$base/payments/tripay", [...$input, 'request_id' => (string) Str::uuid()])->assertConflict();
-        $this->callback($id, false)->assertForbidden();
-        $this->callback($id)->assertOk();
+        $this->signedCallback($id, false)->assertForbidden();
+        $this->signedCallback($id)->assertOk();
         $this->assertDatabaseCount('payments', 0);
         $status = 'PAID';
-        $this->callback($id)->assertOk()->assertJsonPath('success', true);
-        $this->callback($id)->assertOk();
+        $this->signedCallback($id)->assertOk()->assertJsonPath('success', true);
+        $this->signedCallback($id)->assertOk();
         $this->assertDatabaseCount('payments', 1);
         $this->assertDatabaseCount('payment_allocations', 1);
         $this->assertDatabaseHas('payments', ['method' => 'tripay', 'amount_idr' => 100000, 'gateway_fee_idr' => 4000, 'verified_by' => null]);
@@ -73,8 +73,8 @@ final class TriPayTest extends TestCase
             'reference' => 'manual-qa', 'amount_idr' => 100000, 'confirmed' => true,
         ])->assertCreated();
         $status = 'PAID';
-        $this->callback($id)->assertOk();
-        $this->callback($id)->assertOk();
+        $this->signedCallback($id)->assertOk();
+        $this->signedCallback($id)->assertOk();
         $this->assertDatabaseCount('payments', 2);
         $this->assertDatabaseCount('payment_allocations', 1);
         $this->assertDatabaseHas('tripay_checkouts', ['id' => $id, 'status' => 'exception']);
@@ -93,12 +93,12 @@ final class TriPayTest extends TestCase
         Http::fake(['https://tripay.co.id/api-sandbox/transaction/detail*' => Http::response([
             'success' => true, 'data' => [...$this->providerData($id, 'PAID'), 'amount_received' => 99999],
         ])]);
-        $this->callback($id)->assertOk();
+        $this->signedCallback($id)->assertOk();
         $this->assertDatabaseCount('payments', 0);
         $this->assertDatabaseHas('tripay_checkouts', ['id' => $id, 'review_reason' => 'provider_terms_mismatch']);
     }
 
-    private function callback(string $id, bool $valid = true)
+    private function signedCallback(string $id, bool $valid = true)
     {
         $body = json_encode(['merchant_ref' => $id, 'reference' => 'QA-VA-001', 'status' => 'PAID', 'is_closed_payment' => 1], JSON_THROW_ON_ERROR);
 
