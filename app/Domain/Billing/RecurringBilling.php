@@ -63,7 +63,7 @@ final class RecurringBilling
             'cycle_month' => $month->format('Y-m'), 'anchor_day' => $account->anchor_day,
             'billing_mode' => $terms->billing_mode, 'activation_date' => $account->charge_from ?? $account->activated_on,
             'monthly_price_idr' => $terms->monthly_price_idr, 'lead_days' => $account->lead_days,
-            'grace_days' => $account->grace_days, 'rounding' => $account->rounding,
+            'grace_days' => $account->grace_days, 'rounding' => $account->rounding, 'postpaid_issuance' => $account->postpaid_issuance ?? 'earned',
             'excluded_intervals' => $pauses, 'discount_kind' => $discount?->kind ?? 'nominal', 'discount_value' => $discount?->value ?? 0,
         ];
         $calculation = BillingCalendar::preview($inputs);
@@ -104,14 +104,22 @@ final class RecurringBilling
             if ($today->gte($due)) {
                 return $empty('awaiting_finalization');
             }
-            if (($account->postpaid_issuance ?? 'earned') === 'lead') {
-                return ['status' => 'lead_issuance', 'forecast' => null];
+            $start = self::anchor($month->subMonthNoOverflow(), $account->anchor_day);
+            $activation = CarbonImmutable::parse($account->charge_from ?? $account->activated_on, 'Asia/Jakarta')->startOfDay();
+            $postpaidIssuance = $account->postpaid_issuance ?? 'earned';
+            if ($postpaidIssuance === 'lead') {
+                $forecastOn = BillingCalendar::issueDate($start, $due, $activation, 'postpaid', (int) $account->lead_days, 'lead');
             }
             if ($today->lt($forecastOn)) {
                 return $empty('not_due');
             }
-            $start = self::anchor($month->subMonthNoOverflow(), $account->anchor_day);
             [$calculation] = self::calculateCycle($organization, $id, $account, $terms, $month, $start, $due, null);
+            if ((int) $calculation['total_idr'] <= 0) {
+                return $empty('not_due');
+            }
+            if ($postpaidIssuance === 'lead') {
+                return ['status' => 'lead_issuance', 'forecast' => null];
+            }
 
             return ['status' => 'available', 'forecast' => [
                 'as_of' => $today->toDateString(), 'forecast_on' => $forecastOn->toDateString(),
@@ -195,26 +203,26 @@ final class RecurringBilling
                     $cutoff = $rollover && $end->toDateString() > $rollover->restored_on ? $rollover->restored_on : null;
                     // Postpaid defaults to earned-period issuance; explicit lead mode issues a payable H-lead advance invoice.
                     $postpaidLead = $terms->billing_mode === 'postpaid' && ($account->postpaid_issuance ?? 'earned') === 'lead';
-                    if ($terms->billing_mode === 'prepaid') {
-                        $issue = $due->subDays($account->lead_days);
-                    } elseif ($postpaidLead) {
-                        $leadIssue = $due->subDays($account->lead_days);
-                        // Do not issue a postpaid advance before the service period starts (short-month lead overflow).
-                        $issue = $leadIssue->lt($start) ? $start : $leadIssue;
-                    } else {
-                        $issue = $due;
-                    }
-                    $issuanceBasis = $postpaidLead ? 'postpaid_lead' : 'standard';
+                    $activation = CarbonImmutable::parse($account->charge_from ?? $account->activated_on, 'Asia/Jakarta')->startOfDay();
+                    $issue = BillingCalendar::issueDate($start, $due, $activation, $terms->billing_mode, (int) $account->lead_days, $account->postpaid_issuance ?? 'earned');
                     if ($today->lt($issue) && $cutoff === null) {
                         break;
                     }
                     [$calculation, $discount] = self::calculateCycle($organization, $id, $account, $terms, $month, $start, $end, $cutoff);
+                    $amount = $calculation['total_idr'];
+                    $payDue = $cutoff !== null || $due->lt($today) ? $today : $due;
+                    // A cutoff stub or an issuance on/after the due date is earned, not a lead advance.
+                    $leadIssued = $postpaidLead && $cutoff === null && $today->lt($due) && $amount > 0;
+                    $issuanceBasis = $leadIssued ? 'postpaid_lead' : 'standard';
                     $calculation['issuance_basis'] = $issuanceBasis;
-                    $calculation['lead_issued'] = $postpaidLead;
-                    $unearned = $postpaidLead && $due->gt($today)
-                        ? min((int) $calculation['period_days'], (int) $today->diffInDays($due))
+                    $calculation['lead_issued'] = $leadIssued;
+                    $calculation['unearned_days_at_issuance'] = $leadIssued
+                        ? BillingCalendar::chargeableDays($calculation['inputs'], $today, $due)
                         : 0;
-                    $calculation['unearned_days_at_issuance'] = max(0, $unearned);
+                    $calculation['scheduled_issue_on'] = $calculation['issue_on'];
+                    $calculation['scheduled_due_on'] = $calculation['due_on'];
+                    $calculation['actual_issue_on'] = $today->toDateString();
+                    $calculation['actual_due_on'] = $payDue->toDateString();
                     $discounts = DB::table('billing_discounts')->where('organization_id', $organization)->where('subscription_id', $id);
                     if ($discount && $calculation['discount_idr'] > 0) {
                         $used = $discount->cycles_used + 1;
@@ -228,11 +236,9 @@ final class RecurringBilling
                         }
                     }
                     $invoice = null;
-                    $amount = $calculation['total_idr'];
                     if ($amount > 0) {
                         // Late issuance must not immediately isolate a customer before an actual grace interval.
                         // A rolling cutoff stub closes an old calendar at reconnect; its retired future anchor is not a due date.
-                        $payDue = $cutoff !== null || $due->lt($today) ? $today : $due;
                         $invoice = (string) Str::uuid();
                         DB::table('invoices')->insert([
                             'id' => $invoice, 'organization_id' => $organization, 'subscription_id' => $id,

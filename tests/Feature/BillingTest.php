@@ -101,6 +101,30 @@ final class BillingTest extends TestCase
         $this->assertSame(0, DB::table('invoices')->whereNotNull('paid_at')->count());
     }
 
+    public function test_postpaid_preview_reflects_issuance_mode_and_activation_clamp(): void
+    {
+        $owner = $this->user('+6286200000405');
+        $org = $this->organization($owner);
+        $this->signIn($owner);
+        $path = "/api/v1/organizations/$org/billing/preview";
+        $input = [
+            'cycle_month' => '2027-03', 'anchor_day' => 10, 'billing_mode' => 'postpaid',
+            'activation_date' => '2027-01-10', 'monthly_price_idr' => 150000,
+            'lead_days' => 7, 'grace_days' => 3, 'rounding' => 'half_up',
+            'excluded_intervals' => [], 'discount_kind' => 'nominal', 'discount_value' => 0,
+        ];
+        $this->postJson($path, $input)->assertOk()
+            ->assertJsonPath('data.period_start', '2027-02-10')
+            ->assertJsonPath('data.due_on', '2027-03-10')
+            ->assertJsonPath('data.issue_on', '2027-03-10');
+        $this->postJson($path, [...$input, 'postpaid_issuance' => 'lead'])->assertOk()
+            ->assertJsonPath('data.issue_on', '2027-03-03');
+        $this->postJson($path, [...$input, 'postpaid_issuance' => 'lead', 'lead_days' => 30, 'activation_date' => '2027-02-20'])->assertOk()
+            ->assertJsonPath('data.issue_on', '2027-02-20');
+        $this->postJson($path, [...$input, 'activation_date' => '2027-03-15'])->assertOk()
+            ->assertJsonPath('data.issue_on', '2027-03-15');
+    }
+
     private function invoiceFixture(string $base, string $sub): string
     {
         $order = $this->postJson("$base/subscriptions/$sub/installation-order", [

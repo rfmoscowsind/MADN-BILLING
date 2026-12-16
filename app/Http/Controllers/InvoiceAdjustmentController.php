@@ -124,6 +124,11 @@ final class InvoiceAdjustmentController
         $row = DB::table('invoice_adjustments')->where('organization_id', $organization)->where('id', $id)->first();
         abort_unless($row, 404);
         $row->calculation = json_decode($row->calculation, true, 512, JSON_THROW_ON_ERROR);
+        if (is_array($row->calculation) && ! array_key_exists('issuance_basis', $row->calculation)) {
+            // Historical stored adjustments predate issuance_basis; read safely without rewriting history.
+            $basis = DB::table('invoices')->where('organization_id', $organization)->where('id', $row->invoice_id)->value('issuance_basis');
+            $row->calculation['issuance_basis'] = $basis ?? 'standard';
+        }
 
         return $row;
     }

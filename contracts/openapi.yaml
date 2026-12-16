@@ -14424,6 +14424,15 @@
               "postpaid"
             ]
           },
+          "postpaid_issuance": {
+            "type": "string",
+            "enum": [
+              "earned",
+              "lead"
+            ],
+            "default": "earned",
+            "description": "Postpaid preview mode; subscription preview pins the effective policy value."
+          },
           "activation_date": {
             "type": "string",
             "format": "date"
@@ -14550,14 +14559,37 @@
             "enum": [
               "standard",
               "postpaid_lead"
-            ]
+            ],
+            "description": "Present on stored cycle and correction calculations; preview and historical snapshots may omit."
           },
           "lead_issued": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Present on stored cycle and correction calculations; historical snapshots may omit."
           },
           "unearned_days_at_issuance": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Chargeable future days at actual issuance; historical snapshots may omit."
+          },
+          "scheduled_issue_on": {
+            "type": "string",
+            "format": "date",
+            "description": "Scheduled issue date preserved in new cycle snapshots; historical snapshots may omit."
+          },
+          "scheduled_due_on": {
+            "type": "string",
+            "format": "date",
+            "description": "Scheduled due date preserved in new cycle snapshots; historical snapshots may omit."
+          },
+          "actual_issue_on": {
+            "type": "string",
+            "format": "date",
+            "description": "Actual invoice issue date in new cycle snapshots; historical snapshots may omit."
+          },
+          "actual_due_on": {
+            "type": "string",
+            "format": "date",
+            "description": "Actual invoice due date in new cycle snapshots; historical snapshots may omit."
           }
         },
         "required": [
@@ -17429,7 +17461,8 @@
             "enum": [
               "standard",
               "postpaid_lead"
-            ]
+            ],
+            "description": "Immutable invoice issuance basis; historical stored adjustments lacking it are normalized on read."
           }
         },
         "required": [

@@ -38,6 +38,8 @@ final class InvoiceCorrection
             abort_unless($original['total_idr'] === $invoice->amount_idr
                 && $original['period_start'] === $cycle->period_start && $original['period_end_exclusive'] === $cycle->period_end, 409);
         }
+        // Historical cycle snapshots predate postpaid_issuance; derive the mode from the immutable invoice label.
+        $inputs['postpaid_issuance'] ??= ($invoice->issuance_basis === 'postpaid_lead' ? 'lead' : 'earned');
         $inputs['excluded_intervals'] = array_merge($inputs['excluded_intervals'], (clone $pauses)
             ->where('start_on', '<', $cycle->period_end)->where('end_on', '>', $cycle->period_start)->get()
             ->map(fn ($row) => ['start' => $row->start_on, 'end' => $row->end_on])->all());
@@ -47,13 +49,28 @@ final class InvoiceCorrection
         $new = BillingCalendar::preview($inputs);
         abort_unless($new['period_start'] === $cycle->period_start && $new['period_end_exclusive'] === $cycle->period_end
             && $new['total_idr'] <= $invoice->net_idr, 409, 'Correction would increase an issued amount.');
-        $new['issuance_basis'] = $invoice->issuance_basis;
+        // Preserve original historical snapshot dates and issuance metadata; only amounts are recomputed.
+        foreach (['issue_on', 'due_on'] as $field) {
+            if (isset($saved[$field])) {
+                $new[$field] = $saved[$field];
+            }
+        }
+        $new['issuance_basis'] = $invoice->issuance_basis ?? 'standard';
+        $new['lead_issued'] = array_key_exists('lead_issued', $saved)
+            ? (bool) $saved['lead_issued']
+            : ($new['issuance_basis'] === 'postpaid_lead');
+        $new['unearned_days_at_issuance'] = (int) ($saved['unearned_days_at_issuance'] ?? 0);
+        foreach (['scheduled_issue_on', 'scheduled_due_on', 'actual_issue_on', 'actual_due_on'] as $field) {
+            if (array_key_exists($field, $saved)) {
+                $new[$field] = $saved[$field];
+            }
+        }
         $delta = $invoice->net_idr - $new['total_idr'];
 
         return [
             'invoice_id' => $invoice->id, 'original_idr' => $invoice->amount_idr, 'credited_idr' => $invoice->credited_idr,
             'current_net_idr' => $invoice->net_idr, 'corrected_idr' => $new['total_idr'], 'delta_idr' => $delta,
-            'issuance_basis' => $invoice->issuance_basis,
+            'issuance_basis' => $new['issuance_basis'],
             'kind' => $delta === 0 ? 'no_change' : ($invoice->paid_at ? 'refund' : 'credit'),
             'calculation' => $new,
         ];

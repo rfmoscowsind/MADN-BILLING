@@ -47,6 +47,7 @@ final class BillingController
             'anchor_day' => $policy->override_anchor ?? $policy->anchor_day,
             'billing_mode' => $sub->billing_mode, 'monthly_price_idr' => $sub->monthly_price_idr,
             'lead_days' => $policy->lead_days, 'grace_days' => $policy->grace_days, 'rounding' => $policy->rounding,
+            'postpaid_issuance' => $policy->postpaid_issuance ?? 'earned',
         ]);
 
         return response()->json(['data' => [
@@ -74,6 +75,7 @@ final class BillingController
             'cycle_month' => ['required', 'date_format:Y-m', 'regex:/^20[0-9]{2}-(0[1-9]|1[0-2])$/D'],
             'anchor_day' => ['required', 'integer', 'min:1', 'max:31'],
             'billing_mode' => ['required', Rule::in(['prepaid', 'postpaid'])],
+            'postpaid_issuance' => ['sometimes', Rule::in(['earned', 'lead'])],
             'activation_date' => ['required', 'date_format:Y-m-d'],
             'monthly_price_idr' => ['required', 'integer', 'min:0', 'max:1000000000000'],
             'lead_days' => ['required', 'integer', 'min:0', 'max:30'],

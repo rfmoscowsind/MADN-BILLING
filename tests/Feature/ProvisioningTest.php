@@ -368,9 +368,19 @@ final class ProvisioningTest extends TestCase
         $this->assertSame('2027-01-15', $old->issued_on);
         $this->assertSame('2027-01-15', $old->due_on);
         $this->assertSame('2027-01-19', $old->isolation_eligible_on);
-        $this->assertSame('postpaid_lead', $old->issuance_basis);
+        $this->assertSame('standard', $old->issuance_basis);
         $this->assertSame(9677, (int) $old->amount_idr);
         $this->assertDatabaseHas('billing_cycles', ['invoice_id' => $old->id, 'cutoff_on' => '2027-01-15', 'schedule_revision' => 1]);
+        $cutoffCalc = json_decode(DB::table('billing_cycles')->where('invoice_id', $old->id)->value('calculation'), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame('standard', $cutoffCalc['issuance_basis']);
+        $this->assertFalse($cutoffCalc['lead_issued']);
+        $this->assertSame(0, $cutoffCalc['unearned_days_at_issuance']);
+        $this->assertSame('2027-02-03', $cutoffCalc['issue_on']);
+        $this->assertSame('2027-02-10', $cutoffCalc['due_on']);
+        $this->assertSame('2027-02-03', $cutoffCalc['scheduled_issue_on']);
+        $this->assertSame('2027-02-10', $cutoffCalc['scheduled_due_on']);
+        $this->assertSame('2027-01-15', $cutoffCalc['actual_issue_on']);
+        $this->assertSame('2027-01-15', $cutoffCalc['actual_due_on']);
         $this->assertDatabaseHas('billing_accounts', ['subscription_id' => $sub, 'anchor_day' => 15, 'schedule_revision' => 2]);
         $this->postJson("$base/payments/verify", [
             'request_id' => (string) Str::uuid(), 'invoice_ids' => [$old->id], 'method' => 'cash',
@@ -470,7 +480,12 @@ final class ProvisioningTest extends TestCase
         $this->fakeAppliedState($id, 'enabled');
         $this->getJson($reviewPath)->assertOk()->assertJsonPath('data.delta_idr', 9677)
             ->assertJsonPath('data.corrected_idr', 140323)->assertJsonPath('data.kind', 'credit')
-            ->assertJsonPath('data.issuance_basis', 'postpaid_lead');
+            ->assertJsonPath('data.issuance_basis', 'postpaid_lead')
+            ->assertJsonPath('data.calculation.issuance_basis', 'postpaid_lead')
+            ->assertJsonPath('data.calculation.lead_issued', true)
+            ->assertJsonPath('data.calculation.unearned_days_at_issuance', 7)
+            ->assertJsonPath('data.calculation.issue_on', '2027-02-03')
+            ->assertJsonPath('data.calculation.actual_issue_on', '2027-02-03');
         $subRow = DB::table('subscriptions')->where('id', $sub)->first();
         $checkout = (string) Str::uuid();
         DB::table('tripay_checkouts')->insert([
@@ -616,16 +631,31 @@ final class ProvisioningTest extends TestCase
         [$org, $base, $sub] = $this->activeBillingFixture('postpaid', 'fixed_prorata', 'lead');
         $billing = new RecurringBilling;
         $this->assertDatabaseHas('billing_accounts', ['subscription_id' => $sub, 'postpaid_issuance' => 'lead']);
+        $previewInput = [
+            'cycle_month' => '2027-02', 'activation_date' => '2027-01-10', 'excluded_intervals' => [],
+            'discount_kind' => 'nominal', 'discount_value' => 0,
+        ];
+        $this->postJson("$base/subscriptions/$sub/billing-preview", $previewInput)->assertOk()
+            ->assertJsonPath('data.issue_on', '2027-02-03')
+            ->assertJsonPath('data.configured_postpaid_issuance', 'lead');
         $this->getJson("$base/subscriptions/$sub/postpaid-forecast")->assertOk()
-            ->assertJsonPath('data.status', 'lead_issuance')->assertJsonPath('data.forecast', null);
+            ->assertJsonPath('data.status', 'not_due')->assertJsonPath('data.forecast', null);
         $this->travelTo(CarbonImmutable::parse('2027-02-02 23:59:59', 'Asia/Jakarta'));
+        $this->getJson("$base/subscriptions/$sub/postpaid-forecast")->assertOk()
+            ->assertJsonPath('data.status', 'not_due')->assertJsonPath('data.forecast', null);
         $this->assertSame(0, $billing->run($org)['issued']);
         $this->assertDatabaseMissing('invoices', ['subscription_id' => $sub]);
+        $this->travelTo(CarbonImmutable::parse('2027-02-03 00:00:00', 'Asia/Jakarta'));
+        $this->getJson("$base/subscriptions/$sub/postpaid-forecast")->assertOk()
+            ->assertJsonPath('data.status', 'lead_issuance')->assertJsonPath('data.forecast', null);
         $settings = $this->getJson("$base/settings/billing")->assertOk()->json('data');
         $this->putJson("$base/settings/billing", [
             'anchor_day' => 10, 'lead_days' => 7, 'grace_days' => 3, 'rounding' => 'half_up',
             'resume_mode' => 'fixed_prorata', 'postpaid_issuance' => 'earned', 'expected_version' => $settings['version'],
         ])->assertOk()->assertJsonPath('data.postpaid_issuance', 'earned');
+        $this->postJson("$base/subscriptions/$sub/billing-preview", $previewInput)->assertOk()
+            ->assertJsonPath('data.issue_on', '2027-02-10')
+            ->assertJsonPath('data.configured_postpaid_issuance', 'earned');
         $this->travelTo(CarbonImmutable::parse('2027-02-03 00:00:00', 'Asia/Jakarta'));
         $this->assertSame(1, $billing->run($org)['issued']);
         $invoice = DB::table('invoices')->where('subscription_id', $sub)->where('kind', 'recurring')->first();
@@ -641,6 +671,10 @@ final class ProvisioningTest extends TestCase
         $this->assertSame('postpaid_lead', $calc['issuance_basis']);
         $this->assertTrue($calc['lead_issued']);
         $this->assertSame(7, $calc['unearned_days_at_issuance']);
+        $this->assertSame('2027-02-03', $calc['scheduled_issue_on']);
+        $this->assertSame('2027-02-10', $calc['scheduled_due_on']);
+        $this->assertSame('2027-02-03', $calc['actual_issue_on']);
+        $this->assertSame('2027-02-10', $calc['actual_due_on']);
         $audit = DB::table('audit_events')->where('organization_id', $org)->where('event', 'invoice.recurring_issued')->first();
         $this->assertSame('postpaid_lead', json_decode($audit->details, true, 512, JSON_THROW_ON_ERROR)['issuance_basis']);
         $this->assertSame(0, $billing->run($org)['issued']);
@@ -687,10 +721,18 @@ final class ProvisioningTest extends TestCase
         $this->assertSame('2027-02-12', $invoice->issued_on);
         $this->assertSame('2027-02-12', $invoice->due_on);
         $this->assertSame('2027-02-16', $invoice->isolation_eligible_on);
-        $this->assertSame('postpaid_lead', $invoice->issuance_basis);
+        $this->assertSame('standard', $invoice->issuance_basis);
         $cycle = DB::table('billing_cycles')->where('invoice_id', $invoice->id)->first();
         $calc = json_decode($cycle->calculation, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame('standard', $calc['issuance_basis']);
+        $this->assertFalse($calc['lead_issued']);
         $this->assertSame(0, $calc['unearned_days_at_issuance']);
+        $this->assertSame('2027-02-03', $calc['issue_on']);
+        $this->assertSame('2027-02-10', $calc['due_on']);
+        $this->assertSame('2027-02-03', $calc['scheduled_issue_on']);
+        $this->assertSame('2027-02-10', $calc['scheduled_due_on']);
+        $this->assertSame('2027-02-12', $calc['actual_issue_on']);
+        $this->assertSame('2027-02-12', $calc['actual_due_on']);
         $this->travelTo(CarbonImmutable::parse('2027-02-15 23:59:00', 'Asia/Jakarta'));
         $this->assertSame(0, $billing->run($org)['holds_requested']);
         $this->travelTo(CarbonImmutable::parse('2027-02-16 00:00:00', 'Asia/Jakarta'));
@@ -702,7 +744,7 @@ final class ProvisioningTest extends TestCase
     public function test_postpaid_lead_month_end_leap_lead_zero_and_midperiod_activation(): void
     {
         $baseInput = [
-            'anchor_day' => 31, 'billing_mode' => 'postpaid', 'monthly_price_idr' => 150000,
+            'anchor_day' => 31, 'billing_mode' => 'postpaid', 'postpaid_issuance' => 'lead', 'monthly_price_idr' => 150000,
             'lead_days' => 7, 'grace_days' => 3, 'rounding' => 'half_up',
             'excluded_intervals' => [], 'discount_kind' => 'nominal', 'discount_value' => 0,
         ];
@@ -713,6 +755,10 @@ final class ProvisioningTest extends TestCase
         $this->assertSame('2027-02-28', $monthEnd['due_on']);
         $this->assertSame(28, $monthEnd['period_days']);
         $this->assertSame(150000, $monthEnd['total_idr']);
+        $earned = BillingCalendar::preview([...$baseInput, 'postpaid_issuance' => 'earned', 'cycle_month' => '2027-02', 'activation_date' => '2026-12-31']);
+        $this->assertSame('2027-02-28', $earned['issue_on']);
+        $clamped = BillingCalendar::preview([...$baseInput, 'lead_days' => 30, 'cycle_month' => '2027-03', 'activation_date' => '2027-03-10']);
+        $this->assertSame('2027-03-10', $clamped['issue_on']);
         $leap = BillingCalendar::preview([...$baseInput, 'cycle_month' => '2028-02', 'activation_date' => '2027-12-31']);
         $this->assertSame('2028-01-31', $leap['period_start']);
         $this->assertSame('2028-02-29', $leap['period_end_exclusive']);
@@ -743,7 +789,7 @@ final class ProvisioningTest extends TestCase
     public function test_postpaid_lead_short_month_never_issues_before_period_start_and_caps_exposure(): void
     {
         $baseInput = [
-            'anchor_day' => 10, 'billing_mode' => 'postpaid', 'monthly_price_idr' => 150000,
+            'anchor_day' => 10, 'billing_mode' => 'postpaid', 'postpaid_issuance' => 'lead', 'monthly_price_idr' => 150000,
             'lead_days' => 30, 'grace_days' => 3, 'rounding' => 'half_up',
             'excluded_intervals' => [], 'discount_kind' => 'nominal', 'discount_value' => 0,
         ];
@@ -752,6 +798,8 @@ final class ProvisioningTest extends TestCase
         $this->assertSame('2027-03-10', $postpaid['period_end_exclusive']);
         $this->assertSame('2027-02-10', $postpaid['issue_on']);
         $this->assertSame(28, $postpaid['period_days']);
+        $earned = BillingCalendar::preview([...$baseInput, 'postpaid_issuance' => 'earned', 'cycle_month' => '2027-03', 'activation_date' => '2027-01-10']);
+        $this->assertSame('2027-03-10', $earned['issue_on']);
         $prepaid = BillingCalendar::preview([...$baseInput, 'billing_mode' => 'prepaid', 'cycle_month' => '2027-03', 'activation_date' => '2027-01-10']);
         $this->assertSame('2027-03-10', $prepaid['period_start']);
         $this->assertSame('2027-02-08', $prepaid['issue_on']);
@@ -776,6 +824,10 @@ final class ProvisioningTest extends TestCase
         $this->assertSame('2027-02-10', $calc['issue_on']);
         $this->assertSame(28, $calc['unearned_days_at_issuance']);
         $this->assertSame(28, $calc['period_days']);
+        $this->assertSame('2027-02-10', $calc['scheduled_issue_on']);
+        $this->assertSame('2027-03-10', $calc['scheduled_due_on']);
+        $this->assertSame('2027-02-10', $calc['actual_issue_on']);
+        $this->assertSame('2027-03-10', $calc['actual_due_on']);
         $this->postJson("$base/payments/verify", [
             'request_id' => (string) Str::uuid(), 'invoice_ids' => [$invoice->id], 'method' => 'cash',
             'reference' => 'qa-lead30-first', 'amount_idr' => 150000, 'confirmed' => true,
@@ -795,7 +847,7 @@ final class ProvisioningTest extends TestCase
         $this->travelTo(CarbonImmutable::parse('2027-01-10 10:00:00', 'Asia/Jakarta'));
         [$org, $base, $sub, $id] = $this->activeBillingFixture('postpaid', 'fixed_prorata', 'lead');
         $path = "$base/subscriptions/$sub/postpaid-forecast";
-        $this->getJson($path)->assertOk()->assertJsonPath('data.status', 'lead_issuance');
+        $this->getJson($path)->assertOk()->assertJsonPath('data.status', 'not_due');
         $this->travelTo(CarbonImmutable::parse('2027-01-15 10:00:00', 'Asia/Jakarta'));
         $hold = $this->postJson("$base/subscriptions/$sub/holds", ['kind' => 'cuti', 'reason' => 'QA lead blocker'])->assertCreated()->json('data.id');
         $this->getJson($path)->assertOk()->assertJsonPath('data.status', 'blocked')->assertJsonPath('data.forecast', null);
@@ -804,6 +856,8 @@ final class ProvisioningTest extends TestCase
         $this->postJson("$base/subscriptions/$sub/holds/$hold/release", ['reason' => 'QA restored'])->assertOk();
         $this->getJson($path)->assertOk()->assertJsonPath('data.status', 'blocked');
         $this->fakeAppliedState($id, 'enabled');
+        $this->getJson($path)->assertOk()->assertJsonPath('data.status', 'not_due');
+        $this->travelTo(CarbonImmutable::parse('2027-02-03 00:00:00', 'Asia/Jakarta'));
         $this->getJson($path)->assertOk()->assertJsonPath('data.status', 'lead_issuance');
         $this->travelTo(CarbonImmutable::parse('2027-02-10 00:00:00', 'Asia/Jakarta'));
         $this->getJson($path)->assertOk()->assertJsonPath('data.status', 'awaiting_finalization');
@@ -1054,6 +1108,113 @@ final class ProvisioningTest extends TestCase
         ]);
         $this->assertSame(0, $billing->run($org)['issued']);
         $this->assertDatabaseCount('invoices', 2);
+        $this->travelBack();
+    }
+
+    public function test_postpaid_lead_unearned_counts_only_chargeable_future_days(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2027-01-10 10:00:00', 'Asia/Jakarta'));
+        [$org, $base, $sub] = $this->activeBillingFixture('postpaid', 'fixed_prorata', 'lead');
+        DB::table('billing_pauses')->insert([
+            'id' => (string) Str::uuid(), 'organization_id' => $org, 'subscription_id' => $sub,
+            'start_on' => '2027-02-05', 'end_on' => '2027-02-07', 'created_at' => now(),
+        ]);
+        $this->travelTo(CarbonImmutable::parse('2027-02-03 00:00:00', 'Asia/Jakarta'));
+        $billing = new RecurringBilling;
+        $this->assertSame(1, $billing->run($org)['issued']);
+        $invoice = DB::table('invoices')->where('subscription_id', $sub)->where('kind', 'recurring')->first();
+        $this->assertSame('postpaid_lead', $invoice->issuance_basis);
+        $this->assertSame(140323, (int) $invoice->amount_idr);
+        $calc = json_decode(DB::table('billing_cycles')->where('invoice_id', $invoice->id)->value('calculation'), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(29, $calc['chargeable_days']);
+        $this->assertSame(31, $calc['period_days']);
+        $this->assertSame(5, $calc['unearned_days_at_issuance']);
+        $this->assertSame('2027-02-03', $calc['actual_issue_on']);
+        $this->assertSame('2027-02-10', $calc['actual_due_on']);
+        $this->travelBack();
+    }
+
+    public function test_postpaid_forecast_not_due_for_no_payable_cycle_and_free_first_period(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2027-01-20 10:00:00', 'Asia/Jakarta'));
+        [$org, $base, $sub] = $this->activeBillingFixture('postpaid', 'fixed_prorata', 'lead', 10, 30, 'half_up', 'free_until_anchor');
+        $path = "$base/subscriptions/$sub/postpaid-forecast";
+        $this->getJson($path)->assertOk()->assertJsonPath('data.status', 'not_due')->assertJsonPath('data.forecast', null);
+        $billing = new RecurringBilling;
+        $this->assertSame(1, $billing->run($org)['zero_cycles']);
+        $this->assertDatabaseCount('invoices', 0);
+        $cycle = DB::table('billing_cycles')->where('subscription_id', $sub)->first();
+        $calc = json_decode($cycle->calculation, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame('standard', $calc['issuance_basis']);
+        $this->assertFalse($calc['lead_issued']);
+        $this->assertSame(0, $calc['unearned_days_at_issuance']);
+        $this->assertSame(0, $calc['chargeable_days']);
+        $this->travelBack();
+    }
+
+    public function test_historical_adjustment_without_issuance_basis_reads_safely(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2027-01-10 10:00:00', 'Asia/Jakarta'));
+        [$org, $base, $sub, $id] = $this->activeBillingFixture('postpaid', 'fixed_prorata', 'lead');
+        $billing = new RecurringBilling;
+        $this->travelTo(CarbonImmutable::parse('2027-02-03 00:00:00', 'Asia/Jakarta'));
+        $this->assertSame(1, $billing->run($org)['issued']);
+        $invoice = DB::table('invoices')->where('subscription_id', $sub)->where('kind', 'recurring')->first();
+        $this->travelTo(CarbonImmutable::parse('2027-02-05 10:00:00', 'Asia/Jakarta'));
+        $hold = $this->postJson("$base/subscriptions/$sub/holds", ['kind' => 'cuti', 'reason' => 'QA legacy adjustment'])->assertCreated()->json('data.id');
+        $this->fakeAppliedState($id, 'restricted');
+        $this->travelTo(CarbonImmutable::parse('2027-02-07 10:00:00', 'Asia/Jakarta'));
+        $this->postJson("$base/subscriptions/$sub/holds/$hold/release", ['reason' => 'QA restored'])->assertOk();
+        $this->fakeAppliedState($id, 'enabled');
+        $review = DB::table('billing_review_items')->where('invoice_id', $invoice->id)->whereNull('resolved_at')->first();
+        $reviewPath = "$base/billing/reviews/$review->id";
+        $adj = $this->postJson("$reviewPath/resolve", [
+            'expected_delta_idr' => 9677, 'note' => 'QA legacy read adjustment', 'confirmed' => true,
+        ])->assertCreated()->json('data.id');
+        $stored = json_decode(DB::table('invoice_adjustments')->where('id', $adj)->value('calculation'), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame('postpaid_lead', $stored['issuance_basis']);
+        unset($stored['issuance_basis']);
+        DB::table('invoice_adjustments')->where('id', $adj)->update(['calculation' => json_encode($stored, JSON_THROW_ON_ERROR)]);
+        $this->getJson($reviewPath)->assertOk()->assertJsonPath('data.resolved', true)
+            ->assertJsonPath('data.adjustment.calculation.issuance_basis', 'postpaid_lead');
+        $after = json_decode(DB::table('invoice_adjustments')->where('id', $adj)->value('calculation'), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertArrayNotHasKey('issuance_basis', $after);
+        $this->postJson("$reviewPath/resolve", [
+            'expected_delta_idr' => 9677, 'note' => 'QA legacy read adjustment', 'confirmed' => true,
+        ])->assertOk()->assertJsonPath('data.calculation.issuance_basis', 'postpaid_lead');
+        $this->travelBack();
+    }
+
+    public function test_correction_preserves_historical_snapshot_and_handles_legacy_cycle_fields(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2027-01-10 10:00:00', 'Asia/Jakarta'));
+        [$org, $base, $sub, $id] = $this->activeBillingFixture('postpaid', 'fixed_prorata', 'lead');
+        $billing = new RecurringBilling;
+        $this->travelTo(CarbonImmutable::parse('2027-02-03 00:00:00', 'Asia/Jakarta'));
+        $this->assertSame(1, $billing->run($org)['issued']);
+        $invoice = DB::table('invoices')->where('subscription_id', $sub)->where('kind', 'recurring')->first();
+        $cycle = DB::table('billing_cycles')->where('invoice_id', $invoice->id)->first();
+        $legacy = json_decode($cycle->calculation, true, 512, JSON_THROW_ON_ERROR);
+        unset($legacy['inputs']['postpaid_issuance'], $legacy['issuance_basis'], $legacy['lead_issued'],
+            $legacy['unearned_days_at_issuance'], $legacy['scheduled_issue_on'], $legacy['scheduled_due_on'],
+            $legacy['actual_issue_on'], $legacy['actual_due_on']);
+        DB::table('billing_cycles')->where('id', $cycle->id)->update(['calculation' => json_encode($legacy, JSON_THROW_ON_ERROR)]);
+        $this->travelTo(CarbonImmutable::parse('2027-02-05 10:00:00', 'Asia/Jakarta'));
+        $hold = $this->postJson("$base/subscriptions/$sub/holds", ['kind' => 'cuti', 'reason' => 'QA legacy cycle'])->assertCreated()->json('data.id');
+        $this->fakeAppliedState($id, 'restricted');
+        $this->travelTo(CarbonImmutable::parse('2027-02-07 10:00:00', 'Asia/Jakarta'));
+        $this->postJson("$base/subscriptions/$sub/holds/$hold/release", ['reason' => 'QA restored'])->assertOk();
+        $this->fakeAppliedState($id, 'enabled');
+        $review = DB::table('billing_review_items')->where('invoice_id', $invoice->id)->whereNull('resolved_at')->first();
+        $this->getJson("$base/billing/reviews/$review->id")->assertOk()
+            ->assertJsonPath('data.corrected_idr', 140323)
+            ->assertJsonPath('data.delta_idr', 9677)
+            ->assertJsonPath('data.issuance_basis', 'postpaid_lead')
+            ->assertJsonPath('data.calculation.issuance_basis', 'postpaid_lead')
+            ->assertJsonPath('data.calculation.lead_issued', true)
+            ->assertJsonPath('data.calculation.unearned_days_at_issuance', 0)
+            ->assertJsonPath('data.calculation.issue_on', '2027-02-03')
+            ->assertJsonPath('data.calculation.due_on', '2027-02-10');
         $this->travelBack();
     }
 
