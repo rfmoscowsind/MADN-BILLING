@@ -84,6 +84,7 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::get('/payments/exceptions', [PaymentExceptionController::class, 'index']);
             Route::post('/payments/exceptions', [PaymentExceptionController::class, 'record']);
             Route::post('/payments/{payment}/refund', [PaymentExceptionController::class, 'refund'])->whereUuid('payment');
+            Route::get('/payments/{payment}/refunds', [PaymentExceptionController::class, 'refunds'])->whereUuid('payment');
             Route::get('/subscriptions/{subscription}/discounts', [BillingDiscountController::class, 'index'])->whereUuid('subscription');
             Route::post('/subscriptions/{subscription}/discounts', [BillingDiscountController::class, 'store'])->whereUuid('subscription');
             Route::post('/subscriptions/{subscription}/discounts/{discount}/close', [BillingDiscountController::class, 'close'])->whereUuid('subscription')->whereUuid('discount');

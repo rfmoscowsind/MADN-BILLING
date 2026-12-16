@@ -141,8 +141,10 @@ final class BillingPolicyRefundTest extends TestCase
         $refund = ['amount_idr' => 10000, 'reference' => 'RETURN', 'reason' => 'Manual return',
             'returned_on' => now('Asia/Jakarta')->toDateString(), 'confirmed' => true];
         $this->signIn($clerk);
+        $this->getJson("$base/payments/$receipt/refunds")->assertOk()->assertJsonCount(0, 'data.data');
         $this->postJson("$base/payments/$receipt/refund", $refund)->assertForbidden();
         $this->signIn($outsider);
+        $this->getJson("/api/v1/organizations/$otherOrg/payments/$receipt/refunds")->assertNotFound();
         $this->postJson("/api/v1/organizations/$otherOrg/payments/$receipt/refund", $refund)->assertNotFound();
         $this->assertDatabaseCount('payment_refunds', 0);
     }
@@ -181,6 +183,84 @@ final class BillingPolicyRefundTest extends TestCase
         $this->getJson("$base/customers/$customer/billing-policy")->assertOk()
             ->assertJsonPath('data.effective.postpaid_issuance', 'lead')->assertJsonPath('data.effective.anchor_day', 20);
         $this->assertDatabaseCount('invoices', 0);
+    }
+
+    public function test_multiple_verified_partial_returns_cap_replay_and_history(): void
+    {
+        $owner = $this->user('+6286200000607');
+        $org = $this->organization($owner);
+        $this->signIn($owner);
+        $base = "/api/v1/organizations/$org";
+        [$sub] = $this->subscriptionFixture($base);
+        $customer = DB::table('subscriptions')->where('id', $sub)->value('customer_id');
+        $invoice = $this->invoiceFixture($base, $sub);
+        $receipt = $this->postJson("$base/payments/verify", [
+            'request_id' => (string) Str::uuid(), 'invoice_ids' => [$invoice], 'method' => 'transfer',
+            'reference' => 'QA-PARTIAL-EXCESS', 'amount_idr' => 125000,
+            'excess_reason' => 'Verified excess receipt', 'confirmed' => true,
+        ])->assertCreated()->json('data.id');
+        $today = now('Asia/Jakarta')->toDateString();
+        $first = ['amount_idr' => 10000, 'reference' => 'QA-PARTIAL-1', 'reason' => 'First verified return',
+            'returned_on' => $today, 'confirmed' => true];
+        $firstId = $this->postJson("$base/payments/$receipt/refund", $first)->assertCreated()
+            ->assertJsonPath('data.amount_idr', 10000)->json('data.id');
+        $this->postJson("$base/payments/$receipt/refund", $first)->assertOk()->assertJsonPath('data.id', $firstId);
+        $this->postJson("$base/payments/$receipt/refund", [...$first, 'amount_idr' => 9000])->assertConflict();
+        $this->getJson("$base/payments/$receipt/refunds")->assertOk()
+            ->assertJsonPath('data.total', 1)->assertJsonPath('data.current_page', 1)
+            ->assertJsonPath('data.data.0.reference', 'qa-partial-1');
+        $this->getJson("$base/payments/exceptions")->assertOk()
+            ->assertJsonPath('data.data.0.refunded_idr', 10000)
+            ->assertJsonPath('data.data.0.remaining_idr', 15000)
+            ->assertJsonPath('data.data.0.refund_count', 1);
+
+        $second = ['amount_idr' => 15000, 'reference' => 'QA-PARTIAL-2', 'reason' => 'Second verified return',
+            'returned_on' => $today, 'confirmed' => true];
+        $secondId = $this->postJson("$base/payments/$receipt/refund", $second)->assertCreated()
+            ->assertJsonPath('data.amount_idr', 15000)->json('data.id');
+        $this->postJson("$base/payments/$receipt/refund", $second)->assertOk()->assertJsonPath('data.id', $secondId);
+        $this->postJson("$base/payments/$receipt/refund", [...$second, 'reference' => 'QA-PARTIAL-3', 'amount_idr' => 1])->assertConflict();
+        $this->postJson("$base/payments/$receipt/refund", [...$second, 'reference' => 'QA-PARTIAL-4'])->assertConflict();
+        $history = $this->getJson("$base/payments/$receipt/refunds")->assertOk()
+            ->assertJsonPath('data.total', 2)->assertJsonPath('data.per_page', 50)
+            ->assertJsonPath('data.last_page', 1)->json('data.data');
+        $this->assertEqualsCanonicalizing(['qa-partial-1', 'qa-partial-2'], array_column($history, 'reference'));
+        $this->getJson("$base/payments/$receipt/refunds?page=2")->assertOk()->assertJsonPath('data.data', []);
+        $this->getJson("$base/payments/exceptions")->assertOk()
+            ->assertJsonPath('data.data.0.refunded_idr', 25000)
+            ->assertJsonPath('data.data.0.remaining_idr', 0)
+            ->assertJsonPath('data.data.0.refund_count', 2);
+        $this->getJson("$base/finance/summary")->assertOk()
+            ->assertJsonPath('data.received_idr', 125000)
+            ->assertJsonPath('data.allocated_idr', 100000)
+            ->assertJsonPath('data.unallocated_open_idr', 0)
+            ->assertJsonPath('data.refunded_idr', 25000)
+            ->assertJsonPath('data.net_received_idr', 100000)
+            ->assertJsonPath('data.outstanding_idr', 0);
+        $this->assertDatabaseCount('payment_refunds', 2);
+        $this->assertDatabaseCount('payment_allocations', 1);
+        $this->assertNotNull(DB::table('invoices')->where('id', $invoice)->value('paid_at'));
+        $this->assertDatabaseHas('installation_orders', ['subscription_id' => $sub, 'status' => 'ready_for_provisioning']);
+
+        $other = $this->postJson("$base/payments/exceptions", [
+            'request_id' => (string) Str::uuid(), 'customer_id' => $customer, 'method' => 'transfer',
+            'reference' => 'QA-SECOND-RECEIPT', 'amount_idr' => 5000,
+            'reason' => 'Second unmatched receipt', 'confirmed' => true,
+        ])->assertCreated()->json('data.id');
+        $this->postJson("$base/payments/$other/refund", [...$first, 'reference' => 'QA-PARTIAL-1'])->assertConflict();
+        $this->postJson("$base/payments/$other/refund", [
+            'amount_idr' => 5000, 'reference' => 'QA-CROSS-RECEIPT', 'reason' => 'Return second receipt',
+            'returned_on' => $today, 'confirmed' => true,
+        ])->assertCreated();
+
+        $migration = require database_path('migrations/2026_12_16_000021_allow_multiple_payment_refunds.php');
+        try {
+            $migration->down();
+            $this->fail('Downgrade must refuse when a receipt has multiple refund events.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('Multiple refund events', $e->getMessage());
+        }
+        $this->assertDatabaseCount('payment_refunds', 3);
     }
 
     private function invoiceFixture(string $base, string $sub): string

@@ -7460,7 +7460,7 @@
     },
     "/organizations/{organization}/payments/exceptions": {
       "get": {
-        "summary": "List unallocated receipts and manual refund status",
+        "summary": "List unallocated receipts with aggregate manual refund status",
         "parameters": [
           {
             "name": "organization",
@@ -7507,28 +7507,19 @@
                               {
                                 "type": "object",
                                 "properties": {
-                                  "refund_id": {
-                                    "anyOf": [
-                                      {
-                                        "type": "string",
-                                        "format": "uuid"
-                                      },
-                                      {
-                                        "type": "null"
-                                      }
-                                    ]
+                                  "refunded_idr": {
+                                    "type": "integer",
+                                    "minimum": 0
                                   },
-                                  "refund_reference": {
-                                    "anyOf": [
-                                      {
-                                        "type": "string"
-                                      },
-                                      {
-                                        "type": "null"
-                                      }
-                                    ]
+                                  "remaining_idr": {
+                                    "type": "integer",
+                                    "minimum": 0
                                   },
-                                  "returned_on": {
+                                  "refund_count": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  "last_returned_on": {
                                     "anyOf": [
                                       {
                                         "type": "string",
@@ -7541,9 +7532,10 @@
                                   }
                                 },
                                 "required": [
-                                  "refund_id",
-                                  "refund_reference",
-                                  "returned_on"
+                                  "refunded_idr",
+                                  "remaining_idr",
+                                  "refund_count",
+                                  "last_returned_on"
                                 ]
                               }
                             ]
@@ -7779,9 +7771,145 @@
         }
       }
     },
+    "/organizations/{organization}/payments/{payment}/refunds": {
+      "get": {
+        "summary": "List verified external refund events for an unallocated receipt",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "payment",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/PaymentRefund"
+                          }
+                        },
+                        "current_page": {
+                          "type": "integer"
+                        },
+                        "last_page": {
+                          "type": "integer"
+                        },
+                        "per_page": {
+                          "type": "integer"
+                        },
+                        "total": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "current_page",
+                        "last_page",
+                        "per_page",
+                        "total"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped object not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/organizations/{organization}/payments/{payment}/refund": {
       "post": {
-        "summary": "Record actual full manual return of unallocated money",
+        "summary": "Record actual manual return of unallocated money; multiple partial returns allowed",
         "parameters": [
           {
             "name": "organization",

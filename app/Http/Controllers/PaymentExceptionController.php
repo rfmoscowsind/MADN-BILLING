@@ -17,13 +17,27 @@ final class PaymentExceptionController
     {
         Access::requirePermission($request->user(), $organization, 'payments.read');
         $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:100000']]);
+        $refunds = DB::table('payment_refunds')
+            ->selectRaw('organization_id, payment_id, SUM(amount_idr) AS refunded_idr, COUNT(*) AS refund_count, MAX(returned_on) AS last_returned_on')
+            ->groupBy('organization_id', 'payment_id');
 
         return response()->json(['data' => DB::table('payments as p')
-            ->leftJoin('payment_refunds as r', function ($join): void {
+            ->leftJoinSub($refunds, 'r', function ($join): void {
                 $join->on('r.organization_id', '=', 'p.organization_id')->on('r.payment_id', '=', 'p.id');
             })->where('p.organization_id', $organization)->where('p.unallocated_idr', '>', 0)
             ->orderByDesc('p.verified_at')->orderBy('p.id')
-            ->paginate(50, ['p.*', 'r.id as refund_id', 'r.reference as refund_reference', 'r.returned_on'])]);
+            ->select('p.*')
+            ->selectRaw('COALESCE(r.refunded_idr, 0)::bigint AS refunded_idr')
+            ->selectRaw('(p.unallocated_idr - COALESCE(r.refunded_idr, 0))::bigint AS remaining_idr')
+            ->selectRaw('COALESCE(r.refund_count, 0)::bigint AS refund_count')
+            ->addSelect('r.last_returned_on')
+            ->paginate(50)
+            ->through(fn ($row) => [
+                ...(array) $row,
+                'refunded_idr' => (int) $row->refunded_idr,
+                'remaining_idr' => (int) $row->remaining_idr,
+                'refund_count' => (int) $row->refund_count,
+            ])]);
     }
 
     public function record(Request $request, int $organization): JsonResponse
@@ -71,6 +85,19 @@ final class PaymentExceptionController
         return response()->json(['data' => $row], $created ? 201 : 200);
     }
 
+    public function refunds(Request $request, int $organization, string $payment): JsonResponse
+    {
+        Access::requirePermission($request->user(), $organization, 'payments.read');
+        $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:100000']]);
+        abort_unless(DB::table('payments')->where('organization_id', $organization)->where('id', $payment)->exists(), 404);
+
+        return response()->json(['data' => DB::table('payment_refunds')
+            ->where('organization_id', $organization)->where('payment_id', $payment)
+            ->orderByDesc('returned_on')->orderByDesc('created_at')->orderBy('id')
+            ->paginate(50)
+            ->through(fn ($row) => [...(array) $row, 'amount_idr' => (int) $row->amount_idr])]);
+    }
+
     public function refund(Request $request, int $organization, string $payment): JsonResponse
     {
         Access::requirePermission($request->user(), $organization, 'payments.read');
@@ -90,19 +117,20 @@ final class PaymentExceptionController
             DB::table('organizations')->where('id', $organization)->lockForUpdate()->first();
             $receipt = DB::table('payments')->where('organization_id', $organization)->where('id', $payment)->lockForUpdate()->first();
             abort_unless($receipt, 404);
-            abort_unless($receipt->unallocated_idr > 0 && $receipt->unallocated_idr === $amount, 409);
+            abort_unless($receipt->unallocated_idr > 0, 409);
             $receivedDate = CarbonImmutable::parse($receipt->verified_at)->setTimezone('Asia/Jakarta')->toDateString();
             abort_if($input['returned_on'] < $receivedDate, 422);
             $refunds = DB::table('payment_refunds')->where('organization_id', $organization);
-            $old = (clone $refunds)->where('payment_id', $receipt->id)->first();
-            if ($old) {
-                abort_unless($old->amount_idr === $amount && $old->reference === $reference
-                    && $old->reason === $input['reason'] && $old->returned_on === $input['returned_on'], 409);
+            $existing = (clone $refunds)->where('reference', $reference)->first();
+            if ($existing) {
+                abort_unless($existing->payment_id === $receipt->id && $existing->amount_idr === $amount
+                    && $existing->reason === $input['reason'] && $existing->returned_on === $input['returned_on'], 409);
 
-                return [$old, false];
+                return [$existing, false];
             }
-            abort_if((clone $refunds)->where('reference', $reference)->exists()
-                || DB::table('invoice_adjustments')->where('organization_id', $organization)->where('reference', $reference)->exists(), 409);
+            abort_if(DB::table('invoice_adjustments')->where('organization_id', $organization)->where('reference', $reference)->exists(), 409);
+            $refunded = (int) (clone $refunds)->where('payment_id', $receipt->id)->sum('amount_idr');
+            abort_if($refunded + $amount > (int) $receipt->unallocated_idr, 409);
             $id = (string) Str::uuid();
             DB::table('payment_refunds')->insert([
                 'id' => $id, 'organization_id' => $organization, 'payment_id' => $receipt->id,
