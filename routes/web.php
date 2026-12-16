@@ -1,11 +1,11 @@
 <?php
 
 use App\Http\Controllers\AuthController;
-use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\CatalogController;
-use App\Http\Controllers\SubscriptionController;
+use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\IdentitySecurityController;
 use App\Http\Controllers\OrganizationController;
+use App\Http\Controllers\SubscriptionController;
 use App\Http\Middleware\IdentitySessionValid;
 use App\Http\Middleware\NoStore;
 use Illuminate\Support\Facades\Route;
