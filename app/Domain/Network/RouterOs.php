@@ -1,0 +1,102 @@
+<?php
+
+namespace App\Domain\Network;
+
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Support\Facades\Http;
+use RuntimeException;
+
+final class RouterOs
+{
+    public function __construct(private array $config) {}
+
+    private function client(): PendingRequest
+    {
+        $url = $this->config['url'] ?? '';
+        $parts = parse_url($url);
+        if (! is_array($parts) || ($parts['scheme'] ?? null) !== 'https' || empty($parts['host'])
+            || isset($parts['user'], $parts['pass']) || isset($parts['query']) || isset($parts['fragment'])
+            || ! in_array($parts['path'] ?? '', ['', '/'], true) || empty($this->config['username']) || empty($this->config['password'])) {
+            throw new RuntimeException('invalid_nas_config');
+        }
+
+        return Http::baseUrl(rtrim($url, '/').'/rest')->withBasicAuth($this->config['username'], $this->config['password'])
+            ->acceptJson()->asJson()->connectTimeout(2)->timeout(5)->withOptions(['allow_redirects' => false, 'verify' => $this->config['ca_file'] ?? true]);
+    }
+
+    private function rows(string $path, array $query): array
+    {
+        $response = $this->client()->get($path, $query);
+        $rows = $response->json();
+        if (! $response->successful() || ! is_array($rows) || ! array_is_list($rows)) {
+            throw new RuntimeException('router_read_failed');
+        }
+
+        return $rows;
+    }
+
+    public function apply(object $intent, string $password, string $profile, bool $disabled): void
+    {
+        $profiles = $this->rows('/ppp/profile', ['name' => $profile, '.proplist' => 'name']);
+        if (count($profiles) !== 1 || ($profiles[0]['name'] ?? null) !== $profile) {
+            throw new RuntimeException('profile_not_found');
+        }
+        $rows = $this->secrets($intent);
+        $tag = 'madn:'.$intent->id.':v'.$intent->version;
+        $fields = ['name' => $intent->pppoe_username, 'password' => $password, 'profile' => $profile,
+            'service' => 'pppoe', 'remote-address' => $intent->ip_address, 'disabled' => $disabled ? 'true' : 'false', 'comment' => $tag];
+        if (count($rows) > 1) {
+            throw new RuntimeException('duplicate_router_identity');
+        }
+        if ($rows) {
+            $old = $rows[0];
+            $owned = preg_match('/^madn:'.preg_quote($intent->id, '/').':v([0-9]+)$/D', $old['comment'] ?? '', $matches);
+            if (! $owned || (int) $matches[1] > $intent->version || ! preg_match('/^\*[0-9A-Fa-f]+$/D', $old['.id'] ?? '')) {
+                throw new RuntimeException('unmanaged_or_newer_router_identity');
+            }
+            $response = $this->client()->patch('/ppp/secret/'.$old['.id'], $fields);
+        } else {
+            $response = $this->client()->put('/ppp/secret', $fields);
+        }
+        if (! $response->successful()) {
+            throw new RuntimeException('router_write_failed');
+        }
+        $actual = $this->secrets($intent);
+        if (count($actual) !== 1) {
+            throw new RuntimeException('router_readback_failed');
+        }
+        foreach ($fields as $key => $value) {
+            if (($actual[0][$key] ?? null) !== $value) {
+                throw new RuntimeException('router_readback_mismatch');
+            }
+        }
+    }
+
+    private function secrets(object $intent): array
+    {
+        return $this->rows('/ppp/secret', ['name' => $intent->pppoe_username,
+            '.proplist' => '.id,name,password,profile,service,remote-address,disabled,comment']);
+    }
+
+    public function online(object $intent): bool
+    {
+        $rows = $this->rows('/ppp/active', ['name' => $intent->pppoe_username, '.proplist' => '.id,name,address,service']);
+
+        return count($rows) === 1 && ($rows[0]['name'] ?? null) === $intent->pppoe_username
+            && ($rows[0]['address'] ?? null) === $intent->ip_address && ($rows[0]['service'] ?? null) === 'pppoe';
+    }
+
+    public function disconnect(object $intent): void
+    {
+        $rows = $this->rows('/ppp/active', ['name' => $intent->pppoe_username, '.proplist' => '.id,name,address,service']);
+        foreach ($rows as $row) {
+            if (($row['name'] ?? null) !== $intent->pppoe_username || ($row['service'] ?? null) !== 'pppoe'
+                || ! preg_match('/^\*[0-9A-Fa-f]+$/D', $row['.id'] ?? '')) {
+                throw new RuntimeException('unexpected_session');
+            }
+            if (! $this->client()->delete('/ppp/active/'.$row['.id'])->successful()) {
+                throw new RuntimeException('disconnect_failed');
+            }
+        }
+    }
+}

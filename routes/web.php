@@ -10,6 +10,7 @@ use App\Http\Controllers\InstallationOrderController;
 use App\Http\Controllers\NetworkPlanController;
 use App\Http\Controllers\OrganizationController;
 use App\Http\Controllers\PaymentExceptionController;
+use App\Http\Controllers\ProvisioningController;
 use App\Http\Controllers\ProvisioningPreviewController;
 use App\Http\Controllers\SubscriptionController;
 use App\Http\Controllers\TriPayController;
@@ -91,6 +92,9 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::get('/network/{resource}', [NetworkPlanController::class, 'index'])->whereIn('resource', ['domains', 'nas', 'pools', 'mappings', 'intents', 'outbox', 'exclusions']);
             Route::post('/network/{resource}', [NetworkPlanController::class, 'create'])->whereIn('resource', ['domains', 'nas', 'pools', 'mappings', 'exclusions']);
             Route::post('/subscriptions/{subscription}/network-intent', [NetworkPlanController::class, 'prepare'])->whereUuid('subscription');
+            Route::post('/network/intents/{intent}/queue', [ProvisioningController::class, 'queue'])->whereUuid('intent');
+            Route::post('/network/intents/{intent}/credentials', [ProvisioningController::class, 'credentials'])->whereUuid('intent')->middleware('throttle:5,1');
+            Route::post('/network/intents/{intent}/confirm-installation', [ProvisioningController::class, 'confirm'])->whereUuid('intent');
             Route::get('/network/intents/{intent}/manifest', [ProvisioningPreviewController::class, 'show'])->whereUuid('intent');
             Route::post('/network/intents/{intent}/reconcile-preview', [ProvisioningPreviewController::class, 'compare'])->whereUuid('intent');
             Route::get('/network/migration-batches', [NetworkPlanController::class, 'batches']);

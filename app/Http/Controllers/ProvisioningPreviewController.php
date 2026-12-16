@@ -73,14 +73,18 @@ final class ProvisioningPreviewController
 
         $common = [
             'version' => $row->version, 'username' => $row->pppoe_username,
-            'ip_address' => $row->ip_address, 'disabled' => true,
+            'ip_address' => $row->ip_address, 'disabled' => $row->desired_state === 'disabled',
         ];
+
+        $config = config('network.targets')[$row->nas_id] ?? [];
+        $localProfile = $row->desired_state === 'restricted' ? ($config['restricted_local_profile'] ?? '') : $row->local_profile;
+        $radiusGroup = $row->desired_state === 'restricted' ? ($config['restricted_radius_group'] ?? '') : $row->radius_group;
 
         return [
             'intent_id' => $row->id, 'nas_id' => $row->nas_id, 'auth_authority' => $row->auth_authority,
             'plan_only' => true, 'targets' => [
-                ['target' => 'mikrotik_local', ...$common, 'profile' => $row->local_profile],
-                ['target' => 'radius', ...$common, 'profile' => $row->radius_group],
+                ['target' => 'mikrotik_local', ...$common, 'profile' => $localProfile, 'disabled' => $common['disabled'] || $row->auth_authority !== 'local'],
+                ['target' => 'radius', ...$common, 'profile' => $radiusGroup, 'disabled' => $common['disabled'] || $row->auth_authority !== 'radius'],
             ],
         ];
     }

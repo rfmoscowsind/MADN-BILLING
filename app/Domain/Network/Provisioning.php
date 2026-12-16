@@ -1,0 +1,135 @@
+<?php
+
+namespace App\Domain\Network;
+
+use App\Domain\Identity\Audit;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use RuntimeException;
+use Throwable;
+
+final class Provisioning
+{
+    public static function router(int $organization, string $nas): RouterOs
+    {
+        $config = config('network.targets')[$nas] ?? null;
+        if (! config('network.enabled') || (int) config('network.organization_id') !== $organization || ! is_array($config)) {
+            throw new RuntimeException('adapter_not_configured');
+        }
+
+        return new RouterOs($config);
+    }
+
+    public static function queue(object $intent): void
+    {
+        foreach (['mikrotik_local', 'radius'] as $target) {
+            DB::table('provisioning_outbox')->insert([
+                'id' => (string) Str::uuid(), 'organization_id' => $intent->organization_id, 'intent_id' => $intent->id,
+                'version' => $intent->version, 'target' => $target, 'status' => 'pending', 'reason' => 'queued',
+                'available_at' => now(), 'created_at' => now(),
+            ]);
+        }
+    }
+
+    public function sync(int $organization, int $limit = 20): array
+    {
+        if (! config('network.enabled') || (int) config('network.organization_id') !== $organization) {
+            throw new RuntimeException('provisioning_disabled');
+        }
+        $ids = DB::table('provisioning_outbox')->where('organization_id', $organization)
+            ->whereIn('status', ['pending', 'failed'])->where('available_at', '<=', now())
+            ->distinct()->limit($limit)->pluck('intent_id');
+        $counts = ['applied' => 0, 'failed' => 0, 'activated' => 0];
+        foreach ($ids as $id) {
+            $version = null;
+            try {
+                // shortcut: serialize bounded network I/O per org; replace with per-intent fenced leases before scale rollout.
+                DB::transaction(function () use ($organization, $id, &$version, &$counts): void {
+                    DB::table('organizations')->where('id', $organization)->lockForUpdate()->first();
+                    $intent = DB::table('network_intents')->where('organization_id', $organization)->where('id', $id)->lockForUpdate()->first();
+                    if (! $intent) {
+                        return;
+                    }
+                    $version = $intent->version;
+                    $jobs = DB::table('provisioning_outbox')->where('organization_id', $organization)->where('intent_id', $id);
+                    (clone $jobs)->where('version', '<', $version)->whereIn('status', ['pending', 'failed'])->update(['status' => 'superseded', 'reason' => 'newer_version']);
+                    $current = (clone $jobs)->where('version', $version);
+                    if (! (clone $current)->whereIn('status', ['pending', 'failed'])->where('available_at', '<=', now())->exists()) {
+                        return;
+                    }
+                    $router = self::router($organization, $intent->nas_id);
+                    $ciphertext = DB::table('network_credentials')->where('organization_id', $organization)->where('intent_id', $id)->value('ciphertext');
+                    if (! $ciphertext) {
+                        throw new RuntimeException('missing_network_credential');
+                    }
+                    $password = Crypt::decryptString($ciphertext);
+                    $mapping = DB::table('network_profile_mappings')->where('organization_id', $organization)->where('id', $intent->mapping_id)->first();
+                    $config = config('network.targets')[$intent->nas_id];
+                    $restricted = $intent->desired_state === 'restricted';
+                    $localProfile = $restricted ? ($config['restricted_local_profile'] ?? null) : $mapping->local_profile;
+                    $radiusGroup = $restricted ? ($config['restricted_radius_group'] ?? null) : $mapping->radius_group;
+                    if (! $localProfile || ! $radiusGroup) {
+                        throw new RuntimeException('missing_restricted_profile');
+                    }
+                    $localDisabled = $intent->desired_state === 'disabled' || $intent->auth_authority !== 'local';
+                    $radiusDisabled = $intent->desired_state === 'disabled' || $intent->auth_authority !== 'radius';
+                    $radius = new RadiusProjection;
+                    // Always deny the non-authoritative authenticator first; never enable both.
+                    if ($intent->auth_authority === 'local') {
+                        $radius->apply($intent, $password, $radiusGroup, $radiusDisabled);
+                        $router->apply($intent, $password, $localProfile, $localDisabled);
+                    } else {
+                        $router->apply($intent, $password, $localProfile, $localDisabled);
+                        $radius->apply($intent, $password, $radiusGroup, $radiusDisabled);
+                    }
+                    if ($intent->applied_version > 0 && in_array($intent->applied_state, ['enabled', 'restricted'], true)
+                        && $intent->applied_state !== $intent->desired_state) {
+                        $router->disconnect($intent);
+                    }
+                    (clone $current)->update(['status' => 'applied', 'reason' => 'readback_verified', 'applied_at' => now(), 'attempts' => DB::raw('attempts + 1')]);
+                    DB::table('network_intents')->where('organization_id', $organization)->where('id', $id)
+                        ->update(['applied_version' => $version, 'applied_state' => $intent->desired_state, 'applied_at' => now()]);
+                    Audit::record('network.projection_applied', null, $organization, $id, ['version' => $version]);
+                    $counts['applied']++;
+                });
+            } catch (Throwable) {
+                // Avoid leaking HTTP credentials or SQL bindings into the outbox or logs.
+                if ($version !== null) {
+                    DB::table('provisioning_outbox')->where('organization_id', $organization)->where('intent_id', $id)
+                        ->where('version', $version)->whereIn('status', ['pending', 'failed'])
+                        ->update(['status' => 'failed', 'reason' => 'adapter_or_readback_failed', 'attempts' => DB::raw('attempts + 1'), 'available_at' => now()->addMinutes(2)]);
+                }
+                $counts['failed']++;
+            }
+        }
+        $pending = DB::table('network_intents')->where('organization_id', $organization)->where('desired_state', 'enabled')
+            ->whereColumn('applied_version', 'version')->whereNull('activation_verified_at')->whereNotNull('installation_confirmed_at')
+            ->orderBy('created_at')->limit($limit)->pluck('id');
+        foreach ($pending as $id) {
+            try {
+                DB::transaction(function () use ($organization, $id, &$counts): void {
+                    DB::table('organizations')->where('id', $organization)->lockForUpdate()->first();
+                    $intent = DB::table('network_intents')->where('organization_id', $organization)->where('id', $id)->lockForUpdate()->first();
+                    if (! $intent || $intent->activation_verified_at || $intent->desired_state !== 'enabled' || $intent->applied_version !== $intent->version
+                        || ! $intent->installation_confirmed_at || ! self::router($organization, $intent->nas_id)->online($intent)) {
+                        return;
+                    }
+                    $sub = DB::table('subscriptions')->where('organization_id', $organization)->where('id', $intent->subscription_id)->lockForUpdate()->first();
+                    if (! $sub || $sub->status !== 'pending_installation') {
+                        return;
+                    }
+                    DB::table('subscriptions')->where('organization_id', $organization)->where('id', $sub->id)
+                        ->update(['status' => 'active', 'activation_intent_id' => $id, 'activated_at' => now(), 'updated_at' => now()]);
+                    DB::table('network_intents')->where('organization_id', $organization)->where('id', $id)->update(['activation_verified_at' => now()]);
+                    Audit::record('subscription.activation_verified', null, $organization, $sub->id, ['intent_id' => $id]);
+                    $counts['activated']++;
+                });
+            } catch (Throwable) {
+                $counts['failed']++;
+            }
+        }
+
+        return $counts;
+    }
+}
