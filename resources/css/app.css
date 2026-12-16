@@ -88,3 +88,5 @@ select:focus-visible, summary:focus-visible { outline: 3px solid #558b7e; outlin
 .admin-editor button[aria-pressed="true"] { background: #174c42; color: #fff; }
 
 .finance-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); gap: 12px; margin: 14px 0; } .finance-totals div { border-bottom: 1px solid #dce2de; padding-bottom: 8px; } .finance-totals dt { font-size: 13px; color: #52635b; } .finance-totals dd { margin: 4px 0 0; font-weight: 600; }
+
+.manifest-json { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; background: #f7f8f7; padding: 10px; }

@@ -179,6 +179,7 @@ final class NetworkPlanController
     public function migrationPreview(Request $request, int $organization): JsonResponse
     {
         Access::requirePermission($request->user(), $organization, 'network.read');
+
         return response()->json(['data' => $this->classify($organization, $this->observationInput($request))]);
     }
 
@@ -272,6 +273,7 @@ final class NetworkPlanController
             'observations.*.ip_address' => ['required', 'ipv4'],
             'observations.*.observed_at' => ['required', 'date_format:Y-m-d\TH:i:sP'],
         ]);
+
         return $input['observations'];
     }
 

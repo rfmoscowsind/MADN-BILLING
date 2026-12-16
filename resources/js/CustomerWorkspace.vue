@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { request } from './api';
 import SubscriptionWorkspace from './SubscriptionWorkspace.vue';
+import BillingPolicyPanel from './BillingPolicyPanel.vue';
 
 type Segment = 'residential' | 'business';
 type Customer = { id: string; name: string; segment: Segment; phone: string | null; email: string | null; version: number };
@@ -191,7 +192,7 @@ onMounted(() => void load());
         </div>
         <section v-if="selected" class="admin-section" aria-labelledby="customer-locations-heading">
             <div class="admin-heading">
-                <div><h3 id="customer-locations-heading">Lokasi pemasangan</h3><p>{{ selected.name }} · {{ locationTotal }} lokasi</p></div>
+                <div><h3 id="customer-locations-heading">Lokasi pemasangan</h3><p>{{ selected.name }} · {{ locationTotal }} lokasi</p><p class="account-id">{{ selected.id }}</p></div>
                 <div class="record-actions">
                     <button v-if="canManage" type="button" :disabled="busy" @click="openLocation()">Tambah lokasi</button>
                     <button type="button" class="secondary-button" :disabled="busy" @click="clearDetail">Tutup</button>
@@ -221,6 +222,7 @@ onMounted(() => void load());
                 <span>{{ locationPage }} / {{ locationLast }}</span>
                 <button class="secondary-button" type="button" :disabled="busy || locationPage >= locationLast" @click="locationForm = false; loadLocations(selected, locationPage + 1)">Berikutnya</button>
             </div>
+            <BillingPolicyPanel v-if="organization.permissions.includes('billing.read')" :key="selected.id" :organization="organization" :customer-id="selected.id" :disabled="busy" />
             <div v-if="serviceLocation && organization.permissions.includes('subscriptions.read')" class="admin-section">
                 <div class="admin-heading"><h3>{{ serviceLocation.label }}</h3><button type="button" class="secondary-button" :disabled="busy" @click="serviceLocation = null">Tutup layanan</button></div>
                 <SubscriptionWorkspace :key="serviceLocation.id" :organization="organization" :customer="selected.id" :location="serviceLocation.id" :disabled="busy" />
