@@ -95,18 +95,22 @@ final class ServiceHolds
             $terms = DB::table('subscriptions as s')->join('product_revisions as r', function ($join): void {
                 $join->on('r.organization_id', '=', 's.organization_id')->on('r.product_id', '=', 's.product_id')->on('r.revision', '=', 's.product_revision');
             })->where('s.organization_id', $organization)->where('s.id', $subscription)->value('r.billing_mode');
-            if ($terms === 'prepaid') {
-                $invoices = DB::table('invoices')->where('organization_id', $organization)->where('subscription_id', $subscription)
+            if ($terms === 'prepaid' || $terms === 'postpaid') {
+                $query = DB::table('invoices')->where('organization_id', $organization)->where('subscription_id', $subscription)
                     ->where('kind', 'recurring')->where('period_end', '>', $today->toDateString())->where('net_idr', '>', 0)
                     ->whereExists(function ($query) use ($today): void {
                         $query->selectRaw('1')->from('billing_cycles')->whereColumn('billing_cycles.organization_id', 'invoices.organization_id')
                             ->whereColumn('billing_cycles.invoice_id', 'invoices.id')
                             ->where(fn ($q) => $q->whereNull('cutoff_on')->orWhere('cutoff_on', '>', $today->toDateString()));
-                    })->get();
-                foreach ($invoices as $invoice) {
+                    });
+                if ($terms === 'postpaid') {
+                    $query->where('issuance_basis', 'postpaid_lead');
+                }
+                $reason = $terms === 'prepaid' ? 'prepaid_period_interrupted' : 'postpaid_period_interrupted';
+                foreach ($query->get() as $invoice) {
                     DB::table('billing_review_items')->insertOrIgnore([
                         'id' => (string) Str::uuid(), 'organization_id' => $organization, 'subscription_id' => $subscription,
-                        'invoice_id' => $invoice->id, 'reason' => 'prepaid_period_interrupted', 'created_at' => now(),
+                        'invoice_id' => $invoice->id, 'reason' => $reason, 'created_at' => now(),
                     ]);
                 }
             }

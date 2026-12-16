@@ -147,6 +147,42 @@ final class BillingPolicyRefundTest extends TestCase
         $this->assertDatabaseCount('payment_refunds', 0);
     }
 
+    public function test_postpaid_issuance_policy_permission_default_audit_and_customer_effective(): void
+    {
+        $owner = $this->user('+6286200000607');
+        $clerk = $this->user('+6286200000608');
+        $org = $this->organization($owner);
+        $this->signIn($owner);
+        $base = "/api/v1/organizations/$org";
+        [$customer] = $this->locationFixture($base);
+        $role = $this->postJson("$base/roles", ['name' => 'Policy reader', 'permissions' => ['billing.read']])->assertCreated()->json('data.id');
+        $this->postJson("$base/members", ['user_id' => $clerk->id, 'role_ids' => [$role]])->assertCreated();
+        $policy = ['anchor_day' => 10, 'lead_days' => 7, 'grace_days' => 3, 'rounding' => 'half_up',
+            'resume_mode' => 'fixed_prorata', 'expected_version' => 0];
+        $this->signIn($clerk);
+        $this->putJson("$base/settings/billing", [...$policy, 'postpaid_issuance' => 'lead'])->assertForbidden();
+        $this->signIn($owner);
+        $this->putJson("$base/settings/billing", $policy)->assertOk()
+            ->assertJsonPath('data.postpaid_issuance', 'earned')->assertJsonPath('data.version', 1);
+        $this->putJson("$base/settings/billing", [...$policy, 'postpaid_issuance' => 'advance', 'expected_version' => 1])->assertUnprocessable();
+        $this->putJson("$base/settings/billing", [...$policy, 'postpaid_issuance' => 'lead', 'expected_version' => 1])->assertOk()
+            ->assertJsonPath('data.postpaid_issuance', 'lead')->assertJsonPath('data.version', 2);
+        $events = DB::table('audit_events')->where('organization_id', $org)->where('event', 'billing.policy_updated')->get();
+        $this->assertTrue($events->contains(function ($event): bool {
+            $details = json_decode($event->details, true, 512, JSON_THROW_ON_ERROR);
+
+            return ($details['settings']['postpaid_issuance'] ?? null) === 'lead';
+        }));
+        $this->getJson("$base/customers/$customer/billing-policy")->assertOk()
+            ->assertJsonPath('data.effective.postpaid_issuance', 'lead');
+        $this->putJson("$base/customers/$customer/billing-policy", [
+            'anchor_day' => 20, 'resume_mode' => 'rolling', 'expected_version' => 0,
+        ])->assertOk();
+        $this->getJson("$base/customers/$customer/billing-policy")->assertOk()
+            ->assertJsonPath('data.effective.postpaid_issuance', 'lead')->assertJsonPath('data.effective.anchor_day', 20);
+        $this->assertDatabaseCount('invoices', 0);
+    }
+
     private function invoiceFixture(string $base, string $sub): string
     {
         $order = $this->postJson("$base/subscriptions/$sub/installation-order", [

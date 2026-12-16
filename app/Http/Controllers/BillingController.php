@@ -54,6 +54,7 @@ final class BillingController
             'subscription_id' => $sub->id, 'product_revision' => $sub->product_revision,
             'policy_version' => $policy->version, 'override_version' => $policy->override_version,
             'configured_resume_mode' => $policy->override_resume ?? $policy->resume_mode,
+            'configured_postpaid_issuance' => $policy->postpaid_issuance,
             'resume_policy_applied' => false, 'hypothetical_activation' => true,
         ]]);
     }

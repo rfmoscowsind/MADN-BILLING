@@ -2,13 +2,13 @@
 import { computed, ref } from 'vue';
 import { request } from './api';
 import { rupiah } from './catalog';
-type Preview = { period_start: string; period_end_exclusive: string; issue_on: string; due_on: string; isolation_eligible_on: string; chargeable_days: number; period_days: number; total_idr: number; discount_idr: number; configured_resume_mode: string; product_revision: number };
+type Preview = { period_start: string; period_end_exclusive: string; issue_on: string; due_on: string; isolation_eligible_on: string; chargeable_days: number; period_days: number; total_idr: number; discount_idr: number; configured_resume_mode: string; configured_postpaid_issuance: string; product_revision: number };
 const props = defineProps<{ organizationId: number; subscriptionId: string; disabled: boolean }>();
-type Forecast = { status: 'not_applicable' | 'not_due' | 'blocked' | 'awaiting_finalization' | 'available'; forecast: { as_of: string; forecast_on: string; period_start: string; period_end_exclusive: string; final_invoice_not_before: string; estimated_chargeable_days: number; period_days: number; estimated_discount_idr: number; estimated_total_idr: number; payable: false } | null };
+type Forecast = { status: 'not_applicable' | 'not_due' | 'blocked' | 'awaiting_finalization' | 'available' | 'lead_issuance'; forecast: { as_of: string; forecast_on: string; period_start: string; period_end_exclusive: string; final_invoice_not_before: string; estimated_chargeable_days: number; period_days: number; estimated_discount_idr: number; estimated_total_idr: number; payable: false } | null };
 const forecast = ref<Forecast | null>(null);
 const forecastBusy = ref(false);
 const forecastError = ref('');
-const forecastMessages = { not_applicable: 'Estimasi hanya untuk layanan postpaid aktif.', not_due: 'Belum masuk jendela estimasi sebelum jatuh tempo.', blocked: 'Estimasi ditahan: layanan, isolir atau rekonsiliasi belum stabil.', awaiting_finalization: 'Periode selesai, menunggu penerbitan invoice final.', available: 'Estimasi tersedia.' };
+const forecastMessages = { not_applicable: 'Estimasi hanya untuk layanan postpaid aktif.', not_due: 'Belum masuk jendela estimasi sebelum jatuh tempo.', blocked: 'Estimasi ditahan: layanan, isolir atau rekonsiliasi belum stabil.', awaiting_finalization: 'Periode selesai, menunggu penerbitan invoice final.', available: 'Estimasi tersedia.', lead_issuance: 'Mode tagihan awal H-7 aktif: scheduler menerbitkan invoice payable, bukan estimasi.' };
 async function loadForecast() {
     forecastBusy.value = true; forecast.value = null; forecastError.value = '';
     try { forecast.value = await request<Forecast>('/organizations/' + props.organizationId + '/subscriptions/' + props.subscriptionId + '/postpaid-forecast', 'GET'); }
@@ -71,6 +71,6 @@ async function preview() {
             <div><dt>Diskon</dt><dd>{{ rupiah(result.discount_idr) }}</dd></div>
             <div><dt>Total simulasi</dt><dd>{{ rupiah(result.total_idr) }}</dd></div>
         </dl>
-        <p v-if="result">Revisi {{ result.product_revision }}. Mode reaktivasi {{ result.configured_resume_mode }} tersimpan, belum diterapkan ke perhitungan ini. Tidak ada invoice yang dibuat.</p>
+        <p v-if="result">Revisi {{ result.product_revision }}. Mode reaktivasi {{ result.configured_resume_mode }} tersimpan, belum diterapkan ke perhitungan ini. Postpaid: {{ result.configured_postpaid_issuance === 'lead' ? 'invoice payable H-7' : 'invoice akhir periode' }}. Tidak ada invoice yang dibuat.</p>
     </section>
 </template>

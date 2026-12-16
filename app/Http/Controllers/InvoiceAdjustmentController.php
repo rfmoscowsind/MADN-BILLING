@@ -67,13 +67,13 @@ final class InvoiceAdjustmentController
                 abort_unless($allocated && $returned + $amount <= $allocated, 409);
             } else {
                 abort_if($reference !== null || $returnedOn !== null, 422);
-                if ($preview['kind'] === 'credit') {
-                    // Do not change the payable amount under a still-live provider payment code.
-                    abort_if(DB::table('tripay_checkout_items as i')->join('tripay_checkouts as c', function ($join): void {
-                        $join->on('i.organization_id', '=', 'c.organization_id')->on('i.checkout_id', '=', 'c.id');
-                    })->where('i.organization_id', $organization)->where('i.invoice_id', $invoice->id)
-                        ->whereIn('c.status', ['creating', 'unpaid', 'review_required'])->exists(), 409, 'Reconcile active VA first.');
-                }
+            }
+            if ($preview['kind'] !== 'no_change') {
+                // Do not change the payable or refunded amount under a still-live or ambiguous provider payment code.
+                abort_if(DB::table('tripay_checkout_items as i')->join('tripay_checkouts as c', function ($join): void {
+                    $join->on('i.organization_id', '=', 'c.organization_id')->on('i.checkout_id', '=', 'c.id');
+                })->where('i.organization_id', $organization)->where('i.invoice_id', $invoice->id)
+                    ->whereIn('c.status', ['creating', 'unpaid', 'review_required'])->exists(), 409, 'Reconcile active VA first.');
             }
             $id = (string) Str::uuid();
             DB::table('invoice_adjustments')->insert([
@@ -93,6 +93,7 @@ final class InvoiceAdjustmentController
             ServiceHolds::releaseFinancialIfSettled($organization, $sub);
             Audit::record('invoice.correction_recorded', $request->user()->id, $organization, $id, [
                 'invoice_id' => $invoice->id, 'kind' => $preview['kind'], 'amount_idr' => $amount,
+                'issuance_basis' => $invoice->issuance_basis,
             ]);
 
             return [$this->adjustment($organization, $id), true];

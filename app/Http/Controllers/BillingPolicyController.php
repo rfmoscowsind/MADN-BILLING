@@ -28,6 +28,7 @@ final class BillingPolicyController
             'grace_days' => ['required', 'integer', 'min:0', 'max:30'],
             'rounding' => ['required', Rule::in(['floor', 'half_up'])],
             'resume_mode' => ['required', Rule::in(['fixed_prorata', 'fixed_free'])],
+            'postpaid_issuance' => ['sometimes', Rule::in(['earned', 'lead'])],
             'expected_version' => ['required', 'integer', 'min:0', 'max:2147483646'],
         ]);
         $row = $this->persist($request, $organization, null, $input);
@@ -50,6 +51,7 @@ final class BillingPolicyController
                 'anchor_day' => $override?->anchor_day ?? $global->anchor_day,
                 'resume_mode' => $override?->resume_mode ?? $global->resume_mode,
                 'lead_days' => $global->lead_days, 'grace_days' => $global->grace_days, 'rounding' => $global->rounding,
+                'postpaid_issuance' => $global->postpaid_issuance,
             ] : null,
         ]]);
     }
@@ -98,7 +100,7 @@ final class BillingPolicyController
                 'settings' => $input,
             ]);
 
-            return $query->first();
+            return DB::table($table)->where($keys)->first();
         });
     }
 }

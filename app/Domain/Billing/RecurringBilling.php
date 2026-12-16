@@ -35,6 +35,7 @@ final class RecurringBilling
             'organization_id' => $organization, 'subscription_id' => $subscription->id,
             'anchor_day' => $anchor, 'lead_days' => $policy->lead_days, 'grace_days' => $policy->grace_days,
             'rounding' => $policy->rounding, 'resume_mode' => $policy->override_resume ?? $policy->resume_mode,
+            'postpaid_issuance' => $policy->postpaid_issuance,
             'first_period' => $intent->first_period, 'activated_on' => $date->toDateString(),
             'next_cycle_month' => $month->toDateString(), 'created_at' => now(), 'updated_at' => now(),
         ]);
@@ -86,6 +87,9 @@ final class RecurringBilling
             $empty = fn (string $status) => ['status' => $status, 'forecast' => null];
             if ($sub->status !== 'active' || $terms?->billing_mode !== 'postpaid' || ! $account || ! $sub->activation_intent_id) {
                 return $empty('not_applicable');
+            }
+            if (($account->postpaid_issuance ?? 'earned') === 'lead') {
+                return ['status' => 'lead_issuance', 'forecast' => null];
             }
             $today = CarbonImmutable::now('Asia/Jakarta')->startOfDay();
             $month = CarbonImmutable::parse($account->next_cycle_month, 'Asia/Jakarta');
@@ -189,12 +193,17 @@ final class RecurringBilling
                     }
                     // Complete an old calendar's final stub at rollover, but only charge eligible historical days.
                     $cutoff = $rollover && $end->toDateString() > $rollover->restored_on ? $rollover->restored_on : null;
-                    // Postpaid invoices use completed periods, avoiding forecasts of future chargeable days.
-                    $issue = $terms->billing_mode === 'prepaid' ? $due->subDays($account->lead_days) : $due;
+                    // Postpaid defaults to earned-period issuance; explicit lead mode issues a payable H-lead advance invoice.
+                    $postpaidLead = $terms->billing_mode === 'postpaid' && ($account->postpaid_issuance ?? 'earned') === 'lead';
+                    $issue = $terms->billing_mode === 'postpaid' && ! $postpaidLead ? $due : $due->subDays($account->lead_days);
+                    $issuanceBasis = $postpaidLead ? 'postpaid_lead' : 'standard';
                     if ($today->lt($issue) && $cutoff === null) {
                         break;
                     }
                     [$calculation, $discount] = self::calculateCycle($organization, $id, $account, $terms, $month, $start, $end, $cutoff);
+                    $calculation['issuance_basis'] = $issuanceBasis;
+                    $calculation['lead_issued'] = $postpaidLead;
+                    $calculation['unearned_days_at_issuance'] = $postpaidLead && $due->gt($today) ? (int) $today->diffInDays($due) : 0;
                     $discounts = DB::table('billing_discounts')->where('organization_id', $organization)->where('subscription_id', $id);
                     if ($discount && $calculation['discount_idr'] > 0) {
                         $used = $discount->cycles_used + 1;
@@ -217,11 +226,11 @@ final class RecurringBilling
                             'id' => $invoice, 'organization_id' => $organization, 'subscription_id' => $id,
                             'kind' => 'recurring', 'issued_on' => $today->toDateString(), 'due_on' => $payDue->toDateString(),
                             'period_start' => $start->toDateString(), 'period_end' => $end->toDateString(),
-                            'schedule_revision' => $account->schedule_revision,
+                            'schedule_revision' => $account->schedule_revision, 'issuance_basis' => $issuanceBasis,
                             'isolation_eligible_on' => $payDue->addDays($account->grace_days + 1)->toDateString(),
                             'amount_idr' => $amount, 'created_at' => now(), 'updated_at' => now(),
                         ]);
-                        Audit::record('invoice.recurring_issued', null, $organization, $invoice, ['amount_idr' => $amount]);
+                        Audit::record('invoice.recurring_issued', null, $organization, $invoice, ['amount_idr' => $amount, 'issuance_basis' => $issuanceBasis]);
                         $counts['issued']++;
                     } else {
                         $counts['zero_cycles']++;

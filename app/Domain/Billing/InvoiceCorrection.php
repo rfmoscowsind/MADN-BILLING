@@ -47,11 +47,13 @@ final class InvoiceCorrection
         $new = BillingCalendar::preview($inputs);
         abort_unless($new['period_start'] === $cycle->period_start && $new['period_end_exclusive'] === $cycle->period_end
             && $new['total_idr'] <= $invoice->net_idr, 409, 'Correction would increase an issued amount.');
+        $new['issuance_basis'] = $invoice->issuance_basis;
         $delta = $invoice->net_idr - $new['total_idr'];
 
         return [
             'invoice_id' => $invoice->id, 'original_idr' => $invoice->amount_idr, 'credited_idr' => $invoice->credited_idr,
             'current_net_idr' => $invoice->net_idr, 'corrected_idr' => $new['total_idr'], 'delta_idr' => $delta,
+            'issuance_basis' => $invoice->issuance_basis,
             'kind' => $delta === 0 ? 'no_change' : ($invoice->paid_at ? 'refund' : 'credit'),
             'calculation' => $new,
         ];

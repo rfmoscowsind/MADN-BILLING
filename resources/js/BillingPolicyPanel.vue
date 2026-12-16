@@ -2,7 +2,8 @@
 import { computed, onMounted, ref } from 'vue';
 import { request } from './api';
 type Resume = 'fixed_prorata' | 'fixed_free' | 'rolling';
-type Policy = { anchor_day: number; lead_days: number; grace_days: number; rounding: 'floor' | 'half_up'; resume_mode: Resume; version: number };
+type PostpaidIssuance = 'earned' | 'lead';
+type Policy = { anchor_day: number; lead_days: number; grace_days: number; rounding: 'floor' | 'half_up'; resume_mode: Resume; postpaid_issuance: PostpaidIssuance; version: number };
 type Override = { anchor_day: number | null; resume_mode: Resume | null; version: number };
 const props = defineProps<{ organization: { id: number; permissions: string[] }; customerId?: string; disabled: boolean }>();
 const path = '/organizations/' + props.organization.id + (props.customerId ? '/customers/' + props.customerId + '/billing-policy' : '/settings/billing');
@@ -12,6 +13,7 @@ const lead = ref(7);
 const grace = ref(3);
 const rounding = ref<Policy['rounding'] | ''>('');
 const resume = ref<Resume | ''>('');
+const postpaid = ref<PostpaidIssuance>('earned');
 const effective = ref<Policy | null>(null);
 const global = ref<Policy | null>(null);
 const version = ref(0);
@@ -36,6 +38,7 @@ async function load() {
             anchor.value = result?.anchor_day ?? '';
             lead.value = result?.lead_days ?? 7; grace.value = result?.grace_days ?? 3;
             rounding.value = result?.rounding ?? ''; resume.value = result?.resume_mode ?? '';
+            postpaid.value = result?.postpaid_issuance ?? 'earned';
             version.value = result?.version ?? 0;
         }
         loaded.value = true;
@@ -48,7 +51,7 @@ async function save() {
     try {
         const body = props.customerId
             ? { anchor_day: anchor.value === '' ? null : anchor.value, resume_mode: resume.value || null, expected_version: version.value }
-            : { anchor_day: anchor.value, lead_days: lead.value, grace_days: grace.value, rounding: rounding.value, resume_mode: resume.value, expected_version: version.value };
+            : { anchor_day: anchor.value, lead_days: lead.value, grace_days: grace.value, rounding: rounding.value, resume_mode: resume.value, postpaid_issuance: postpaid.value, expected_version: version.value };
         await request(path, 'PUT', body);
         await load();
         notice.value = 'Pengaturan tersimpan.';
@@ -64,13 +67,15 @@ onMounted(() => void load());
         <p v-if="error" role="alert" class="form-error">{{ error }}</p><p v-if="notice" role="status" class="form-notice">{{ notice }}</p>
         <p v-if="loading" aria-live="polite">Memuat pengaturan…</p>
         <template v-if="loaded">
-            <p v-if="effective">Berlaku: tanggal {{ effective.anchor_day }} · H-{{ effective.lead_days }} · grace {{ effective.grace_days }} hari · {{ effective.rounding }} · {{ effective.resume_mode }}</p>
+            <p v-if="effective">Berlaku: tanggal {{ effective.anchor_day }} · H-{{ effective.lead_days }} · grace {{ effective.grace_days }} hari · {{ effective.rounding }} · {{ effective.resume_mode }} · postpaid {{ effective.postpaid_issuance === 'lead' ? 'invoice payable H-7' : 'invoice akhir periode' }}</p>
             <p v-else>Default organisasi belum ditentukan.</p>
             <form v-if="manage && (!customerId || global)" class="identity-form admin-editor" @submit.prevent="save">
                 <label>Tanggal jatuh tempo (1–31){{ customerId ? ' — kosong mengikuti default' : '' }}<input v-model.number="anchor" type="number" min="1" max="31" step="1" :required="!customerId" :disabled="busy"></label>
                 <template v-if="!customerId">
                     <div class="catalog-pair"><label>Terbit H- (hari)<input v-model.number="lead" type="number" min="0" max="30" required :disabled="busy"></label><label>Grace (hari)<input v-model.number="grace" type="number" min="0" max="30" required :disabled="busy"></label></div>
                     <label>Pembulatan<select v-model="rounding" required :disabled="busy"><option value="" disabled>Pilih kebijakan</option><option value="floor">Bulat ke bawah</option><option value="half_up">Ke rupiah terdekat</option></select></label>
+                    <label>Penerbitan invoice postpaid<select v-model="postpaid" required :disabled="busy"><option value="earned">Akhir periode (default)</option><option value="lead">H-7 invoice payable</option></select></label>
+                    <p>Mode H-7 hanya untuk postpaid dan disalin saat aktivasi; invoice awal ditandai postpaid_lead dan koreksi cuti/isolir wajib ditinjau.</p>
                 </template>
                 <label>Reaktivasi<select v-model="resume" :required="!customerId" :disabled="busy">
                     <option value="" :disabled="!customerId">{{ customerId ? 'Ikuti default' : 'Pilih kebijakan' }}</option>

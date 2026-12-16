@@ -12206,7 +12206,8 @@
                             "not_due",
                             "blocked",
                             "awaiting_finalization",
-                            "available"
+                            "available",
+                            "lead_issuance"
                           ]
                         },
                         "forecast": {
@@ -15455,6 +15456,13 @@
               "fixed_free"
             ]
           },
+          "postpaid_issuance": {
+            "type": "string",
+            "enum": [
+              "earned",
+              "lead"
+            ]
+          },
           "version": {
             "type": "integer",
             "minimum": 1
@@ -15508,6 +15516,13 @@
             "enum": [
               "fixed_prorata",
               "fixed_free"
+            ]
+          },
+          "postpaid_issuance": {
+            "type": "string",
+            "enum": [
+              "earned",
+              "lead"
             ]
           },
           "expected_version": {
@@ -15656,6 +15671,13 @@
               "fixed_prorata",
               "fixed_free",
               "rolling"
+            ]
+          },
+          "postpaid_issuance": {
+            "type": "string",
+            "enum": [
+              "earned",
+              "lead"
             ]
           }
         },
@@ -16361,6 +16383,13 @@
                   "fixed_prorata",
                   "fixed_free",
                   "rolling"
+                ]
+              },
+              "configured_postpaid_issuance": {
+                "type": "string",
+                "enum": [
+                  "earned",
+                  "lead"
                 ]
               },
               "resume_policy_applied": {
