@@ -17,6 +17,47 @@ final class BillingController
     public function preview(Request $request, int $organization): JsonResponse
     {
         Access::requirePermission($request->user(), $organization, 'billing.read');
+
+        return response()->json(['data' => BillingCalendar::preview($this->previewInput($request))]);
+    }
+
+    public function previewSubscription(Request $request, int $organization, string $subscription): JsonResponse
+    {
+        foreach (['billing.read', 'customers.read', 'subscriptions.read'] as $permission) {
+            Access::requirePermission($request->user(), $organization, $permission);
+        }
+        $sub = DB::table('subscriptions as s')
+            ->join('product_revisions as r', function ($join): void {
+                $join->on('r.organization_id', '=', 's.organization_id')->on('r.product_id', '=', 's.product_id')
+                    ->on('r.revision', '=', 's.product_revision');
+            })->where('s.organization_id', $organization)->where('s.id', $subscription)
+            ->first(['s.*', 'r.billing_mode', 'r.monthly_price_idr']);
+        abort_unless($sub, 404);
+        abort_if($sub->status === 'cancelled', 409);
+        $policy = DB::table('billing_policies as p')->leftJoin('customer_billing_overrides as o', function ($join) use ($sub): void {
+            $join->on('o.organization_id', '=', 'p.organization_id')->where('o.customer_id', $sub->customer_id);
+        })->where('p.organization_id', $organization)->first([
+            'p.*', 'o.anchor_day as override_anchor', 'o.resume_mode as override_resume', 'o.version as override_version',
+        ]);
+        abort_unless($policy, 409);
+        // Simulation only; the server pins terms and settings, not client-supplied prices.
+        $request->merge([
+            'anchor_day' => $policy->override_anchor ?? $policy->anchor_day,
+            'billing_mode' => $sub->billing_mode, 'monthly_price_idr' => $sub->monthly_price_idr,
+            'lead_days' => $policy->lead_days, 'grace_days' => $policy->grace_days, 'rounding' => $policy->rounding,
+        ]);
+
+        return response()->json(['data' => [
+            ...BillingCalendar::preview($this->previewInput($request)),
+            'subscription_id' => $sub->id, 'product_revision' => $sub->product_revision,
+            'policy_version' => $policy->version, 'override_version' => $policy->override_version,
+            'configured_resume_mode' => $policy->override_resume ?? $policy->resume_mode,
+            'resume_policy_applied' => false, 'hypothetical_activation' => true,
+        ]]);
+    }
+
+    private function previewInput(Request $request): array
+    {
         $input = $request->validate([
             'cycle_month' => ['required', 'date_format:Y-m', 'regex:/^20[0-9]{2}-(0[1-9]|1[0-2])$/D'],
             'anchor_day' => ['required', 'integer', 'min:1', 'max:31'],
@@ -42,7 +83,7 @@ final class BillingController
             throw ValidationException::withMessages(['discount_value' => 'Maximum 10000 basis points.']);
         }
 
-        return response()->json(['data' => BillingCalendar::preview($input)]);
+        return $input;
     }
 
     public function invoices(Request $request, int $organization): JsonResponse
@@ -195,26 +236,32 @@ final class BillingController
         Access::requirePermission($request->user(), $organization, 'billing.read');
         Access::requirePermission($request->user(), $organization, 'payments.read');
         $today = now('Asia/Jakarta')->toDateString();
-        $invoices = DB::table('invoices')->where('organization_id', $organization);
-        $open = (clone $invoices)->whereNull('paid_at');
-
-        $receipts = DB::table('payments')->where('organization_id', $organization);
-        $received = (int) (clone $receipts)->sum('amount_idr');
-        $unallocated = (int) (clone $receipts)->sum('unallocated_idr');
-        $refunded = (int) DB::table('payment_refunds')->where('organization_id', $organization)->sum('amount_idr');
+        $row = DB::selectOne(
+            'WITH i AS (
+                SELECT COALESCE(SUM(amount_idr), 0) AS invoiced_idr,
+                    COALESCE(SUM(amount_idr) FILTER (WHERE paid_at IS NULL), 0) AS outstanding_idr,
+                    COALESCE(SUM(amount_idr) FILTER (WHERE paid_at IS NULL AND due_on < CAST(? AS date)), 0) AS overdue_idr,
+                    COALESCE(SUM(amount_idr) FILTER (WHERE paid_at IS NULL AND due_on = CAST(? AS date)), 0) AS due_today_idr,
+                    COUNT(*) FILTER (WHERE paid_at IS NULL) AS open_count
+                FROM invoices WHERE organization_id = ?
+            ), p AS (
+                SELECT COALESCE(SUM(amount_idr), 0) AS received_idr,
+                    COALESCE(SUM(unallocated_idr), 0) AS unallocated_idr
+                FROM payments WHERE organization_id = ?
+            ), r AS (
+                SELECT COALESCE(SUM(amount_idr), 0) AS refunded_idr
+                FROM payment_refunds WHERE organization_id = ?
+            )
+            SELECT i.*, p.received_idr, p.received_idr - p.unallocated_idr AS allocated_idr,
+                p.unallocated_idr - r.refunded_idr AS unallocated_open_idr, r.refunded_idr,
+                p.received_idr - r.refunded_idr AS net_received_idr
+            FROM i CROSS JOIN p CROSS JOIN r',
+            [$today, $today, $organization, $organization, $organization],
+        );
 
         return response()->json(['data' => [
             'as_of_wib' => $today,
-            'invoiced_idr' => (int) (clone $invoices)->sum('amount_idr'),
-            'received_idr' => $received,
-            'allocated_idr' => $received - $unallocated,
-            'unallocated_open_idr' => $unallocated - $refunded,
-            'refunded_idr' => $refunded,
-            'net_received_idr' => $received - $refunded,
-            'outstanding_idr' => (int) (clone $open)->sum('amount_idr'),
-            'overdue_idr' => (int) (clone $open)->where('due_on', '<', $today)->sum('amount_idr'),
-            'due_today_idr' => (int) (clone $open)->where('due_on', $today)->sum('amount_idr'),
-            'open_count' => (clone $open)->count(),
+            ...array_map('intval', (array) $row),
         ]]);
     }
 }

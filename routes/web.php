@@ -78,6 +78,7 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::post('/payments/exceptions', [PaymentExceptionController::class, 'record']);
             Route::post('/payments/{payment}/refund', [PaymentExceptionController::class, 'refund'])->whereUuid('payment');
             Route::post('/billing/preview', [BillingController::class, 'preview']);
+            Route::post('/subscriptions/{subscription}/billing-preview', [BillingController::class, 'previewSubscription'])->whereUuid('subscription');
             Route::get('/invoices', [BillingController::class, 'invoices']);
             Route::post('/installation-orders/{order}/invoice', [BillingController::class, 'issueInstallation'])->whereUuid('order');
             Route::get('/payments', [BillingController::class, 'payments']);

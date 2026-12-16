@@ -43,6 +43,39 @@ final class BillingPolicyRefundTest extends TestCase
         $this->assertDatabaseCount('invoices', 0);
     }
 
+    public function test_subscription_preview_uses_pinned_price_and_effective_policy_not_client_terms(): void
+    {
+        $owner = $this->user('+6286200000606');
+        $org = $this->organization($owner);
+        $this->signIn($owner);
+        $base = "/api/v1/organizations/$org";
+        [$sub, $product] = $this->subscriptionFixture($base);
+        $customer = DB::table('subscriptions')->where('id', $sub)->value('customer_id');
+        $path = "$base/subscriptions/$sub/billing-preview";
+        $input = [
+            'cycle_month' => '2027-01', 'activation_date' => '2027-01-20',
+            'excluded_intervals' => [], 'discount_kind' => 'nominal', 'discount_value' => 0,
+            'monthly_price_idr' => 1, 'anchor_day' => 1, 'billing_mode' => 'postpaid',
+        ];
+        $this->postJson($path, $input)->assertConflict();
+        $this->putJson("$base/settings/billing", [
+            'anchor_day' => 10, 'lead_days' => 7, 'grace_days' => 3, 'rounding' => 'half_up',
+            'resume_mode' => 'fixed_prorata', 'expected_version' => 0,
+        ])->assertOk();
+        $this->putJson("$base/customers/$customer/billing-policy", [
+            'anchor_day' => 20, 'resume_mode' => 'rolling', 'expected_version' => 0,
+        ])->assertOk();
+        $this->postJson("$base/products/$product/revisions", [
+            ...$this->terms(), 'monthly_price_idr' => 200000, 'expected_revision' => 1,
+        ])->assertCreated();
+        $this->postJson($path, $input)->assertOk()
+            ->assertJsonPath('data.period_start', '2027-01-20')->assertJsonPath('data.due_on', '2027-01-20')
+            ->assertJsonPath('data.total_idr', 150000)->assertJsonPath('data.product_revision', 1)
+            ->assertJsonPath('data.configured_resume_mode', 'rolling')->assertJsonPath('data.resume_policy_applied', false)
+            ->assertJsonPath('data.hypothetical_activation', true);
+        $this->assertDatabaseCount('invoices', 0);
+    }
+
     public function test_excess_and_duplicate_receipt_refunds_preserve_valid_invoice(): void
     {
         $owner = $this->user('+6286200000602');
