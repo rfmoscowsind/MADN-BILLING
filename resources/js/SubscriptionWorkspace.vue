@@ -5,6 +5,7 @@ import { rupiah, type Product, type Page, type Subscription } from './catalog';
 import InstallationOrderPanel from './InstallationOrderPanel.vue';
 import BillingPreviewPanel from './BillingPreviewPanel.vue';
 import ServiceHoldPanel from './ServiceHoldPanel.vue';
+import BillingDiscountPanel from './BillingDiscountPanel.vue';
 const props = defineProps<{ organization: { id: number; permissions: string[] }; customer: string; location: string; disabled: boolean }>();
 const base = '/organizations/' + props.organization.id;
 const path = base + '/customers/' + props.customer + '/locations/' + props.location + '/subscriptions';
@@ -13,6 +14,7 @@ const rows = ref<Page<Subscription> | null>(null);
 const orderSubscription = ref<Subscription | null>(null);
 const previewSubscription = ref<Subscription | null>(null);
 const holdSubscription = ref<Subscription | null>(null);
+const discountSubscription = ref<Subscription | null>(null);
 const canReadOrders = computed(() => props.organization.permissions.includes('orders.read'));
 const products = ref<Page<Product> | null>(null);
 const selected = ref<Product | null>(null);
@@ -27,7 +29,7 @@ const busy = computed(() => props.disabled || loading.value);
 function fail(e: unknown) { error.value = e instanceof Error ? e.message : 'Permintaan gagal.'; }
 async function load(next = 1, keepOrder = false) {
     loading.value = true; error.value = ''; rows.value = null;
-    if (!keepOrder) { orderSubscription.value = null; previewSubscription.value = null; holdSubscription.value = null; }
+    if (!keepOrder) { orderSubscription.value = null; previewSubscription.value = null; holdSubscription.value = null; discountSubscription.value = null; }
     try { rows.value = await request<Page<Subscription>>(path + '?page=' + next); }
     catch (e) { fail(e); } finally { loading.value = false; }
 }
@@ -67,8 +69,9 @@ onMounted(() => void load());
             <div class="security-actions"><button type="button" :disabled="busy || !selected" @click="save">Buat layanan pending</button><button type="button" class="secondary-button" :disabled="busy" @click="creating = false">Batal</button></div>
         </div>
         <p v-if="loading" aria-live="polite">Memuat layanan…</p>
-        <ul v-if="rows" class="admin-records"><li v-for="sub in rows.data" :key="sub.id"><div><strong>{{ sub.product_name }}</strong><p>Revisi {{ sub.product_revision }} · {{ rupiah(sub.monthly_price_idr) }}/bulan · {{ sub.access_type }}</p><p>{{ sub.status === 'cancelled' ? 'Dibatalkan' : sub.status === 'active' ? 'Teraktivasi' : 'Menunggu pemasangan' }}</p></div><div class="record-actions"><button v-if="canReadOrders" type="button" class="secondary-button" :disabled="busy" @click="orderSubscription = sub">Order pemasangan</button><button v-if="organization.permissions.includes('billing.read') && sub.status !== 'cancelled'" type="button" class="secondary-button" :disabled="busy" @click="previewSubscription = sub">Simulasi billing</button><button v-if="sub.status==='active' && organization.permissions.includes('billing.read')" type="button" class="secondary-button" :disabled="busy" @click="holdSubscription=sub">Hold layanan</button></div></li><li v-if="!rows.data.length">Belum ada layanan.</li></ul>
+        <ul v-if="rows" class="admin-records"><li v-for="sub in rows.data" :key="sub.id"><div><strong>{{ sub.product_name }}</strong><p>Revisi {{ sub.product_revision }} · {{ rupiah(sub.monthly_price_idr) }}/bulan · {{ sub.access_type }}</p><p>{{ sub.status === 'cancelled' ? 'Dibatalkan' : sub.status === 'active' ? 'Teraktivasi' : 'Menunggu pemasangan' }}</p></div><div class="record-actions"><button v-if="canReadOrders" type="button" class="secondary-button" :disabled="busy" @click="orderSubscription = sub">Order pemasangan</button><button v-if="organization.permissions.includes('billing.read') && sub.status !== 'cancelled'" type="button" class="secondary-button" :disabled="busy" @click="previewSubscription = sub">Simulasi billing</button><button v-if="sub.status==='active' && organization.permissions.includes('billing.read')" type="button" class="secondary-button" :disabled="busy" @click="holdSubscription=sub">Hold layanan</button><button v-if="sub.status!=='cancelled' && organization.permissions.includes('billing.read')" type="button" class="secondary-button" :disabled="busy" @click="discountSubscription=sub">Diskon</button></div></li><li v-if="!rows.data.length">Belum ada layanan.</li></ul>
         <div class="admin-pagination"><button type="button" class="secondary-button" :disabled="busy || !rows || rows.current_page <= 1" @click="load((rows?.current_page ?? 1) - 1)">Sebelumnya</button><span v-if="rows">{{ rows.current_page }} / {{ rows.last_page }}</span><button type="button" class="secondary-button" :disabled="busy || !rows || rows.current_page >= rows.last_page" @click="load((rows?.current_page ?? 1) + 1)">Berikutnya</button><button type="button" class="secondary-button" :disabled="busy" @click="load(rows?.current_page ?? 1)">Muat ulang</button></div>
+        <BillingDiscountPanel v-if="discountSubscription" :key="discountSubscription.id" :organization="organization" :subscription-id="discountSubscription.id" :disabled="disabled" />
         <ServiceHoldPanel v-if="holdSubscription" :key="holdSubscription.id" :organization="organization" :subscription-id="holdSubscription.id" :disabled="disabled" />
         <BillingPreviewPanel v-if="previewSubscription && organization.permissions.includes('billing.read')" :key="previewSubscription.id" :organization-id="organization.id" :subscription-id="previewSubscription.id" :disabled="disabled" />
         <InstallationOrderPanel v-if="orderSubscription && canReadOrders" :key="orderSubscription.id" :organization="organization" :subscription-id="orderSubscription.id" :subscription="orderSubscription" :disabled="disabled" @changed="load(1, true)" />

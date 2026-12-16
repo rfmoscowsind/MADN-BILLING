@@ -60,7 +60,7 @@ onMounted(() => void load());
 <template>
     <section class="admin-section">
         <div class="admin-heading"><h3>{{ customerId ? 'Kebijakan billing pelanggan' : 'Pengaturan billing' }}</h3><button type="button" class="secondary-button" :disabled="busy" @click="load">Muat ulang</button></div>
-        <p>Pengaturan untuk engine tagihan rutin. Menyimpan pengaturan tidak menerbitkan invoice atau mengisolir pelanggan.</p>
+        <p>Kebijakan ini disalin ketika layanan diaktivasi. Perubahan tidak mengubah kalender layanan aktif atau invoice lama secara otomatis.</p>
         <p v-if="error" role="alert" class="form-error">{{ error }}</p><p v-if="notice" role="status" class="form-notice">{{ notice }}</p>
         <p v-if="loading" aria-live="polite">Memuat pengaturan…</p>
         <template v-if="loaded">
