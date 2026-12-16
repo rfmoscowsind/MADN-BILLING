@@ -81,3 +81,6 @@ Concrete organization-scoped routes and payloads are in [CUSTOMERS.md](CUSTOMERS
 
 ## M1.1b catalog and subscription
 See [CATALOG-SUBSCRIPTIONS.md](CATALOG-SUBSCRIPTIONS.md) and OpenAPI for implemented versioned product and pending-service operations. No billing or network actions.
+
+## M1.1c installation order
+See [INSTALLATION-ORDERS.md](INSTALLATION-ORDERS.md) and OpenAPI. Approval only evaluates payment requirement; no provisioning or payment bypass endpoint.

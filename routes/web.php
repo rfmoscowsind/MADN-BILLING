@@ -4,6 +4,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\IdentitySecurityController;
+use App\Http\Controllers\InstallationOrderController;
 use App\Http\Controllers\OrganizationController;
 use App\Http\Controllers\SubscriptionController;
 use App\Http\Middleware\IdentitySessionValid;
@@ -59,6 +60,11 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
                 ->whereUuid('customer')->whereUuid('location');
             Route::post('/customers/{customer}/locations/{location}/subscriptions', [SubscriptionController::class, 'store'])
                 ->whereUuid('customer')->whereUuid('location');
+            Route::get('/installation-orders', [InstallationOrderController::class, 'index']);
+            Route::get('/subscriptions/{subscription}/installation-order', [InstallationOrderController::class, 'show'])->whereUuid('subscription');
+            Route::post('/subscriptions/{subscription}/installation-order', [InstallationOrderController::class, 'store'])->whereUuid('subscription');
+            Route::post('/installation-orders/{order}/approve', [InstallationOrderController::class, 'approve'])->whereUuid('order');
+            Route::post('/installation-orders/{order}/cancel', [InstallationOrderController::class, 'cancel'])->whereUuid('order');
             Route::get('/audit-events', [OrganizationController::class, 'audit']);
             Route::patch('/settings/mfa', [IdentitySecurityController::class, 'organizationMfa'])->middleware('throttle:auth-factor');
         });
