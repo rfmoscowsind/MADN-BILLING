@@ -2,6 +2,7 @@
 
 namespace App\Domain\Billing;
 
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
@@ -57,6 +58,35 @@ final class TriPay
         self::organization();
 
         return hash_equals(hash_hmac('sha256', $body, config('tripay.private_key')), $signature);
+    }
+
+    public static function disputed(int $organization, string $subscription): bool
+    {
+        return DB::table('tripay_checkouts as c')
+            ->join('tripay_checkout_items as i', function ($join): void {
+                $join->on('i.organization_id', '=', 'c.organization_id')->on('i.checkout_id', '=', 'c.id');
+            })
+            ->join('invoices as v', function ($join): void {
+                $join->on('v.organization_id', '=', 'i.organization_id')->on('v.id', '=', 'i.invoice_id');
+            })
+            ->join('payment_allocations as a', function ($join): void {
+                $join->on('a.organization_id', '=', 'c.organization_id')->on('a.payment_id', '=', 'c.payment_id')->on('a.invoice_id', '=', 'i.invoice_id');
+            })
+            ->where('c.organization_id', $organization)->where('v.subscription_id', $subscription)
+            ->whereNotNull('c.payment_id')->where('c.status', 'review_required')->exists();
+    }
+
+    public static function disputedInvoice(int $organization, string $invoice): bool
+    {
+        return DB::table('tripay_checkouts as c')
+            ->join('tripay_checkout_items as i', function ($join): void {
+                $join->on('i.organization_id', '=', 'c.organization_id')->on('i.checkout_id', '=', 'c.id');
+            })
+            ->join('payment_allocations as a', function ($join): void {
+                $join->on('a.organization_id', '=', 'c.organization_id')->on('a.payment_id', '=', 'c.payment_id')->on('a.invoice_id', '=', 'i.invoice_id');
+            })
+            ->where('c.organization_id', $organization)->where('i.invoice_id', $invoice)
+            ->whereNotNull('c.payment_id')->where('c.status', 'review_required')->exists();
     }
 
     public static function matches(object $checkout, array $data, string $reference): bool

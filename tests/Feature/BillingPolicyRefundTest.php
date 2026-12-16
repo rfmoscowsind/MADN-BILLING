@@ -276,7 +276,7 @@ final class BillingPolicyRefundTest extends TestCase
         ])->assertOk()->assertJsonPath('data.postpaid_issuance', 'lead');
         $this->assertDatabaseCount('billing_accounts', 0);
         $this->assertDatabaseCount('invoices', 0);
-        $migration = require database_path('migrations/2026_12_16_000022_add_postpaid_issuance_policy.php');
+        $migration = require database_path('migrations/2026_12_16_000021_add_postpaid_issuance_policy.php');
         try {
             $migration->down();
             $this->fail('Downgrade must refuse while a pinned lead policy exists.');
@@ -336,6 +336,28 @@ final class BillingPolicyRefundTest extends TestCase
             ->assertJsonPath('data.data.0.refunded_idr', 7000)
             ->assertJsonPath('data.data.0.remaining_idr', 13000)
             ->assertJsonPath('data.data.0.refund_count', 1);
+    }
+
+    public function test_parallel_migration_original_filenames_are_preserved_and_policy_up_is_idempotent(): void
+    {
+        $this->assertFileExists(database_path('migrations/2026_12_16_000021_add_postpaid_issuance_policy.php'));
+        $this->assertFileExists(database_path('migrations/2026_12_16_000021_allow_multiple_payment_refunds.php'));
+        $this->assertFileDoesNotExist(database_path('migrations/2026_12_16_000022_add_postpaid_issuance_policy.php'));
+
+        $owner = $this->user('+628****0613');
+        $org = $this->organization($owner);
+        $this->signIn($owner);
+        $base = "/api/v1/organizations/$org";
+        $this->putJson("$base/settings/billing", [
+            'anchor_day' => 10, 'lead_days' => 7, 'grace_days' => 3, 'rounding' => 'floor',
+            'resume_mode' => 'fixed_prorata', 'postpaid_issuance' => 'lead', 'expected_version' => 0,
+        ])->assertOk()->assertJsonPath('data.postpaid_issuance', 'lead');
+        $migration = require database_path('migrations/2026_12_16_000021_add_postpaid_issuance_policy.php');
+        $migration->up();
+        $this->assertTrue(Schema::hasColumn('billing_policies', 'postpaid_issuance'));
+        $this->assertTrue(Schema::hasColumn('billing_accounts', 'postpaid_issuance'));
+        $this->assertTrue(Schema::hasColumn('invoices', 'issuance_basis'));
+        $this->assertDatabaseHas('billing_policies', ['organization_id' => $org, 'postpaid_issuance' => 'lead', 'lead_days' => 7]);
     }
 
     private function invoiceFixture(string $base, string $sub): string

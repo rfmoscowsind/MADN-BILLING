@@ -118,6 +118,8 @@ final class PaymentExceptionController
             DB::table('organizations')->where('id', $organization)->lockForUpdate()->first();
             $receipt = DB::table('payments')->where('organization_id', $organization)->where('id', $payment)->lockForUpdate()->first();
             abort_unless($receipt, 404);
+            abort_if(DB::table('tripay_checkouts')->where('organization_id', $organization)
+                ->where('payment_id', $receipt->id)->where('status', 'review_required')->exists(), 409, 'Provider reversal review pending.');
             abort_unless($receipt->unallocated_idr > 0, 409);
             $receivedDate = CarbonImmutable::parse($receipt->verified_at)->setTimezone('Asia/Jakarta')->toDateString();
             abort_if($input['returned_on'] < $receivedDate, 422);

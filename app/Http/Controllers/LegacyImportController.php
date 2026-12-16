@@ -328,6 +328,7 @@ final class LegacyImportController
                 }
             }
         }
+        $billingNew = preg_match('/^billingnew(?:[._-][a-z0-9]+)*$/D', $source) === 1;
         foreach ($keys as $kind => $values) {
             foreach (array_count_values($values) as $key => $count) {
                 if ($count > 1) {
@@ -338,6 +339,17 @@ final class LegacyImportController
                 ->whereIn('external_id', $values)->pluck('external_id');
             foreach ($existing as $key) {
                 $errors[] = ['kind' => $kind, 'key' => $key, 'reason' => 'already_imported'];
+            }
+            if ($billingNew) {
+                // One organization is one BILLINGNEW system; another billingnew-* label must not reopen the same identities.
+                $overlaps = DB::table('legacy_import_keys')->where('organization_id', $organization)->where('kind', $kind)
+                    ->whereIn('external_id', $values)->where('source', '<>', $source)
+                    ->whereRaw("source ~ '^billingnew([._-][a-z0-9]+)*$'")
+                    ->orderBy('source')->orderBy('external_id')->get(['source', 'external_id']);
+                foreach ($overlaps as $overlap) {
+                    $errors[] = ['kind' => $kind, 'key' => $overlap->external_id, 'source' => $overlap->source,
+                        'reason' => 'overlapping_billingnew_source_identity'];
+                }
             }
         }
         foreach ($revisions as $key => [$product, $revision]) {

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Domain\Billing\TriPay;
 use App\Domain\Identity\Audit;
 use App\Domain\Identity\OrganizationAccess as Access;
 use App\Domain\Network\AddressMode;
@@ -285,6 +286,7 @@ final class NetworkPlanController
                     ->where('i.amount_idr', $order->installation_fee_idr)->whereColumn('a.amount_idr', 'i.amount_idr')->exists();
                 abort_unless($paid, 409);
             }
+            abort_if(TriPay::disputed($organization, $sub->id), 409, 'Provider payment reversal under review.');
 
             $terms = $this->table($organization, 'product_revisions')->where('product_id', $sub->product_id)
                 ->where('revision', $sub->product_revision)->first();

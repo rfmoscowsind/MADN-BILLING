@@ -231,7 +231,8 @@ final class RecurringBilling
                     $amount = $calculation['total_idr'];
                     if ($amount > 0) {
                         // Late issuance must not immediately isolate a customer before an actual grace interval.
-                        $payDue = $due->lt($today) ? $today : $due;
+                        // A rolling cutoff stub closes an old calendar at reconnect; its retired future anchor is not a due date.
+                        $payDue = $cutoff !== null || $due->lt($today) ? $today : $due;
                         $invoice = (string) Str::uuid();
                         DB::table('invoices')->insert([
                             'id' => $invoice, 'organization_id' => $organization, 'subscription_id' => $id,

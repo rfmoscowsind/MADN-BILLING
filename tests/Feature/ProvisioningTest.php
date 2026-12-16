@@ -336,6 +336,8 @@ final class ProvisioningTest extends TestCase
         $old = DB::table('invoices')->where('subscription_id', $sub)->first();
         $this->assertSame(19355, $old->amount_idr);
         $this->assertDatabaseHas('billing_cycles', ['invoice_id' => $old->id, 'cutoff_on' => '2027-01-21', 'schedule_revision' => 1]);
+        $this->assertSame('2027-01-21', $old->due_on);
+        $this->assertSame('2027-01-25', $old->isolation_eligible_on);
         $this->assertDatabaseHas('billing_accounts', ['subscription_id' => $sub, 'anchor_day' => 21, 'schedule_revision' => 2, 'next_cycle_month' => '2027-02-01']);
         $this->postJson("$base/payments/verify", [
             'request_id' => (string) Str::uuid(), 'invoice_ids' => [$old->id], 'method' => 'cash',
@@ -344,6 +346,40 @@ final class ProvisioningTest extends TestCase
         $this->travelTo(CarbonImmutable::parse('2027-02-21 10:00:00', 'Asia/Jakarta'));
         $this->assertSame(1, $billing->run($org)['issued']);
         $this->assertDatabaseHas('invoices', ['subscription_id' => $sub, 'period_start' => '2027-01-21', 'period_end' => '2027-02-21', 'amount_idr' => 150000, 'schedule_revision' => 2]);
+        $this->assertDatabaseHas('invoices', ['id' => $old->id, 'due_on' => '2027-01-21']);
+        $this->travelBack();
+    }
+
+    public function test_rolling_postpaid_lead_cutoff_stub_due_is_reconnect_date_and_history_stays_immutable(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2027-01-10 10:00:00', 'Asia/Jakarta'));
+        [$org, $base, $sub, $id] = $this->activeBillingFixture('postpaid', 'rolling', 'lead');
+        $billing = new RecurringBilling;
+        $this->travelTo(CarbonImmutable::parse('2027-01-12 10:00:00', 'Asia/Jakarta'));
+        $hold = $this->postJson("$base/subscriptions/$sub/holds", ['kind' => 'cuti', 'reason' => 'QA lead rolling leave'])->assertCreated()->json('data.id');
+        $this->fakeAppliedState($id, 'restricted');
+        $this->travelTo(CarbonImmutable::parse('2027-01-15 10:00:00', 'Asia/Jakarta'));
+        $this->postJson("$base/subscriptions/$sub/holds/$hold/release", ['reason' => 'QA lead restored'])->assertOk();
+        $this->fakeAppliedState($id, 'enabled');
+        $this->assertSame(1, $billing->run($org)['issued']);
+        $old = DB::table('invoices')->where('subscription_id', $sub)->where('kind', 'recurring')->first();
+        $this->assertSame('2027-01-10', $old->period_start);
+        $this->assertSame('2027-02-10', $old->period_end);
+        $this->assertSame('2027-01-15', $old->issued_on);
+        $this->assertSame('2027-01-15', $old->due_on);
+        $this->assertSame('2027-01-19', $old->isolation_eligible_on);
+        $this->assertSame('postpaid_lead', $old->issuance_basis);
+        $this->assertSame(9677, (int) $old->amount_idr);
+        $this->assertDatabaseHas('billing_cycles', ['invoice_id' => $old->id, 'cutoff_on' => '2027-01-15', 'schedule_revision' => 1]);
+        $this->assertDatabaseHas('billing_accounts', ['subscription_id' => $sub, 'anchor_day' => 15, 'schedule_revision' => 2]);
+        $this->postJson("$base/payments/verify", [
+            'request_id' => (string) Str::uuid(), 'invoice_ids' => [$old->id], 'method' => 'cash',
+            'reference' => 'qa-lead-postpaid-stub', 'amount_idr' => $old->amount_idr, 'confirmed' => true,
+        ])->assertCreated();
+        $this->travelTo(CarbonImmutable::parse('2027-02-08 10:00:00', 'Asia/Jakarta'));
+        $this->assertSame(1, $billing->run($org)['issued']);
+        $this->assertDatabaseHas('invoices', ['subscription_id' => $sub, 'period_start' => '2027-01-15', 'period_end' => '2027-02-15', 'schedule_revision' => 2]);
+        $this->assertDatabaseHas('invoices', ['id' => $old->id, 'due_on' => '2027-01-15', 'amount_idr' => 9677]);
         $this->travelBack();
     }
 
@@ -1180,6 +1216,76 @@ final class ProvisioningTest extends TestCase
         $this->assertDatabaseCount('network_credentials', 0);
         $this->assertDatabaseCount('provisioning_outbox', 0);
         $this->assertDatabaseHas('subscriptions', ['id' => $sub, 'status' => 'pending_installation']);
+        Http::assertNothingSent();
+    }
+
+    public function test_provider_reversal_blocks_provisioning_gate_queue_confirm_and_enable_sync(): void
+    {
+        $owner = $this->user('+628****0895');
+        $org = $this->organization($owner);
+        $this->signIn($owner);
+        $base = "/api/v1/organizations/$org";
+        [$sub, $product] = $this->subscriptionFixture($base, 'reversal-gate');
+        $network = $this->networkFixture($base, $product);
+        $order = $this->postJson("$base/subscriptions/$sub/installation-order", [
+            'installation_fee_idr' => 100000, 'installation_timing' => 'before_install',
+        ])->assertCreated()->json('data.id');
+        $this->postJson("$base/installation-orders/$order/approve", ['expected_version' => 1])->assertOk();
+        $invoice = $this->postJson("$base/installation-orders/$order/invoice", [
+            'due_on' => now('Asia/Jakarta')->addDays(3)->toDateString(),
+        ])->assertCreated()->json('data.id');
+        $customer = DB::table('subscriptions')->where('id', $sub)->value('customer_id');
+        $payment = (string) Str::uuid();
+        $checkout = (string) Str::uuid();
+        $now = now();
+        DB::table('payments')->insert([
+            'id' => $payment, 'organization_id' => $org, 'request_id' => $checkout, 'method' => 'tripay',
+            'reference' => 'QA-REVERSAL-REF', 'customer_id' => $customer, 'amount_idr' => 100000,
+            'gateway_fee_idr' => 4000, 'verified_by' => null, 'verified_at' => $now,
+            'unallocated_idr' => 0, 'exception_reason' => null,
+        ]);
+        DB::table('payment_allocations')->insert([
+            'organization_id' => $org, 'payment_id' => $payment, 'invoice_id' => $invoice, 'amount_idr' => 100000,
+        ]);
+        DB::table('invoices')->where('organization_id', $org)->where('id', $invoice)->update(['paid_at' => $now, 'updated_at' => $now]);
+        DB::table('installation_orders')->where('organization_id', $org)->where('id', $order)
+            ->update(['status' => 'ready_for_provisioning', 'version' => 3, 'updated_at' => $now]);
+        DB::table('tripay_checkouts')->insert([
+            'id' => $checkout, 'organization_id' => $org, 'customer_id' => $customer, 'request_id' => (string) Str::uuid(),
+            'channel' => 'BRIVA', 'provider_reference' => 'QA-REVERSAL-REF', 'principal_idr' => 100000,
+            'fee_customer_idr' => 4000, 'total_idr' => 104000, 'pay_code' => '1234567890',
+            'status' => 'review_required', 'review_reason' => 'provider_reversal', 'expires_at' => $now->copy()->addDay(),
+            'created_by' => $owner->id, 'payment_id' => $payment, 'created_at' => $now, 'updated_at' => $now,
+        ]);
+        DB::table('tripay_checkout_items')->insert([
+            'organization_id' => $org, 'checkout_id' => $checkout, 'invoice_id' => $invoice, 'amount_idr' => 100000,
+        ]);
+        $input = [...$network, 'ip_address' => '192.168.100.5', 'pppoe_username' => 'qa-reversal-gate'];
+        $path = "$base/subscriptions/$sub/network-intent";
+        $this->postJson($path, $input)->assertConflict();
+
+        DB::table('tripay_checkouts')->where('id', $checkout)->update(['status' => 'paid']);
+        $intent = $this->postJson($path, $input)->assertCreated()->json('data.id');
+        DB::table('tripay_checkouts')->where('id', $checkout)->update(['status' => 'review_required']);
+        $intentPath = "$base/network/intents/$intent";
+        $this->postJson("$intentPath/queue", ['expected_version' => 1])->assertConflict();
+        $this->postJson("$intentPath/confirm-installation", [
+            'expected_version' => 1, 'note' => 'QA reversal', 'first_period' => 'prorata',
+        ])->assertConflict();
+
+        DB::table('network_intents')->where('organization_id', $org)->where('id', $intent)->update([
+            'desired_state' => 'enabled', 'version' => 2, 'applied_version' => 1, 'applied_state' => 'disabled',
+            'applied_at' => $now, 'installation_confirmed_at' => $now, 'installation_confirmed_by' => $owner->id,
+            'installation_note' => 'QA reversal', 'first_period' => 'prorata',
+        ]);
+        Provisioning::queue(DB::table('network_intents')->where('organization_id', $org)->where('id', $intent)->first());
+        config(['network.enabled' => true, 'network.organization_id' => $org, 'network.targets' => [
+            $network['nas_id'] => ['url' => 'https://nas.qa.test', 'username' => 'qa', 'password' => 'synthetic',
+                'restricted_local_profile' => 'restricted-qa-profile', 'restricted_radius_group' => 'restricted-qa-group'],
+        ]]);
+        $this->assertSame(1, (new Provisioning)->sync($org)['failed']);
+        $this->assertDatabaseHas('network_intents', ['id' => $intent, 'applied_version' => 1, 'applied_state' => 'disabled']);
+        $this->assertDatabaseHas('provisioning_outbox', ['intent_id' => $intent, 'version' => 2, 'status' => 'failed']);
         Http::assertNothingSent();
     }
 

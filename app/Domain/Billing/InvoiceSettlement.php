@@ -12,7 +12,7 @@ final class InvoiceSettlement
     public static function eligible(int $organization, Collection $invoices): bool
     {
         foreach ($invoices as $invoice) {
-            if ($invoice->paid_at !== null || $invoice->waived_at !== null || $invoice->net_idr <= 0) {
+            if ($invoice->paid_at !== null || $invoice->waived_at !== null || $invoice->net_idr <= 0 || TriPay::disputedInvoice($organization, $invoice->id)) {
                 return false;
             }
             $sub = DB::table('subscriptions')->where('organization_id', $organization)->where('id', $invoice->subscription_id)->first();

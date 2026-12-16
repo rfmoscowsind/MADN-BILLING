@@ -4,6 +4,7 @@ namespace App\Domain\Network;
 
 use App\Domain\Billing\RecurringBilling;
 use App\Domain\Billing\ServiceHolds;
+use App\Domain\Billing\TriPay;
 use App\Domain\Identity\Audit;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -54,6 +55,9 @@ final class Provisioning
                         return;
                     }
                     $version = $intent->version;
+                    if ($intent->desired_state === 'enabled' && TriPay::disputed($organization, $intent->subscription_id)) {
+                        throw new RuntimeException('provider_reversal_review');
+                    }
                     $jobs = DB::table('provisioning_outbox')->where('organization_id', $organization)->where('intent_id', $id);
                     (clone $jobs)->where('version', '<', $version)->whereIn('status', ['pending', 'failed'])->update(['status' => 'superseded', 'reason' => 'newer_version']);
                     $current = (clone $jobs)->where('version', $version);
@@ -130,7 +134,8 @@ final class Provisioning
                     DB::table('organizations')->where('id', $organization)->lockForUpdate()->first();
                     $intent = DB::table('network_intents')->where('organization_id', $organization)->where('id', $id)->lockForUpdate()->first();
                     if (! $intent || $intent->desired_state !== 'enabled' || $intent->applied_version !== $intent->version
-                        || ! $intent->installation_confirmed_at || ! self::router($organization, $intent->nas_id)->online($intent)) {
+                        || ! $intent->installation_confirmed_at || TriPay::disputed($organization, $intent->subscription_id)
+                        || ! self::router($organization, $intent->nas_id)->online($intent)) {
                         return;
                     }
                     $sub = DB::table('subscriptions')->where('organization_id', $organization)->where('id', $intent->subscription_id)->lockForUpdate()->first();

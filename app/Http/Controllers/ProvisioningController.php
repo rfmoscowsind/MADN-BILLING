@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Domain\Billing\TriPay;
 use App\Domain\Identity\Audit;
 use App\Domain\Identity\OrganizationAccess as Access;
 use App\Domain\Network\Provisioning;
@@ -20,6 +21,7 @@ final class ProvisioningController
         $request->validate(['expected_version' => ['required', 'integer', 'in:1']]);
         $row = DB::transaction(function () use ($request, $organization, $intent): object {
             $row = $this->lock($organization, $intent);
+            abort_if(TriPay::disputed($organization, $row->subscription_id), 409, 'Provider payment reversal under review.');
             $this->configured($row);
             abort_unless($row->version === 1 && $row->desired_state === 'disabled', 409);
             $credentials = DB::table('network_credentials')->where('organization_id', $organization)->where('intent_id', $intent);
@@ -64,6 +66,7 @@ final class ProvisioningController
         ]);
         $row = DB::transaction(function () use ($request, $organization, $intent, $input): object {
             $row = $this->lock($organization, $intent);
+            abort_if(TriPay::disputed($organization, $row->subscription_id), 409, 'Provider payment reversal under review.');
             $this->configured($row);
             if ($row->version === 2 && $row->installation_note === $input['note'] && $row->first_period === $input['first_period']) {
                 return $row;

@@ -146,6 +146,31 @@ final class TriPayController
         return response()->json(['data' => $this->checkout($organization, $row->id)]);
     }
 
+    public function abandon(Request $request, int $organization, string $checkout): JsonResponse
+    {
+        Access::requirePermission($request->user(), $organization, 'payments.read');
+        Access::requirePermission($request->user(), $organization, 'payments.verify');
+        abort_unless(TriPay::organization() === $organization, 403);
+        $input = $request->validate([
+            'note' => ['required', 'string', 'max:500'],
+            'confirmed' => ['required', 'accepted'],
+        ]);
+        $row = DB::transaction(function () use ($request, $organization, $checkout, $input): object {
+            $this->lock($organization);
+            $row = $this->checkout($organization, $checkout);
+            abort_unless($row->status === 'review_required' && $row->review_reason === 'create_outcome_unknown'
+                && $row->payment_id === null && $row->provider_reference === null, 409,
+                'Only an unknown create without a provider reference can be abandoned.');
+            DB::table('tripay_checkouts')->where('organization_id', $organization)->where('id', $row->id)
+                ->update(['status' => 'failed', 'review_reason' => null, 'updated_at' => now()]);
+            Audit::record('tripay.create_outcome_abandoned', $request->user()->id, $organization, $row->id, ['note' => $input['note']]);
+
+            return $this->checkout($organization, $checkout);
+        });
+
+        return response()->json(['data' => $row]);
+    }
+
     private function reconcile(int $organization, string $id, string $reference): void
     {
         // Authoritative detail is fetched outside the ledger transaction, never inferred from callback status.
@@ -160,15 +185,27 @@ final class TriPayController
                 return;
             }
             $status = $data['status'] ?? null;
+            $terms = ['provider_reference' => $reference, 'fee_customer_idr' => (int) $data['fee_customer'],
+                'total_idr' => (int) $data['amount'], 'updated_at' => now()];
             if ($row->payment_id !== null) {
                 if ($status === 'REFUND') {
-                    $query->update(['status' => 'review_required', 'review_reason' => 'provider_reversal', 'updated_at' => now()]);
+                    if ($row->status !== 'review_required' || $row->review_reason !== 'provider_reversal') {
+                        $query->update(['status' => 'review_required', 'review_reason' => 'provider_reversal', 'updated_at' => now()]);
+                        Audit::record('tripay.provider_reversal_detected', null, $organization, $row->payment_id, ['checkout_id' => $id]);
+                    }
+                } elseif ($status === 'PAID' && $row->status === 'review_required') {
+                    // Provider detail again confirms the original receipt; clear the review without touching the ledger.
+                    $payment = DB::table('payments')->where('organization_id', $organization)->where('id', $row->payment_id)->first();
+                    $restored = $payment && (int) $payment->unallocated_idr > 0 ? 'exception' : 'paid';
+                    $query->update([...$terms, 'status' => $restored,
+                        'review_reason' => $restored === 'exception' ? 'allocation_conflict' : null]);
+                    Audit::record('tripay.provider_reversal_cleared', null, $organization, $row->payment_id, [
+                        'checkout_id' => $id, 'status' => $restored,
+                    ]);
                 }
 
                 return;
             }
-            $terms = ['provider_reference' => $reference, 'fee_customer_idr' => (int) $data['fee_customer'],
-                'total_idr' => (int) $data['amount'], 'updated_at' => now()];
             if ($status !== 'PAID') {
                 $query->update([...$terms, 'status' => match ($status) {
                     'UNPAID' => in_array($row->status, ['expired', 'failed'], true) ? $row->status : 'unpaid',

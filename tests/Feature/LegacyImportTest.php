@@ -130,6 +130,49 @@ final class LegacyImportTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_billingnew_source_labels_cannot_reopen_overlapping_legacy_identities(): void
+    {
+        [$org, $base, $product] = $this->fixture('+628****0932');
+        $path = "$base/migration/imports/billingnew";
+        $payload = function (string $source, int $customerId, int $invoiceId) use ($product): array {
+            $row = ['id' => $customerId, 'nama' => 'Synthetic legacy '.$customerId, 'nomor_hpwa' => '0862000009'.str_pad((string) $customerId, 2, '0', STR_PAD_LEFT),
+                'email' => null, 'paket_id' => 7, 'access_type' => 'pppoe', 'deleted_at' => null, 'segment' => 'residential',
+                'site_label' => 'QA site', 'site_address' => 'Operator supplied synthetic location'];
+            $invoice = ['id' => $invoiceId, 'customer_id' => $customerId, 'status' => 'pending', 'issued_on' => '2026-11-01',
+                'due_date' => '2026-11-10', 'amount' => '150000.00', 'active_paid_count' => 0];
+
+            return ['format' => 'billingnew-v1', 'request_id' => (string) Str::uuid(), 'source' => $source,
+                'cutoff_on' => '2026-12-01', 'expected_totals' => ['customers' => 1, 'locations' => 1, 'services' => 1, 'open_items' => 1, 'opening_idr' => 150000],
+                'product_map' => [['paket_id' => 7, 'access_type' => 'pppoe', 'product_id' => $product, 'product_revision' => 1]],
+                'customers' => [$row], 'invoices' => [$invoice]];
+        };
+        $first = $payload('billingnew-qa', 11, 90);
+        $draft = $this->postJson($path, $first)->assertCreated()->assertJsonCount(0, 'data.conflicts')->json('data');
+        $this->postJson("$base/migration/imports/{$draft['id']}/commit", [
+            'expected_digest' => $draft['digest'], 'note' => 'QA source reconciled', 'confirmed' => true,
+        ])->assertOk();
+        $this->assertDatabaseCount('invoices', 1);
+
+        $overlap = $this->postJson($path, $payload('billingnew-other', 11, 90))->assertCreated()->json('data');
+        $this->assertContains('overlapping_billingnew_source_identity', array_column($overlap['conflicts'], 'reason'));
+        $this->assertContains('billingnew-qa', array_column($overlap['conflicts'], 'source'));
+        $this->postJson("$base/migration/imports/{$overlap['id']}/commit", [
+            'expected_digest' => $overlap['digest'], 'note' => 'QA overlapping source', 'confirmed' => true,
+        ])->assertConflict();
+        $this->assertDatabaseCount('invoices', 1);
+        $this->assertDatabaseCount('customer_accounts', 1);
+        $this->assertDatabaseHas('legacy_import_keys', ['source' => 'billingnew-qa', 'kind' => 'invoice', 'external_id' => 'invoice-90']);
+
+        $fresh = $this->postJson($path, $payload('billingnew-other', 12, 91))->assertCreated()->assertJsonCount(0, 'data.conflicts')->json('data');
+        $this->postJson("$base/migration/imports/{$fresh['id']}/commit", [
+            'expected_digest' => $fresh['digest'], 'note' => 'QA distinct source identity', 'confirmed' => true,
+        ])->assertOk();
+        $this->assertDatabaseCount('invoices', 2);
+        $this->assertDatabaseCount('customer_accounts', 2);
+        $this->assertDatabaseHas('invoices', ['organization_id' => $org, 'kind' => 'legacy_opening', 'amount_idr' => 150000]);
+        $this->getJson("$base/migration/imports/{$draft['id']}")->assertOk()->assertJsonCount(4, 'data.mapping');
+    }
+
     private function fixture(string $phone): array
     {
         $owner = User::create(['name' => 'QA owner', 'phone' => $phone, 'password' => Hash::make('synthetic-long-password')]);
