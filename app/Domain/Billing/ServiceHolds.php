@@ -93,7 +93,7 @@ final class ServiceHolds
             $end = $today;
             if ($account && $account->resume_mode === 'fixed_free') {
                 $anchor = RecurringBilling::anchor($today, $account->anchor_day);
-                $end = $today->lt($anchor) ? $anchor : RecurringBilling::anchor($today->addMonthNoOverflow(), $account->anchor_day);
+                $end = $today->lte($anchor) ? $anchor : RecurringBilling::anchor($today->addMonthNoOverflow(), $account->anchor_day);
             }
             // Rolling schedules may overlap previously invoiced periods; block automatic issuance for explicit reconciliation.
             if ($account && $account->resume_mode === 'rolling') {

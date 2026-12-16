@@ -69,7 +69,7 @@ onMounted(() => void load());
         <p v-if="loading" aria-live="polite">Memproses order…</p>
         <template v-if="order">
             <ul class="admin-records"><li><div><strong>{{ orderLabels[order.status] }}</strong><p>{{ order.customer_name }} · {{ order.location_label }} · {{ order.product_name }} (revisi {{ order.product_revision }})</p><p>Biaya pemasangan {{ rupiah(order.installation_fee_idr) }} · {{ timingLabel(order.installation_timing) }}</p><p v-if="order.override_reason">Alasan khusus: {{ order.override_reason }}</p><p v-if="order.cancel_reason">Alasan batal: {{ order.cancel_reason }}</p><p class="account-id">{{ order.id }}</p></div></li></ul>
-            <template v-if="order.status === 'awaiting_installation_payment'">
+            <template v-if="order.status === 'awaiting_installation_payment' || (order.status==='ready_for_provisioning' && order.subscription_status==='active' && order.installation_timing==='after_install')">
                 <p>Terbitkan tagihan, lalu verifikasi penerimaan aktual di menu Keuangan. Tidak tersedia bypass pembayaran.</p>
                 <form v-if="['billing.read', 'billing.issue'].every(p => organization.permissions.includes(p))" class="identity-form admin-editor" @submit.prevent="issueInvoice">
                     <label>Jatuh tempo pemasangan<input v-model="dueOn" type="date" required :disabled="busy"></label>
@@ -77,7 +77,7 @@ onMounted(() => void load());
                     <p v-if="invoiceId" class="account-id">{{ invoiceId }}</p>
                 </form>
             </template>
-            <p v-else-if="order.status === 'ready_for_provisioning'">Gate biaya lolos. Provisioning, konfigurasi ONT, dan verifikasi aktivasi belum tersedia.</p>
+            <p v-else-if="order.status === 'ready_for_provisioning'">Gate biaya lolos. Kelola provisioning di menu Jaringan. Aktivasi hanya dicatat setelah verifikasi sesi.</p>
             <div v-if="order.status === 'pending_approval'" class="security-actions">
                 <button v-if="approve" type="button" :disabled="busy" @click="transition('approve')">Setujui order</button>
                 <button v-if="manage" type="button" class="danger-button" :disabled="busy" @click="cancelling = true">Batalkan order</button>
