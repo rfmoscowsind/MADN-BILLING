@@ -1,0 +1,190 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Domain\Network\Provisioning;
+use App\Domain\Network\RadiusProjection;
+use App\Models\User;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use RuntimeException;
+use Tests\TestCase;
+
+final class ProvisioningTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    protected $connectionsToTransact = ['pgsql', 'aaa'];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->assertSame('madn_test', DB::connection()->getDatabaseName());
+        $this->assertSame('madn_aaa_test', DB::connection('aaa')->getDatabaseName());
+        Http::preventStrayRequests();
+        DB::connection('aaa')->table('radgroupreply')->insert([
+            'groupname' => 'existing-qa-group', 'attribute' => 'Mikrotik-Rate-Limit', 'op' => ':=', 'value' => '5M/10M',
+        ]);
+    }
+
+    public function test_worker_applies_disabled_dual_projection_then_requires_real_session_readback(): void
+    {
+        $owner = $this->user('+6286200000801');
+        $org = $this->organization($owner);
+        $this->signIn($owner);
+        $base = "/api/v1/organizations/$org";
+        [$sub, $product] = $this->subscriptionFixture($base);
+        $network = $this->networkFixture($base, $product);
+        $order = $this->postJson("$base/subscriptions/$sub/installation-order", [
+            'installation_fee_idr' => 0, 'installation_timing' => 'free', 'override_reason' => 'QA',
+        ])->assertCreated()->json('data.id');
+        $this->postJson("$base/installation-orders/$order/approve", ['expected_version' => 1])->assertOk();
+        $id = $this->postJson("$base/subscriptions/$sub/network-intent", [
+            ...$network, 'ip_address' => '192.168.100.5', 'pppoe_username' => 'qa-worker',
+        ])->assertCreated()->json('data.id');
+        $path = "$base/network/intents/$id";
+        $this->postJson("$path/queue", ['expected_version' => 1])->assertStatus(503);
+        config(['network.enabled' => true, 'network.organization_id' => $org, 'network.targets' => [
+            $network['nas_id'] => ['url' => 'https://nas.qa.test', 'username' => 'qa', 'password' => 'synthetic'],
+        ]]);
+        $secret = null;
+        $online = false;
+        $failWrite = true;
+        Http::fake(function ($request) use (&$secret, &$online, &$failWrite) {
+            $path = parse_url($request->url(), PHP_URL_PATH);
+            if ($request->method() === 'GET') {
+                return Http::response(match ($path) {
+                    '/rest/ppp/profile' => [['name' => 'existing-qa-profile']],
+                    '/rest/ppp/secret' => $secret ? [$secret] : [],
+                    '/rest/ppp/active' => $online ? [['.id' => '*B', 'name' => 'qa-worker', 'address' => '192.168.100.5', 'service' => 'pppoe']] : [],
+                    default => throw new RuntimeException('Unexpected test route '.$path),
+                });
+            }
+            if ($failWrite) {
+                return Http::response([], 500);
+            }
+            $secret = ['.id' => '*A', ...$request->data()];
+
+            return Http::response($secret);
+        });
+        $this->postJson("$path/queue", ['expected_version' => 1])->assertOk();
+        $this->postJson("$path/credentials")->assertConflict();
+        $this->postJson("$path/confirm-installation", ['expected_version' => 1, 'note' => 'QA', 'first_period' => 'prorata'])->assertConflict();
+        $worker = new Provisioning;
+        $this->assertSame(1, $worker->sync($org)['failed']);
+        $this->assertDatabaseHas('network_intents', ['id' => $id, 'applied_version' => 0]);
+        $this->assertSame(2, DB::table('provisioning_outbox')->where('status', 'failed')->count());
+        $failWrite = false;
+        $this->travel(3)->minutes();
+        $this->assertSame(1, $worker->sync($org)['applied']);
+        $this->assertDatabaseHas('network_intents', ['id' => $id, 'applied_state' => 'disabled', 'applied_version' => 1]);
+        $this->assertSame('true', $secret['disabled']);
+        $this->assertDatabaseHas('radcheck', ['username' => 'qa-worker', 'attribute' => 'Auth-Type', 'value' => 'Reject'], 'aaa');
+        $credential = $this->postJson("$path/credentials")->assertOk()->json('data.password');
+        $this->assertSame($credential, $secret['password']);
+        $this->assertNotSame($credential, DB::table('network_credentials')->where('intent_id', $id)->value('ciphertext'));
+        $this->putJson("$base/settings/billing", [
+            'anchor_day' => 10, 'lead_days' => 7, 'grace_days' => 3, 'rounding' => 'half_up',
+            'resume_mode' => 'fixed_prorata', 'expected_version' => 0,
+        ])->assertOk();
+        $this->postJson("$path/confirm-installation", ['expected_version' => 1, 'note' => 'QA installed', 'first_period' => 'prorata'])->assertOk();
+        $this->assertSame(1, $worker->sync($org)['applied']);
+        $this->assertSame('false', $secret['disabled']);
+        $this->assertDatabaseHas('subscriptions', ['id' => $sub, 'status' => 'pending_installation']);
+        $online = true;
+        $this->assertSame(1, $worker->sync($org)['activated']);
+        $this->assertDatabaseHas('subscriptions', ['id' => $sub, 'status' => 'active', 'activation_intent_id' => $id]);
+        $this->assertSame(0, $worker->sync($org)['activated']);
+        $this->travelBack();
+    }
+
+    public function test_radius_rejects_unmanaged_and_newer_identities(): void
+    {
+        $db = DB::connection('aaa');
+        $db->table('radcheck')->insert(['username' => 'qa-unmanaged', 'attribute' => 'Cleartext-Password', 'op' => ':=', 'value' => 'existing']);
+        $intent = (object) ['id' => (string) Str::uuid(), 'version' => 2, 'pppoe_username' => 'qa-unmanaged', 'ip_address' => '192.168.100.8'];
+        $adapter = new RadiusProjection;
+        try {
+            $adapter->apply($intent, 'synthetic', 'existing-qa-group', false);
+            $this->fail('Unmanaged user overwritten');
+        } catch (RuntimeException $e) {
+            $this->assertSame('unmanaged_radius_identity', $e->getMessage());
+        }
+        $intent->pppoe_username = 'qa-radius-owned';
+        $adapter->apply($intent, 'synthetic', 'existing-qa-group', false);
+        $this->assertDatabaseHas('radreply', ['username' => 'qa-radius-owned', 'value' => '192.168.100.8'], 'aaa');
+        $this->assertDatabaseMissing('radcheck', ['username' => 'qa-radius-owned', 'attribute' => 'Auth-Type'], 'aaa');
+        $intent->version = 1;
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('radius_owner_conflict');
+        $adapter->apply($intent, 'synthetic', 'existing-qa-group', true);
+    }
+
+    private function networkFixture(string $base, string $product): array
+    {
+        $domain = $this->postJson("$base/network/domains", ['name' => 'Synthetic routing domain'])->assertCreated()->json('data.id');
+        $nas = $this->postJson("$base/network/nas", ['name' => 'Synthetic NAS', 'domain_id' => $domain, 'auth_authority' => 'local'])->assertCreated()->json('data.id');
+        $pool = $this->postJson("$base/network/pools", ['name' => 'Synthetic pool', 'domain_id' => $domain, 'network' => '192.168.100.0/24'])->assertCreated()->json('data.id');
+        $mapping = $this->postJson("$base/network/mappings", [
+            'nas_id' => $nas, 'product_id' => $product, 'product_revision' => 1, 'local_profile' => 'existing-qa-profile', 'radius_group' => 'existing-qa-group',
+        ])->assertCreated()->json('data.id');
+
+        return ['nas_id' => $nas, 'pool_id' => $pool, 'mapping_id' => $mapping];
+    }
+
+    private function subscriptionFixture(string $base, string $code = 'test'): array
+    {
+        [$customer, $location] = $this->locationFixture($base);
+        $product = $this->postJson("$base/products", ['code' => $code, ...$this->terms()])->assertCreated()->json('data.id');
+        $sub = $this->postJson("$base/customers/$customer/locations/$location/subscriptions", [
+            'request_id' => (string) Str::uuid(), 'product_id' => $product, 'product_revision' => 1,
+        ])->assertCreated()->json('data.id');
+
+        return [$sub, $product];
+    }
+
+    private function terms(): array
+    {
+        return [
+            'name' => 'Synthetic internet', 'billing_mode' => 'prepaid', 'access_type' => 'pppoe',
+            'monthly_price_idr' => 150000, 'download_kbps' => 10000, 'upload_kbps' => 5000,
+            'installation_fee_idr' => 100000, 'installation_timing' => 'before_install', 'available' => true,
+        ];
+    }
+
+    private function locationFixture(string $base): array
+    {
+        $customer = $this->postJson("$base/customers", [
+            'name' => 'Synthetic', 'segment' => 'residential', 'phone' => null, 'email' => null,
+        ])->assertCreated()->json('data.id');
+        $location = $this->postJson("$base/customers/$customer/locations", [
+            'label' => 'Test site', 'address' => 'Synthetic address',
+        ])->assertCreated()->json('data.id');
+
+        return [$customer, $location];
+    }
+
+    private function user(string $phone): User
+    {
+        $user = User::create(['name' => 'Synthetic', 'phone' => $phone, 'password' => Hash::make('test-password-long')]);
+        $user->forceFill(['phone_verified_at' => now()])->save();
+
+        return $user;
+    }
+
+    private function organization(User $owner): int
+    {
+        $id = DB::table('organizations')->insertGetId(['name' => 'Synthetic', 'slug' => 'customer-'.bin2hex(random_bytes(6))]);
+        DB::table('organization_memberships')->insert(['organization_id' => $id, 'user_id' => $owner->id, 'is_owner' => true]);
+
+        return $id;
+    }
+
+    private function signIn(User $user): void
+    {
+        $this->actingAs($user)->withSession(['auth_version' => $user->auth_version, 'mfa_authenticated' => false]);
+    }
+}

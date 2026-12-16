@@ -15,8 +15,9 @@ final class RouterOs
         $url = $this->config['url'] ?? '';
         $parts = parse_url($url);
         if (! is_array($parts) || ($parts['scheme'] ?? null) !== 'https' || empty($parts['host'])
-            || isset($parts['user'], $parts['pass']) || isset($parts['query']) || isset($parts['fragment'])
-            || ! in_array($parts['path'] ?? '', ['', '/'], true) || empty($this->config['username']) || empty($this->config['password'])) {
+            || isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])
+            || ! in_array($parts['path'] ?? '', ['', '/'], true) || empty($this->config['username']) || empty($this->config['password'])
+            || (isset($this->config['ca_file']) && (! is_string($this->config['ca_file']) || ! is_readable($this->config['ca_file'])))) {
             throw new RuntimeException('invalid_nas_config');
         }
 
@@ -51,7 +52,7 @@ final class RouterOs
         if ($rows) {
             $old = $rows[0];
             $owned = preg_match('/^madn:'.preg_quote($intent->id, '/').':v([0-9]+)$/D', $old['comment'] ?? '', $matches);
-            if (! $owned || (int) $matches[1] > $intent->version || ! preg_match('/^\*[0-9A-Fa-f]+$/D', $old['.id'] ?? '')) {
+            if (! $owned || ($old['name'] ?? null) !== $intent->pppoe_username || (int) $matches[1] > $intent->version || ! preg_match('/^\*[0-9A-Fa-f]+$/D', $old['.id'] ?? '')) {
                 throw new RuntimeException('unmanaged_or_newer_router_identity');
             }
             $response = $this->client()->patch('/ppp/secret/'.$old['.id'], $fields);
