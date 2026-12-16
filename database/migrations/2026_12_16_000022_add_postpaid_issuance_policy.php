@@ -27,8 +27,10 @@ return new class extends Migration
 
     public function down(): void
     {
-        if (DB::table('billing_accounts')->exists() || DB::table('invoices')->where('issuance_basis', 'postpaid_lead')->exists()) {
-            throw new RuntimeException('Billing schedule and postpaid lead invoice history exist. Use a forward migration or verified restore.');
+        if (DB::table('billing_accounts')->exists()
+            || DB::table('invoices')->where('issuance_basis', 'postpaid_lead')->exists()
+            || DB::table('billing_policies')->where('postpaid_issuance', 'lead')->exists()) {
+            throw new RuntimeException('Billing schedules, postpaid lead policies or lead invoices exist. Use a forward migration or verified restore.');
         }
         DB::statement('ALTER TABLE invoices DROP CONSTRAINT invoice_issuance_basis_valid');
         Schema::table('invoices', function (Blueprint $table): void {

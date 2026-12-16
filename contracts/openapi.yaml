@@ -14389,6 +14389,20 @@
           },
           "preview_only": {
             "const": true
+          },
+          "issuance_basis": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "postpaid_lead"
+            ]
+          },
+          "lead_issued": {
+            "type": "boolean"
+          },
+          "unearned_days_at_issuance": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
@@ -14510,6 +14524,13 @@
           "schedule_revision": {
             "type": "integer",
             "minimum": 1
+          },
+          "issuance_basis": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "postpaid_lead"
+            ]
           }
         },
         "required": [
@@ -14529,7 +14550,8 @@
           "credited_idr",
           "net_idr",
           "waived_at",
-          "schedule_revision"
+          "schedule_revision",
+          "issuance_basis"
         ]
       },
       "Payment": {
@@ -15611,7 +15633,8 @@
           "resume_mode",
           "version",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "postpaid_issuance"
         ]
       },
       "BillingPolicyInput": {
@@ -15814,7 +15837,8 @@
           "lead_days",
           "grace_days",
           "rounding",
-          "resume_mode"
+          "resume_mode",
+          "postpaid_issuance"
         ]
       },
       "BillingCustomerPolicy": {
@@ -16537,6 +16561,9 @@
               "hypothetical_activation"
             ]
           }
+        ],
+        "required": [
+          "configured_postpaid_issuance"
         ]
       },
       "TriPayCheckoutInput": {
@@ -17241,6 +17268,13 @@
           },
           "calculation": {
             "$ref": "#/components/schemas/BillingPreview"
+          },
+          "issuance_basis": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "postpaid_lead"
+            ]
           }
         },
         "required": [
@@ -17251,7 +17285,8 @@
           "corrected_idr",
           "delta_idr",
           "kind",
-          "calculation"
+          "calculation",
+          "issuance_basis"
         ]
       },
       "InvoiceAdjustment": {

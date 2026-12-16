@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -261,6 +262,80 @@ final class BillingPolicyRefundTest extends TestCase
             $this->assertStringContainsString('Multiple refund events', $e->getMessage());
         }
         $this->assertDatabaseCount('payment_refunds', 3);
+    }
+
+    public function test_postpaid_policy_migration_rollback_refuses_when_lead_policy_pinned(): void
+    {
+        $owner = $this->user('+628****0610');
+        $org = $this->organization($owner);
+        $this->signIn($owner);
+        $base = "/api/v1/organizations/$org";
+        $this->putJson("$base/settings/billing", [
+            'anchor_day' => 10, 'lead_days' => 30, 'grace_days' => 3, 'rounding' => 'floor',
+            'resume_mode' => 'fixed_prorata', 'postpaid_issuance' => 'lead', 'expected_version' => 0,
+        ])->assertOk()->assertJsonPath('data.postpaid_issuance', 'lead');
+        $this->assertDatabaseCount('billing_accounts', 0);
+        $this->assertDatabaseCount('invoices', 0);
+        $migration = require database_path('migrations/2026_12_16_000022_add_postpaid_issuance_policy.php');
+        try {
+            $migration->down();
+            $this->fail('Downgrade must refuse while a pinned lead policy exists.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('postpaid lead policies', $e->getMessage());
+        }
+        $this->assertTrue(Schema::hasColumn('billing_policies', 'postpaid_issuance'));
+        $this->assertDatabaseHas('billing_policies', ['organization_id' => $org, 'postpaid_issuance' => 'lead', 'lead_days' => 30, 'rounding' => 'floor']);
+    }
+
+    public function test_exception_aggregate_is_organization_scoped_and_integer_typed(): void
+    {
+        $owner = $this->user('+628****0611');
+        $outsider = $this->user('+628****0612');
+        $org = $this->organization($owner);
+        $otherOrg = $this->organization($outsider);
+        $this->signIn($owner);
+        $base = "/api/v1/organizations/$org";
+        [$customer] = $this->locationFixture($base);
+        $today = now('Asia/Jakarta')->toDateString();
+        $receipt = $this->postJson("$base/payments/exceptions", [
+            'request_id' => (string) Str::uuid(), 'customer_id' => $customer, 'method' => 'cash',
+            'reference' => 'QA-SCOPE-A', 'amount_idr' => 10000, 'reason' => 'Org A unmatched', 'confirmed' => true,
+        ])->assertCreated()->json('data.id');
+        $this->postJson("$base/payments/$receipt/refund", [
+            'amount_idr' => 3000, 'reference' => 'QA-SCOPE-A-REFUND', 'reason' => 'Org A partial return',
+            'returned_on' => $today, 'confirmed' => true,
+        ])->assertCreated();
+
+        $this->signIn($outsider);
+        $otherBase = "/api/v1/organizations/$otherOrg";
+        [$otherCustomer] = $this->locationFixture($otherBase);
+        $otherReceipt = $this->postJson("$otherBase/payments/exceptions", [
+            'request_id' => (string) Str::uuid(), 'customer_id' => $otherCustomer, 'method' => 'transfer',
+            'reference' => 'QA-SCOPE-B', 'amount_idr' => 20000, 'reason' => 'Org B unmatched', 'confirmed' => true,
+        ])->assertCreated()->json('data.id');
+        $this->postJson("$otherBase/payments/$otherReceipt/refund", [
+            'amount_idr' => 7000, 'reference' => 'QA-SCOPE-B-REFUND', 'reason' => 'Org B partial return',
+            'returned_on' => $today, 'confirmed' => true,
+        ])->assertCreated();
+
+        $this->signIn($owner);
+        $row = $this->getJson("$base/payments/exceptions")->assertOk()->assertJsonCount(1, 'data.data')
+            ->assertJsonPath('data.data.0.id', $receipt)
+            ->assertJsonPath('data.data.0.refunded_idr', 3000)
+            ->assertJsonPath('data.data.0.remaining_idr', 7000)
+            ->assertJsonPath('data.data.0.refund_count', 1)
+            ->json('data.data.0');
+        $this->assertIsInt($row['refunded_idr']);
+        $this->assertIsInt($row['remaining_idr']);
+        $this->assertIsInt($row['refund_count']);
+        $this->assertNotSame($otherReceipt, $row['id']);
+
+        $this->signIn($outsider);
+        $this->getJson("$otherBase/payments/exceptions")->assertOk()->assertJsonCount(1, 'data.data')
+            ->assertJsonPath('data.data.0.id', $otherReceipt)
+            ->assertJsonPath('data.data.0.refunded_idr', 7000)
+            ->assertJsonPath('data.data.0.remaining_idr', 13000)
+            ->assertJsonPath('data.data.0.refund_count', 1);
     }
 
     private function invoiceFixture(string $base, string $sub): string

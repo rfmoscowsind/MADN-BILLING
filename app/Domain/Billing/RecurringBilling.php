@@ -88,16 +88,10 @@ final class RecurringBilling
             if ($sub->status !== 'active' || $terms?->billing_mode !== 'postpaid' || ! $account || ! $sub->activation_intent_id) {
                 return $empty('not_applicable');
             }
-            if (($account->postpaid_issuance ?? 'earned') === 'lead') {
-                return ['status' => 'lead_issuance', 'forecast' => null];
-            }
             $today = CarbonImmutable::now('Asia/Jakarta')->startOfDay();
             $month = CarbonImmutable::parse($account->next_cycle_month, 'Asia/Jakarta');
             $due = self::anchor($month, $account->anchor_day);
             $forecastOn = $due->subDays($account->lead_days);
-            if ($today->lt($forecastOn)) {
-                return $empty('not_due');
-            }
             $intent = DB::table('network_intents')->where('organization_id', $organization)->where('id', $sub->activation_intent_id)->first();
             if (! $intent || ! $intent->activation_verified_at || $intent->applied_state !== 'enabled' || $intent->applied_version !== $intent->version
                 || ServiceHolds::open($organization, $id)->exists()
@@ -109,6 +103,12 @@ final class RecurringBilling
             }
             if ($today->gte($due)) {
                 return $empty('awaiting_finalization');
+            }
+            if (($account->postpaid_issuance ?? 'earned') === 'lead') {
+                return ['status' => 'lead_issuance', 'forecast' => null];
+            }
+            if ($today->lt($forecastOn)) {
+                return $empty('not_due');
             }
             $start = self::anchor($month->subMonthNoOverflow(), $account->anchor_day);
             [$calculation] = self::calculateCycle($organization, $id, $account, $terms, $month, $start, $due, null);
@@ -195,7 +195,15 @@ final class RecurringBilling
                     $cutoff = $rollover && $end->toDateString() > $rollover->restored_on ? $rollover->restored_on : null;
                     // Postpaid defaults to earned-period issuance; explicit lead mode issues a payable H-lead advance invoice.
                     $postpaidLead = $terms->billing_mode === 'postpaid' && ($account->postpaid_issuance ?? 'earned') === 'lead';
-                    $issue = $terms->billing_mode === 'postpaid' && ! $postpaidLead ? $due : $due->subDays($account->lead_days);
+                    if ($terms->billing_mode === 'prepaid') {
+                        $issue = $due->subDays($account->lead_days);
+                    } elseif ($postpaidLead) {
+                        $leadIssue = $due->subDays($account->lead_days);
+                        // Do not issue a postpaid advance before the service period starts (short-month lead overflow).
+                        $issue = $leadIssue->lt($start) ? $start : $leadIssue;
+                    } else {
+                        $issue = $due;
+                    }
                     $issuanceBasis = $postpaidLead ? 'postpaid_lead' : 'standard';
                     if ($today->lt($issue) && $cutoff === null) {
                         break;
@@ -203,7 +211,10 @@ final class RecurringBilling
                     [$calculation, $discount] = self::calculateCycle($organization, $id, $account, $terms, $month, $start, $end, $cutoff);
                     $calculation['issuance_basis'] = $issuanceBasis;
                     $calculation['lead_issued'] = $postpaidLead;
-                    $calculation['unearned_days_at_issuance'] = $postpaidLead && $due->gt($today) ? (int) $today->diffInDays($due) : 0;
+                    $unearned = $postpaidLead && $due->gt($today)
+                        ? min((int) $calculation['period_days'], (int) $today->diffInDays($due))
+                        : 0;
+                    $calculation['unearned_days_at_issuance'] = max(0, $unearned);
                     $discounts = DB::table('billing_discounts')->where('organization_id', $organization)->where('subscription_id', $id);
                     if ($discount && $calculation['discount_idr'] > 0) {
                         $used = $discount->cycles_used + 1;

@@ -36,11 +36,16 @@ final class BillingCalendar
             ? $round($subtotal * (int) $input['discount_value'], 10000)
             : (int) $input['discount_value'];
         $discount = min($discount, $subtotal);
+        $issue = $due->subDays((int) $input['lead_days']);
+        // Postpaid advance issuance may not precede the service period it bills.
+        if ($input['billing_mode'] === 'postpaid' && $issue->lt($start)) {
+            $issue = $start;
+        }
 
         return [
             'period_start' => $start->toDateString(),
             'period_end_exclusive' => $end->toDateString(),
-            'issue_on' => $due->subDays((int) $input['lead_days'])->toDateString(),
+            'issue_on' => $issue->toDateString(),
             'due_on' => $due->toDateString(),
             'isolation_eligible_on' => $due->addDays((int) $input['grace_days'] + 1)->toDateString(),
             'period_days' => $days, 'chargeable_days' => $chargeable,

@@ -18,6 +18,7 @@ final class PaymentExceptionController
         Access::requirePermission($request->user(), $organization, 'payments.read');
         $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:100000']]);
         $refunds = DB::table('payment_refunds')
+            ->where('organization_id', $organization)
             ->selectRaw('organization_id, payment_id, SUM(amount_idr) AS refunded_idr, COUNT(*) AS refund_count, MAX(returned_on) AS last_returned_on')
             ->groupBy('organization_id', 'payment_id');
 
@@ -27,9 +28,9 @@ final class PaymentExceptionController
             })->where('p.organization_id', $organization)->where('p.unallocated_idr', '>', 0)
             ->orderByDesc('p.verified_at')->orderBy('p.id')
             ->select('p.*')
-            ->selectRaw('COALESCE(r.refunded_idr, 0)::bigint AS refunded_idr')
-            ->selectRaw('(p.unallocated_idr - COALESCE(r.refunded_idr, 0))::bigint AS remaining_idr')
-            ->selectRaw('COALESCE(r.refund_count, 0)::bigint AS refund_count')
+            ->selectRaw('CAST(COALESCE(r.refunded_idr, 0) AS BIGINT) AS refunded_idr')
+            ->selectRaw('CAST(p.unallocated_idr - COALESCE(r.refunded_idr, 0) AS BIGINT) AS remaining_idr')
+            ->selectRaw('CAST(COALESCE(r.refund_count, 0) AS BIGINT) AS refund_count')
             ->addSelect('r.last_returned_on')
             ->paginate(50)
             ->through(fn ($row) => [
