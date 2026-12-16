@@ -138,10 +138,24 @@ final class ProvisioningTest extends TestCase
         $this->travelTo(CarbonImmutable::parse('2027-01-21 10:00:00', 'Asia/Jakarta'));
         $this->postJson("$base/subscriptions/$sub/holds/$cuti/release", ['reason' => 'Leave ended'])->assertOk();
         $this->assertSame(1, $worker->sync($org)['applied']);
+        $this->assertDatabaseHas('billing_pauses', ['subscription_id' => $sub, 'end_on' => null]);
+        $this->assertSame(1, $billing->run($org)['blocked']);
+        $online = true;
+        $this->assertSame(1, $worker->sync($org)['restored']);
+        $this->assertSame(0, $worker->sync($org)['restored']);
         $this->assertDatabaseHas('billing_pauses', ['subscription_id' => $sub, 'end_on' => '2027-01-21']);
         $this->assertDatabaseHas('network_intents', ['id' => $id, 'applied_state' => 'enabled']);
         $this->assertSame(1, $billing->run($org)['blocked']);
         $this->assertDatabaseCount('invoices', 1);
+        // Discount setup is independent from billing review and cannot change an existing invoice.
+        $discounts = "$base/subscriptions/$sub/discounts";
+        $grant = ['request_id' => (string) Str::uuid(), 'kind' => 'percent_bps', 'value' => 10000,
+            'starts_on' => '2027-01-21', 'cycle_limit' => 1, 'reason' => 'One free month'];
+        $promo = $this->postJson($discounts, $grant)->assertCreated()->json('data.id');
+        $this->postJson($discounts, $grant)->assertOk()->assertJsonPath('data.id', $promo);
+        $this->postJson($discounts, [...$grant, 'request_id' => (string) Str::uuid()])->assertConflict();
+        $this->getJson($discounts)->assertOk()->assertJsonPath('data.data.0.cycles_used', 0);
+        $this->assertDatabaseHas('invoices', ['id' => $invoice->id, 'amount_idr' => 125806]);
         $this->travelBack();
     }
 

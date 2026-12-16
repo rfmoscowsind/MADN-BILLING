@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BillingController;
+use App\Http\Controllers\BillingDiscountController;
 use App\Http\Controllers\BillingPolicyController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\CustomerController;
@@ -81,6 +82,9 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::get('/payments/exceptions', [PaymentExceptionController::class, 'index']);
             Route::post('/payments/exceptions', [PaymentExceptionController::class, 'record']);
             Route::post('/payments/{payment}/refund', [PaymentExceptionController::class, 'refund'])->whereUuid('payment');
+            Route::get('/subscriptions/{subscription}/discounts', [BillingDiscountController::class, 'index'])->whereUuid('subscription');
+            Route::post('/subscriptions/{subscription}/discounts', [BillingDiscountController::class, 'store'])->whereUuid('subscription');
+            Route::post('/subscriptions/{subscription}/discounts/{discount}/close', [BillingDiscountController::class, 'close'])->whereUuid('subscription')->whereUuid('discount');
             Route::get('/billing/reviews', [ServiceHoldController::class, 'reviews']);
             Route::get('/subscriptions/{subscription}/holds', [ServiceHoldController::class, 'index'])->whereUuid('subscription');
             Route::post('/subscriptions/{subscription}/holds', [ServiceHoldController::class, 'store'])->whereUuid('subscription');

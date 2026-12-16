@@ -77,6 +77,11 @@ final class RecurringBilling
 
                     return;
                 }
+                if (DB::table('billing_pauses')->where('organization_id', $organization)->where('subscription_id', $id)->whereNull('end_on')->exists()) {
+                    $counts['blocked']++;
+
+                    return;
+                }
                 if (DB::table('billing_review_items')->where('organization_id', $organization)->where('subscription_id', $id)->exists()) {
                     $counts['blocked']++;
 
@@ -101,14 +106,30 @@ final class RecurringBilling
                     if ($account->first_cycle && $account->first_period === 'free_until_anchor' && $account->activated_on > $start->toDateString()) {
                         $pauses[] = ['start' => $start->toDateString(), 'end' => $end->toDateString()];
                     }
-                    $calculation = BillingCalendar::preview([
+                    $discounts = DB::table('billing_discounts')->where('organization_id', $organization)->where('subscription_id', $id);
+                    $discount = (clone $discounts)->whereNull('closed_at')->where('starts_on', '<=', $start->toDateString())->first();
+                    $inputs = [
                         'cycle_month' => $month->format('Y-m'), 'anchor_day' => $account->anchor_day,
                         'billing_mode' => $terms->billing_mode, 'activation_date' => $account->activated_on,
                         'monthly_price_idr' => $terms->monthly_price_idr, 'lead_days' => $account->lead_days,
                         'grace_days' => $account->grace_days, 'rounding' => $account->rounding,
-                        'excluded_intervals' => $pauses, 'discount_kind' => 'nominal', 'discount_value' => 0,
-                    ]);
+                        'excluded_intervals' => $pauses, 'discount_kind' => $discount?->kind ?? 'nominal', 'discount_value' => $discount?->value ?? 0,
+                    ];
+                    $calculation = BillingCalendar::preview($inputs);
                     unset($calculation['preview_only']);
+                    $calculation['inputs'] = $inputs;
+                    $calculation['discount_grant_id'] = $calculation['discount_idr'] > 0 ? $discount?->id : null;
+                    if ($discount && $calculation['discount_idr'] > 0) {
+                        $used = $discount->cycles_used + 1;
+                        $closed = $discount->cycle_limit !== null && $used >= $discount->cycle_limit;
+                        (clone $discounts)->where('id', $discount->id)->update([
+                            'cycles_used' => $used, 'closed_at' => $closed ? now() : null,
+                            'close_reason' => $closed ? 'Cycle limit reached' : null,
+                        ]);
+                        if ($closed) {
+                            Audit::record('billing.discount_exhausted', null, $organization, $discount->id);
+                        }
+                    }
                     $invoice = null;
                     $amount = $calculation['total_idr'];
                     if ($amount > 0) {

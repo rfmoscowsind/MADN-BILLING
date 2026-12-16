@@ -88,7 +88,17 @@ final class ServiceHolds
                     ]);
                 }
             }
-        } elseif ($intent->desired_state === 'enabled' && (clone $pauses)->exists()) {
+        }
+    }
+
+    // Caller has verified a fresh enabled PPP session after the projection.
+    public static function restored(object $intent): void
+    {
+        $organization = $intent->organization_id;
+        $subscription = $intent->subscription_id;
+        $today = CarbonImmutable::now('Asia/Jakarta')->startOfDay();
+        $pauses = DB::table('billing_pauses')->where('organization_id', $organization)->where('subscription_id', $subscription)->whereNull('end_on');
+        if ($intent->desired_state === 'enabled' && (clone $pauses)->exists()) {
             $account = DB::table('billing_accounts')->where('organization_id', $organization)->where('subscription_id', $subscription)->first();
             $end = $today;
             if ($account && $account->resume_mode === 'fixed_free') {
@@ -114,6 +124,7 @@ final class ServiceHolds
                 }
             }
             $pauses->update(['end_on' => $end->toDateString()]);
+            Audit::record('service.reconnect_verified', null, $organization, $subscription);
         }
     }
 }
