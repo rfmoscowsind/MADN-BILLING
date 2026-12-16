@@ -34,6 +34,8 @@ final class CatalogSubscriptionTest extends TestCase
         $id = $this->postJson($path, [...$input, 'status' => 'active', 'activated_at' => now()->toISOString()])
             ->assertCreated()->assertJsonPath('data.status', 'pending_installation')
             ->assertJsonPath('data.activated_at', null)->assertJsonPath('data.monthly_price_idr', 150000)->json('data.id');
+        $this->postJson($path, [...$input, 'request_id' => strtoupper($input['request_id']), 'product_id' => strtoupper($input['product_id'])])
+            ->assertOk()->assertJsonPath('data.id', $id);
         $this->postJson($path, $input)->assertOk()->assertJsonPath('data.id', $id);
         $this->postJson("$base/products/$product/revisions", [...$this->terms(), 'monthly_price_idr' => 200000, 'expected_revision' => 1])
             ->assertCreated()->assertJsonPath('data.revision', 2);

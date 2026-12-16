@@ -3996,8 +3996,13 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "boolean"
-            }
+              "type": "integer",
+              "enum": [
+                0,
+                1
+              ]
+            },
+            "description": "1 available, 0 unavailable; omit for all."
           },
           {
             "name": "q",

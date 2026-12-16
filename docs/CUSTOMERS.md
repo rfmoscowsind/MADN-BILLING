@@ -16,3 +16,5 @@ Next M1.1b: versioned product catalog, pending installation subscriptions and or
 
 ## QA evidence — 2026-12-16
 M0.2c commit a03f6db: 21 tests/228 assertions, Pint 33 files, Vue typecheck/build PASS. M1.1a commit 4d87d85: migration on local synthetic PostgreSQL 17.12, PHP syntax, PHPUnit 25 tests/300 assertions PASS. One single-quote style issue fixed in 858bc0b; Pint 36 files and Vue typecheck/build then PASS. No new dependencies, no GitHub Actions, no live data/network changes. Browser interaction and responsive layout not verified (no browser installed in QA LXC). Previous M0.2b separate HTTP smoke blocker remains; no production readiness assertion.
+
+M1.1b/c now adds pending subscription per location and installation quote/approval via [catalog](CATALOG-SUBSCRIPTIONS.md) and [orders](INSTALLATION-ORDERS.md). Earlier M1.1a statements describe the historical directory-only slice. No live activation or invoices yet.

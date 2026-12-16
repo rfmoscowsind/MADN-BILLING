@@ -32,6 +32,8 @@ final class SubscriptionController
             'product_id' => ['required', 'uuid'],
             'product_revision' => ['required', 'integer', 'min:1', 'max:2147483647'],
         ]);
+        $input['request_id'] = strtolower($input['request_id']);
+        $input['product_id'] = strtolower($input['product_id']);
         $revision = (int) $input['product_revision'];
         [$id, $created] = DB::transaction(function () use ($request, $organization, $customer, $location, $input, $revision): array {
             $this->location($organization, $customer, $location, true);

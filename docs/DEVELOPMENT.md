@@ -43,3 +43,5 @@ M0.2a QA results and known limits: [IDENTITY.md](IDENTITY.md#qa-evidence-2026-12
 M0.2b: [identity security and operator assistance](IDENTITY-SECURITY.md). Registration is disabled by default; synthetic tests enable it explicitly. No production registration before manual verification and contested-number support procedures are approved.
 
 M1.1a: [customer accounts and service locations](CUSTOMERS.md). Apply the new migrations only to authorized local QA databases. Do not enable billing or network provisioning based on directory creation.
+
+M1.1b/c: [versioned catalog and subscriptions](CATALOG-SUBSCRIPTIONS.md), [installation quote and commercial gate](INSTALLATION-ORDERS.md). Run new migrations only in authorized QA; no actual payment, activation or provisioning endpoints. Product revision and order state tests use synthetic local PostgreSQL.
