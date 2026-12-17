@@ -3,12 +3,14 @@
 namespace Tests\Feature;
 
 use App\Domain\Billing\RecurringBilling;
+use App\Domain\Migration\BillingNewBatchPlanner;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 final class LegacyImportTest extends TestCase
@@ -264,6 +266,168 @@ final class LegacyImportTest extends TestCase
             ->assertJsonPath('data.services.0.status', 'legacy_unbound');
         $this->assertDatabaseCount('network_intents', 0);
         $this->assertDatabaseCount('billing_accounts', 0);
+    }
+
+    public function test_offline_billingnew_plan_splits_104_services_and_preserves_all_opening_balances(): void
+    {
+        [$org, $base, $product] = $this->fixture('+6286200000941');
+        $ipoe = $this->postJson("$base/products", [
+            'code' => 'legacy-ipoe-qa', 'name' => 'Synthetic IPoE', 'billing_mode' => 'prepaid', 'access_type' => 'ipoe',
+            'monthly_price_idr' => 150000, 'download_kbps' => 10000, 'upload_kbps' => 5000,
+            'installation_fee_idr' => 0, 'installation_timing' => 'free', 'available' => true,
+        ])->assertCreated()->json('data.id');
+        $snapshot = $this->batchSnapshot($product, $ipoe);
+        $planner = new BillingNewBatchPlanner;
+        $plan = $planner->plan($snapshot);
+        $this->assertSame(2, $plan['manifest']['batch_count']);
+        $this->assertSame($snapshot['expected_totals'], $plan['manifest']['source_totals']);
+        $this->assertSame([100, 4], array_column(array_column($plan['manifest']['batches'], 'expected_totals'), 'services'));
+        $this->assertSame([200, 8], array_column(array_column($plan['manifest']['batches'], 'expected_totals'), 'open_items'));
+        $reordered = [...$snapshot, 'customers' => array_reverse($snapshot['customers']),
+            'invoices' => array_reverse($snapshot['invoices']), 'product_map' => array_reverse($snapshot['product_map'])];
+        $this->assertSame($plan, $planner->plan($reordered));
+        $this->assertDatabaseCount('legacy_imports', 0);
+        foreach ($plan['batches'] as $index => $batch) {
+            $meta = $plan['manifest']['batches'][$index];
+            $this->assertSame($meta['sha256'], hash('sha256', $batch['bytes']));
+            $this->assertSame($meta['bytes'], strlen($batch['bytes']));
+            $this->assertLessThanOrEqual(524288, $meta['bytes']);
+            $this->assertSame($snapshot['source'], $batch['payload']['source']);
+            $draft = $this->postJson("$base/migration/imports/billingnew", json_decode($batch['bytes'], true, 512, JSON_THROW_ON_ERROR))
+                ->assertCreated()->assertJsonCount(0, 'data.conflicts')->json('data');
+            $this->postJson("$base/migration/imports/{$draft['id']}/commit", [
+                'expected_digest' => $draft['digest'], 'note' => 'Synthetic batch control totals', 'confirmed' => true,
+            ])->assertOk();
+            $this->getJson("$base/migration/imports/{$draft['id']}/reconciliation")->assertOk()->assertJsonPath('data.integrity_ok', true)
+                ->assertJsonPath('data.open_original_idr', $meta['expected_totals']['opening_idr']);
+        }
+        $this->assertDatabaseCount('customer_accounts', 104);
+        $this->assertDatabaseCount('service_locations', 104);
+        $this->assertDatabaseCount('subscriptions', 104);
+        $this->assertDatabaseCount('invoices', 208);
+        $this->assertSame(2080000, (int) DB::table('invoices')->sum('amount_idr'));
+        $this->assertSame(104, DB::table('subscriptions')->where('status', 'legacy_unbound')->count());
+        $this->assertSame(97, DB::table('subscriptions')->where('product_id', $product)->count());
+        $this->assertSame(7, DB::table('subscriptions')->where('product_id', $ipoe)->count());
+        $this->assertDatabaseCount('payments', 0);
+        $this->assertDatabaseCount('network_intents', 0);
+        $this->assertDatabaseCount('billing_accounts', 0);
+        Http::assertNothingSent();
+    }
+
+    public function test_offline_billingnew_plan_fails_closed_on_unsupported_or_unreconciled_rows(): void
+    {
+        $planner = new BillingNewBatchPlanner;
+        $base = $this->batchSnapshot((string) Str::uuid(), (string) Str::uuid());
+        $cases = [];
+        foreach ([
+            ['customers', 0, 'access_type', 'static'],
+            ['customers', 0, 'password_pppoe', 'synthetic-forbidden-field'],
+            ['customers', 0, 'deleted_at', '2026-11-01'],
+            ['customers', 0, 'paket_id', 999],
+            ['invoices', 0, 'active_paid_count', 1],
+            ['invoices', 0, 'customer_id', 999],
+            ['invoices', 0, 'amount', '10000.50'],
+            ['invoices', 0, 'issued_on', '2026-12-02'],
+            ['invoices', 1, 'id', $base['invoices'][0]['id']],
+            ['customers', 1, 'id', $base['customers'][0]['id']],
+        ] as [$collection, $index, $field, $value]) {
+            $changed = $base;
+            $changed[$collection][$index][$field] = $value;
+            $cases[] = $changed;
+        }
+        $changed = $base;
+        $changed['expected_totals']['opening_idr']--;
+        $cases[] = $changed;
+        $changed = $base;
+        $changed['product_map'][] = $changed['product_map'][0];
+        $cases[] = $changed;
+        $changed = $base;
+        $changed['raw_password'] = 'synthetic-forbidden-field';
+        $cases[] = $changed;
+        $changed = $base;
+        foreach ($changed['invoices'] as &$invoice) {
+            $invoice['customer_id'] = 1;
+        }
+        unset($invoice);
+        $cases[] = $changed;
+        foreach ($cases as $index => $snapshot) {
+            try {
+                $planner->plan($snapshot);
+                $this->fail("Invalid snapshot case $index accepted.");
+            } catch (\InvalidArgumentException|ValidationException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+        $this->assertDatabaseCount('legacy_imports', 0);
+        Http::assertNothingSent();
+    }
+
+    public function test_offline_billingnew_command_writes_private_files_and_refuses_overwrite(): void
+    {
+        $root = sys_get_temp_dir().'/madn-plan-'.bin2hex(random_bytes(8));
+        $this->assertTrue(mkdir($root, 0700));
+        $input = $root.'/input.json';
+        $output = $root.'/output';
+        $bad = $root.'/bad';
+        try {
+            $snapshot = $this->batchSnapshot((string) Str::uuid(), (string) Str::uuid());
+            file_put_contents($input, json_encode($snapshot, JSON_THROW_ON_ERROR));
+            $this->artisan('legacy:plan-billingnew', ['snapshot' => $input, 'output' => $output])->assertSuccessful();
+            $manifest = json_decode(file_get_contents($output.'/manifest.json'), true, 512, JSON_THROW_ON_ERROR);
+            $this->assertSame(2, $manifest['batch_count']);
+            $this->assertSame(0700, fileperms($output) & 0777);
+            $this->assertSame(0600, fileperms($output.'/manifest.json') & 0777);
+            foreach ($manifest['batches'] as $batch) {
+                $path = $output.'/'.$batch['file'];
+                $this->assertSame(0600, fileperms($path) & 0777);
+                $this->assertSame($batch['sha256'], hash_file('sha256', $path));
+                $this->assertSame($batch['bytes'], filesize($path));
+            }
+            $before = hash_file('sha256', $output.'/manifest.json');
+            $this->artisan('legacy:plan-billingnew', ['snapshot' => $input, 'output' => $output])->assertFailed();
+            $this->assertSame($before, hash_file('sha256', $output.'/manifest.json'));
+            $snapshot['customers'][0]['access_type'] = 'static';
+            file_put_contents($input, json_encode($snapshot, JSON_THROW_ON_ERROR));
+            $this->artisan('legacy:plan-billingnew', ['snapshot' => $input, 'output' => $bad])->assertFailed();
+            $this->assertDirectoryDoesNotExist($bad);
+            $this->assertDatabaseCount('legacy_imports', 0);
+            Http::assertNothingSent();
+        } finally {
+            foreach ([$output.'/batch-001.json', $output.'/batch-002.json', $output.'/manifest.json', $input] as $file) {
+                if (is_file($file)) {
+                    unlink($file);
+                }
+            }
+            if (is_dir($output)) {
+                rmdir($output);
+            }
+            rmdir($root);
+        }
+    }
+
+    private function batchSnapshot(string $pppoe, string $ipoe): array
+    {
+        $customers = [];
+        $invoices = [];
+        for ($id = 1; $id <= 104; $id++) {
+            $customers[] = [
+                'id' => $id, 'nama' => 'Synthetic service '.$id, 'nomor_hpwa' => null, 'email' => null,
+                'paket_id' => $id <= 97 ? 7 : 8, 'access_type' => $id <= 97 ? 'pppoe' : 'ipoe',
+                'deleted_at' => null, 'segment' => 'residential', 'site_label' => 'QA site', 'site_address' => 'Synthetic address',
+            ];
+            foreach ([0, 1] as $n) {
+                $invoices[] = ['id' => $id * 2 + $n, 'customer_id' => $id, 'status' => 'pending',
+                    'issued_on' => '2026-11-01', 'due_date' => '2026-11-10', 'amount' => '10000.00', 'active_paid_count' => 0];
+            }
+        }
+
+        return ['format' => 'billingnew-v1', 'request_id' => (string) Str::uuid(), 'source' => 'billingnew-qa-batches',
+            'cutoff_on' => '2026-12-01', 'expected_totals' => ['customers' => 104, 'locations' => 104, 'services' => 104, 'open_items' => 208, 'opening_idr' => 2080000],
+            'product_map' => [
+                ['paket_id' => 7, 'access_type' => 'pppoe', 'product_id' => $pppoe, 'product_revision' => 1],
+                ['paket_id' => 8, 'access_type' => 'ipoe', 'product_id' => $ipoe, 'product_revision' => 1],
+            ], 'customers' => $customers, 'invoices' => $invoices];
     }
 
     private function fixture(string $phone): array

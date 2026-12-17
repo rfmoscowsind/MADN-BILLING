@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Domain\Identity\Audit;
 use App\Domain\Identity\OrganizationAccess as Access;
 use App\Domain\Identity\Registration;
+use App\Domain\Migration\BillingNewBatchPlanner;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -31,40 +32,7 @@ final class LegacyImportController
     {
         $this->authorize($request, $organization, true);
         abort_if(strlen($request->getContent()) > 524288, 413);
-        $input = $request->validate([
-            'format' => ['required', 'in:billingnew-v1'],
-            'request_id' => ['required', 'uuid'],
-            'source' => ['required', 'string', 'max:80', 'regex:/^billingnew(?:[._-][a-z0-9]+)*$/D'],
-            'cutoff_on' => ['required', 'date_format:Y-m-d'],
-            'expected_totals' => ['required', 'array:customers,locations,services,open_items,opening_idr'],
-            'product_map' => ['required', 'array', 'list', 'min:1', 'max:100'],
-            'product_map.*' => ['required', 'array:paket_id,access_type,product_id,product_revision'],
-            'product_map.*.paket_id' => ['required', 'integer', 'min:1', 'max:2147483647'],
-            'product_map.*.access_type' => ['required', 'in:pppoe,ipoe'],
-            'product_map.*.product_id' => ['required', 'uuid'],
-            'product_map.*.product_revision' => ['required', 'integer', 'min:1', 'max:2147483647'],
-            'customers' => ['required', 'array', 'list', 'min:1', 'max:100'],
-            'customers.*' => ['required', 'array:id,nama,nomor_hpwa,email,paket_id,access_type,deleted_at,segment,site_label,site_address'],
-            'customers.*.id' => ['required', 'integer', 'distinct', 'min:1', 'max:4294967295'],
-            'customers.*.nama' => ['required', 'string', 'max:128'],
-            'customers.*.nomor_hpwa' => ['present', 'nullable', 'string', 'max:32'],
-            'customers.*.email' => ['present', 'nullable', 'email:rfc', 'max:128'],
-            'customers.*.paket_id' => ['required', 'integer', 'min:1', 'max:2147483647'],
-            'customers.*.access_type' => ['required', 'in:pppoe,ipoe'],
-            'customers.*.deleted_at' => ['present', 'nullable'],
-            'customers.*.segment' => ['required', 'in:residential,business'],
-            'customers.*.site_label' => ['required', 'string', 'max:100'],
-            'customers.*.site_address' => ['required', 'string', 'max:1000'],
-            'invoices' => ['present', 'array', 'list', 'max:200'],
-            'invoices.*' => ['required', 'array:id,customer_id,status,issued_on,due_date,amount,active_paid_count'],
-            'invoices.*.id' => ['required', 'integer', 'distinct', 'min:1', 'max:4294967295'],
-            'invoices.*.customer_id' => ['required', 'integer', 'min:1', 'max:4294967295'],
-            'invoices.*.status' => ['required', 'in:pending'],
-            'invoices.*.issued_on' => ['required', 'date_format:Y-m-d'],
-            'invoices.*.due_date' => ['required', 'date_format:Y-m-d'],
-            'invoices.*.amount' => ['required', 'string', 'regex:/^[1-9][0-9]{0,9}(?:\.0{1,2})?$/D'],
-            'invoices.*.active_paid_count' => ['required', 'integer', 'in:0'],
-        ]);
+        $input = $request->validate(BillingNewBatchPlanner::rules());
         $mapping = [];
         foreach ($input['product_map'] as $product) {
             $key = (int) $product['paket_id'].':'.$product['access_type'];
