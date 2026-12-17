@@ -47,14 +47,23 @@ final class ObservedBindingController
             abort_if(DB::table('network_intents')->where('organization_id', $organization)->where('subscription_id', '<>', $sub->id)->where('pppoe_username', $observed['username'])->exists(), 409);
             $nas = DB::table('nas_devices')->where('organization_id', $organization)->where('id', $data['nas_id'])->first();
             abort_if(DB::table('network_intents')->where('organization_id', $organization)->where('subscription_id', '<>', $sub->id)->where('domain_id', $nas->domain_id)->where('ip_address', $observed['ip_address'])->exists(), 409);
-            $dynamicPool = DB::table('ip_pools')->where('organization_id', $organization)->where('domain_id', $nas->domain_id)
-                ->where('allocation_mode', 'dynamic_pppoe')->whereRaw('CAST(? AS inet) <<= network', [$observed['ip_address']])->first();
-            abort_if($dynamicPool && (! $intent || $intent->pool_id !== $dynamicPool->id || $intent->access_mode !== 'pppoe_dynamic'), 409);
+            $pool = DB::table('ip_pools')->where('organization_id', $organization)->where('domain_id', $nas->domain_id)
+                ->whereRaw('CAST(? AS inet) <<= network', [$observed['ip_address']])->first();
+            abort_if($pool && ! AddressMode::contains($pool->network, $observed['ip_address']), 409, 'Observed IP is not a usable pool address.');
+            abort_if(DB::table('ip_exclusions')->where('organization_id', $organization)->where('domain_id', $nas->domain_id)
+                ->whereRaw('CAST(? AS inet) <<= network', [$observed['ip_address']])->exists(), 409, 'Observed IP is excluded.');
+            abort_if($pool && $pool->allocation_mode === 'dynamic_pppoe'
+                && (! $intent || $intent->pool_id !== $pool->id || $intent->access_mode !== 'pppoe_dynamic'), 409);
             $bindings = DB::table('observed_network_bindings')->where('organization_id', $organization)->whereNull('released_at');
             abort_if((clone $bindings)->where('subscription_id', '<>', $sub->id)->where('observed_ip', $observed['ip_address'])->whereIn('nas_id', DB::table('nas_devices')->where('organization_id', $organization)->where('domain_id', $nas->domain_id)->select('id'))->exists(), 409);
             $old = (clone $bindings)->where('subscription_id', $sub->id)->first();
             if ($old && $old->nas_id === $data['nas_id'] && $old->pppoe_username === $observed['username'] && $old->serial === $observed['serial'] && $old->acs_device_id === $observed['acs_device_id'] && $old->observed_ip === $observed['ip_address']) {
-                return $old;
+                // Reverification is based on a new ACS/NAS read, not the stored observation.
+                DB::table('observed_network_bindings')->where('organization_id', $organization)->where('id', $old->id)
+                    ->update(['observed_at' => now(), 'updated_at' => now()]);
+                Audit::record('migration.identity_reverified', $request->user()->id, $organization, $old->id);
+
+                return DB::table('observed_network_bindings')->where('organization_id', $organization)->where('id', $old->id)->first();
             }
             abort_if($old || $bindings->where(fn ($q) => $q->where('pppoe_username', $observed['username'])->orWhere('serial', $observed['serial'])->orWhere('acs_device_id', $observed['acs_device_id']))->exists(), 409);
             $id = (string) Str::uuid();

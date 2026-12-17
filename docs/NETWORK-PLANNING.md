@@ -23,3 +23,8 @@ Separate IPv6 pools per routing domain, canonical global-unicast/ULA /32–/64, 
 
 ## IPv4 pool availability
 Fixed pools report usable capacity, known occupied/excluded addresses, remaining inventory and the first candidate IPv4. The union of exclusion CIDRs, planned reservations and unreleased observations is counted once, clipped to the usable host range; even large CIDRs are processed as intervals, not individual addresses. Dynamic pools report capacity only because actual occupancy is external. The organization-scoped GET endpoint and UI are advisory, not live device discovery or reservation; existing reservation and adapter checks still apply. No network writes.
+
+
+## Symmetric observed-binding and IPAM conflict checks
+
+Binding cannot claim excluded IPv4, network/broadcast endpoints of known pools or an unmatched dynamic pool; adding an exclusion or fixed pool whose boundaries conflict with an unreleased observation is rejected under the same organization lock. Bindings outside known pools are allowed for legacy discovery only. Exact repeated binding performs a fresh ACS/NAS observation and updates recorded verification time with audit, not a cached success. No provisioning or live network modification.

@@ -179,6 +179,13 @@ final class NetworkPlanController
                 }
                 abort_if($this->table($organization, 'ip_pools')->where('domain_id', $data['domain_id'])
                     ->whereRaw('network && CAST(? AS cidr)', [$data['network']])->exists(), 409);
+                if ($data['allocation_mode'] === 'fixed') {
+                    [$first, $last] = AddressMode::usableRange($data['network']);
+                    abort_if($this->table($organization, 'observed_network_bindings')->whereNull('released_at')
+                        ->whereIn('nas_id', $this->table($organization, 'nas_devices')->where('domain_id', $data['domain_id'])->select('id'))
+                        ->whereIn('observed_ip', [long2ip($first - 1), long2ip($last + 1)])->exists(), 409,
+                        'Pool boundaries conflict with a recorded binding.');
+                }
             }
             if ($resource === 'exclusions') {
                 $pool = $this->table($organization, 'ip_pools')->where('id', $data['pool_id'])->first();
@@ -189,6 +196,9 @@ final class NetworkPlanController
                 $data['domain_id'] = $pool->domain_id;
                 abort_if($this->table($organization, 'network_intents')->where('domain_id', $pool->domain_id)
                     ->whereRaw('ip_address <<= CAST(? AS cidr)', [$data['network']])->exists(), 409);
+                abort_if($this->table($organization, 'observed_network_bindings')->whereNull('released_at')
+                    ->whereIn('nas_id', $this->table($organization, 'nas_devices')->where('domain_id', $pool->domain_id)->select('id'))
+                    ->whereRaw('observed_ip <<= CAST(? AS cidr)', [$data['network']])->exists(), 409, 'Exclusion overlaps a recorded binding.');
                 abort_if($this->table($organization, 'ip_exclusions')->where('domain_id', $pool->domain_id)
                     ->whereRaw('network && CAST(? AS cidr)', [$data['network']])->exists(), 409);
             }

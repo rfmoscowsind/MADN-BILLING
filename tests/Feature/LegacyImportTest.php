@@ -173,6 +173,99 @@ final class LegacyImportTest extends TestCase
         $this->getJson("$base/migration/imports/{$draft['id']}")->assertOk()->assertJsonCount(4, 'data.mapping');
     }
 
+    public function test_committed_batch_reconciliation_detects_ledger_drift_and_binding_age_without_adoption(): void
+    {
+        [$org, $base, $product] = $this->fixture('+6286200000938');
+        $draft = $this->postJson("$base/migration/imports", $this->payload($product))->assertCreated()->json('data');
+        $path = "$base/migration/imports/{$draft['id']}";
+        $this->getJson("$path/reconciliation")->assertConflict();
+        $this->postJson("$path/commit", ['expected_digest' => $draft['digest'], 'note' => 'QA reconciled source', 'confirmed' => true])->assertOk();
+        $report = "$path/reconciliation";
+        $this->getJson($report)->assertOk()->assertJsonPath('data.inventory_only', true)
+            ->assertJsonPath('data.integrity_ok', true)->assertJsonPath('data.matched_opening_idr', 175000)
+            ->assertJsonPath('data.open_original_idr', 175000)->assertJsonPath('data.open_recovery_idr', 0)
+            ->assertJsonPath('data.services.0.binding_state', 'none')->assertJsonPath('data.services.0.status', 'legacy_unbound')
+            ->assertJsonCount(3, 'data.services')->assertJsonCount(0, 'data.conflicts');
+        $sub = DB::table('legacy_import_keys')->where('import_id', $draft['id'])->where('kind', 'subscription')->where('external_id', 'S1')->value('entity_id');
+        $invoice = DB::table('legacy_import_keys')->where('import_id', $draft['id'])->where('kind', 'invoice')->where('external_id', 'I1')->value('entity_id');
+        $this->postJson("$base/payments/verify", ['request_id' => (string) Str::uuid(), 'invoice_ids' => [$invoice],
+            'method' => 'cash', 'reference' => 'qa-reconcile-payment', 'amount_idr' => 100000, 'confirmed' => true])->assertCreated();
+        $domain = $this->postJson("$base/network/domains", ['name' => 'QA reconciliation domain'])->assertCreated()->json('data.id');
+        $nas = $this->postJson("$base/network/nas", ['name' => 'QA reconciliation NAS', 'domain_id' => $domain, 'auth_authority' => 'local'])->assertCreated()->json('data.id');
+        $binding = (string) Str::uuid();
+        DB::table('observed_network_bindings')->insert(['id' => $binding, 'organization_id' => $org, 'subscription_id' => $sub,
+            'nas_id' => $nas, 'pppoe_username' => 'qa-reconciliation', 'serial' => 'QA-RECON', 'acs_device_id' => 'QA-RECON-1',
+            'observed_ip' => '192.0.2.10', 'note' => 'Synthetic recorded evidence', 'bound_by' => auth()->id(),
+            'observed_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
+        $r = $this->getJson($report)->assertOk()->assertJsonPath('data.open_original_idr', 75000)
+            ->assertJsonPath('data.services.0.binding_state', 'recent_record')->assertJsonPath('data.services.0.open_original_idr', 0)->json('data');
+        $this->assertSame(['operator_cutover_and_live_verification_required'], $r['services'][0]['blockers']);
+        DB::table('observed_network_bindings')->where('id', $binding)->update(['observed_at' => now()->subMinutes(16)]);
+        $this->getJson($report)->assertOk()->assertJsonPath('data.services.0.binding_state', 'stale_record')
+            ->assertJsonPath('data.services.0.blockers.0', 'fresh_binding_required');
+        $other = DB::table('legacy_import_keys')->where('import_id', $draft['id'])->where('kind', 'invoice')->where('external_id', 'I2')->value('entity_id');
+        DB::table('invoices')->where('id', $other)->update(['due_on' => '2026-11-11']);
+        $this->getJson($report)->assertOk()->assertJsonPath('data.integrity_ok', false)->assertJsonPath('data.open_original_idr', null)
+            ->assertJsonPath('data.conflicts.0.reason', 'opening_invoice_mismatch')->assertJsonPath('data.services.2.open_original_idr', null);
+        $this->assertDatabaseCount('network_intents', 0);
+        $this->assertDatabaseCount('billing_accounts', 0);
+        $this->assertDatabaseCount('provisioning_outbox', 0);
+        $this->assertDatabaseCount('payments', 1);
+        [$foreign, $foreignBase] = $this->fixture('+6286200000939');
+        $this->getJson("$foreignBase/migration/imports/{$draft['id']}/reconciliation")->assertNotFound();
+        Http::assertNothingSent();
+    }
+
+    public function test_import_reconciliation_tracks_linked_reversal_recovery_separately(): void
+    {
+        [$org, $base, $product] = $this->fixture('+6286200000940');
+        $draft = $this->postJson("$base/migration/imports", $this->payload($product))->assertCreated()->json('data');
+        $path = "$base/migration/imports/{$draft['id']}";
+        $this->postJson("$path/commit", ['expected_digest' => $draft['digest'], 'note' => 'QA opening ledger', 'confirmed' => true])->assertOk();
+        $invoice = DB::table('legacy_import_keys')->where('import_id', $draft['id'])->where('kind', 'invoice')->where('external_id', 'I1')->value('entity_id');
+        DB::table('customer_accounts')->where('organization_id', $org)->update(['email' => 'synthetic@example.test']);
+        config(['tripay.enabled' => true, 'tripay.sandbox' => true, 'tripay.organization_id' => $org,
+            'tripay.reversal_resolution_enabled' => true, 'tripay.merchant_code' => 'QA',
+            'tripay.api_key' => 'synthetic-test-token', 'tripay.private_key' => 'synthetic-test-signing-key', 'tripay.channels' => ['BRIVA']]);
+        $status = 'UNPAID';
+        $checkoutId = null;
+        Http::fake(function ($request) use (&$status, &$checkoutId) {
+            if (str_ends_with($request->url(), '/transaction/create')) {
+                $checkoutId = $request['merchant_ref'];
+            }
+
+            return Http::response(['success' => true, 'data' => [
+                'merchant_ref' => $checkoutId, 'reference' => 'QA-LEGACY-REVERSAL', 'payment_method' => 'BRIVA',
+                'amount' => 104000, 'fee_customer' => 4000, 'fee_merchant' => 0, 'total_fee' => 4000,
+                'amount_received' => 100000, 'status' => $status, 'pay_code' => '1234567890', 'paid_at' => now()->timestamp,
+            ]]);
+        });
+        $id = $this->postJson("$base/payments/tripay", ['request_id' => (string) Str::uuid(),
+            'invoice_ids' => [$invoice], 'channel' => 'BRIVA'])->assertCreated()->json('data.id');
+        $status = 'PAID';
+        $this->postJson("$base/payments/tripay/$id/refresh")->assertOk()->assertJsonPath('data.status', 'paid');
+        $report = "$path/reconciliation";
+        $this->getJson($report)->assertOk()->assertJsonPath('data.open_original_idr', 75000)->assertJsonPath('data.open_recovery_idr', 0);
+        $status = 'REFUND';
+        $this->postJson("$base/payments/tripay/$id/refresh")->assertOk()->assertJsonPath('data.review_reason', 'provider_reversal');
+        $data = $this->getJson($report)->assertOk()->json('data');
+        $this->assertContains('provider_review', $data['services'][0]['blockers']);
+        $today = now('Asia/Jakarta')->toDateString();
+        $result = $this->postJson("$base/payments/tripay/$id/reversal", ['principal_idr' => 100000,
+            'evidence_reference' => 'qa-legacy-settlement', 'reversed_on' => $today, 'replacement_due_on' => $today,
+            'note' => 'Synthetic confirmed reversal', 'confirmed' => true])->assertCreated()->json('data');
+        $replacement = $result['replacements'][0]['replacement_invoice_id'];
+        $this->getJson($report)->assertOk()->assertJsonPath('data.integrity_ok', true)
+            ->assertJsonPath('data.matched_opening_idr', 175000)->assertJsonPath('data.open_original_idr', 75000)
+            ->assertJsonPath('data.open_recovery_idr', 100000)->assertJsonPath('data.services.0.open_recovery_idr', 100000);
+        $this->postJson("$base/payments/verify", ['request_id' => (string) Str::uuid(), 'invoice_ids' => [$replacement],
+            'method' => 'cash', 'reference' => 'qa-legacy-recovery', 'amount_idr' => 100000, 'confirmed' => true])->assertCreated();
+        $this->getJson($report)->assertOk()->assertJsonPath('data.open_recovery_idr', 0)->assertJsonPath('data.open_original_idr', 75000)
+            ->assertJsonPath('data.services.0.status', 'legacy_unbound');
+        $this->assertDatabaseCount('network_intents', 0);
+        $this->assertDatabaseCount('billing_accounts', 0);
+    }
+
     private function fixture(string $phone): array
     {
         $owner = User::create(['name' => 'QA owner', 'phone' => $phone, 'password' => Hash::make('synthetic-long-password')]);

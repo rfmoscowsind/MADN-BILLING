@@ -125,6 +125,7 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::post('/migration/imports', [LegacyImportController::class, 'stage']);
             Route::post('/migration/imports/billingnew', [LegacyImportController::class, 'stageBillingNew']);
             Route::get('/migration/imports/{batch}', [LegacyImportController::class, 'show'])->whereUuid('batch');
+            Route::get('/migration/imports/{batch}/reconciliation', [LegacyImportController::class, 'reconciliation'])->whereUuid('batch');
             Route::post('/migration/imports/{batch}/commit', [LegacyImportController::class, 'commit'])->whereUuid('batch');
             Route::get('/network/migration-batches', [NetworkPlanController::class, 'batches']);
             Route::post('/network/migration-batches', [NetworkPlanController::class, 'saveBatch']);

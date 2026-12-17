@@ -361,6 +361,167 @@ final class LegacyImportController
         return $errors;
     }
 
+    public function reconciliation(Request $request, int $organization, string $batch): JsonResponse
+    {
+        $this->authorize($request, $organization);
+
+        return response()->json(['data' => DB::transaction(function () use ($organization, $batch): array {
+            $this->lock($organization);
+            $row = $this->imports($organization)->where('id', $batch)->first();
+            abort_unless($row, 404);
+            abort_unless($row->committed_at, 409, 'Commit the reviewed snapshot before reconciliation.');
+            $customers = json_decode($row->payload, true, 512, JSON_THROW_ON_ERROR);
+            $totals = $this->totals($customers);
+            abort_unless(hash_equals($row->digest, $this->digest($row->source, $row->cutoff_on, $customers))
+                && $totals == json_decode($row->totals, true, 512, JSON_THROW_ON_ERROR), 409, 'Snapshot integrity failed.');
+
+            $keys = DB::table('legacy_import_keys')->where('organization_id', $organization)
+                ->where('import_id', $batch)->where('source', $row->source)->get()->groupBy('kind');
+            $map = fn (string $kind) => ($keys->get($kind) ?? collect())->pluck('entity_id', 'external_id');
+            $scoped = fn (string $table) => DB::table($table)->where('organization_id', $organization);
+            $customerKeys = $map('customer');
+            $locationKeys = $map('location');
+            $serviceKeys = $map('subscription');
+            $invoiceKeys = $map('invoice');
+            $customerRows = $scoped('customer_accounts')->whereIn('id', $customerKeys->values())->get()->keyBy('id');
+            $locations = $scoped('service_locations')->whereIn('id', $locationKeys->values())->get()->keyBy('id');
+            $subs = $scoped('subscriptions')->whereIn('id', $serviceKeys->values())->get()->keyBy('id');
+            $invoices = $scoped('invoices')->whereIn('id', $invoiceKeys->values())->get()->keyBy('id');
+            $reversals = $scoped('tripay_reversal_items')->whereIn('original_invoice_id', $invoiceKeys->values())->get()->keyBy('original_invoice_id');
+            $recoveries = $scoped('invoices')->whereIn('id', $reversals->pluck('replacement_invoice_id'))->get()->keyBy('id');
+            $allInvoiceIds = $invoices->keys()->merge($recoveries->keys());
+            $allocations = $scoped('payment_allocations')->whereIn('invoice_id', $allInvoiceIds)->get()->keyBy('invoice_id');
+            $reviews = DB::table('tripay_checkout_items as i')->join('tripay_checkouts as c', function ($join): void {
+                $join->on('c.organization_id', '=', 'i.organization_id')->on('c.id', '=', 'i.checkout_id');
+            })->where('i.organization_id', $organization)->whereIn('i.invoice_id', $allInvoiceIds)
+                ->whereIn('c.status', ['creating', 'review_required'])->distinct()->pluck('i.invoice_id')->flip();
+            $bindings = $scoped('observed_network_bindings')->whereIn('subscription_id', $subs->keys())
+                ->whereNull('released_at')->get()->keyBy('subscription_id');
+            $revisions = $scoped('product_revisions')->whereIn('product_id', $subs->pluck('product_id')->unique())
+                ->get(['product_id', 'revision', 'access_type'])->keyBy(fn ($r) => $r->product_id.':'.$r->revision);
+            $errors = [];
+            $matched = 0;
+            $outstanding = 0;
+            $recoveryOpen = 0;
+            $services = [];
+            $checkInvoice = function (?object $invoice, string $kind, ?string $subscription, int $amount) use ($allocations): bool {
+                if (! $invoice || $invoice->kind !== $kind || $invoice->subscription_id !== $subscription
+                    || (int) $invoice->amount_idr !== $amount || (int) $invoice->net_idr !== $amount || $invoice->waived_at !== null) {
+                    return false;
+                }
+                $allocation = $allocations->get($invoice->id);
+
+                return $invoice->paid_at === null ? $allocation === null : ($allocation && (int) $allocation->amount_idr === $amount);
+            };
+            foreach (['customers' => $customerKeys, 'locations' => $locationKeys, 'services' => $serviceKeys, 'open_items' => $invoiceKeys] as $kind => $mapping) {
+                if ($mapping->count() !== $totals[$kind]) {
+                    $errors[] = ['kind' => $kind, 'key' => '', 'reason' => 'mapping_count_mismatch'];
+                }
+            }
+            foreach ($customers as $customer) {
+                $customerId = $customerKeys->get($customer['legacy_id']);
+                if (! $customerRows->has($customerId)) {
+                    $errors[] = ['kind' => 'customer', 'key' => $customer['legacy_id'], 'reason' => 'mapped_customer_missing'];
+                }
+                foreach ($customer['locations'] as $location) {
+                    $locationId = $locationKeys->get($location['legacy_id']);
+                    $loc = $locations->get($locationId);
+                    if (! $loc || $loc->customer_id !== $customerId) {
+                        $errors[] = ['kind' => 'location', 'key' => $location['legacy_id'], 'reason' => 'mapped_location_mismatch'];
+                    }
+                    foreach ($location['services'] as $service) {
+                        $key = $service['legacy_id'];
+                        $id = $serviceKeys->get($key);
+                        $sub = $subs->get($id);
+                        $terms = $sub ? $revisions->get($sub->product_id.':'.$sub->product_revision) : null;
+                        $valid = $sub && $terms && $sub->customer_id === $customerId && $sub->location_id === $locationId
+                            && $sub->product_id === $service['product_id'] && (int) $sub->product_revision === (int) $service['product_revision'];
+                        if (! $valid) {
+                            $errors[] = ['kind' => 'subscription', 'key' => $key, 'reason' => 'mapped_subscription_mismatch'];
+                        }
+                        $binding = $bindings->get($id);
+                        $stamp = $binding ? strtotime($binding->observed_at) : false;
+                        $state = ! $binding ? 'none' : ($stamp !== false && $stamp <= now()->timestamp && $stamp >= now()->timestamp - 900 ? 'recent_record' : 'stale_record');
+                        $blockers = [];
+                        if (! $valid) {
+                            $blockers[] = 'mapping_integrity';
+                        }
+                        if (($terms->access_type ?? null) !== 'pppoe') {
+                            $blockers[] = 'trusted_ipoe_adapter_unverified';
+                        } elseif ($state !== 'recent_record') {
+                            $blockers[] = 'fresh_binding_required';
+                        }
+                        if (($sub->status ?? null) !== 'legacy_unbound') {
+                            $blockers[] = 'subscription_state_review';
+                        }
+                        $serviceOpen = 0;
+                        $serviceRecovery = 0;
+                        $sourceAmount = 0;
+                        $ledgerValid = true;
+                        foreach ($service['open_items'] as $item) {
+                            $amount = (int) $item['outstanding_idr'];
+                            $sourceAmount += $amount;
+                            $invoice = $invoices->get($invoiceKeys->get($item['legacy_id']));
+                            if (! $checkInvoice($invoice, 'legacy_opening', $id, $amount)
+                                || $invoice->issued_on !== $item['issued_on'] || $invoice->due_on !== $item['due_on']) {
+                                $errors[] = ['kind' => 'invoice', 'key' => $item['legacy_id'], 'reason' => 'opening_invoice_mismatch'];
+                                $ledgerValid = false;
+
+                                continue;
+                            }
+                            $matched += $amount;
+                            if ($reviews->has($invoice->id)) {
+                                $blockers[] = 'provider_review';
+                            }
+                            if ($invoice->paid_at === null) {
+                                $serviceOpen += $amount;
+                            }
+                            if ($link = $reversals->get($invoice->id)) {
+                                $replacement = $recoveries->get($link->replacement_invoice_id);
+                                if (! $invoice->paid_at || ! $checkInvoice($replacement, 'reversal_recovery', $id, $amount)) {
+                                    $errors[] = ['kind' => 'invoice', 'key' => $item['legacy_id'], 'reason' => 'recovery_invoice_mismatch'];
+                                    $ledgerValid = false;
+
+                                    continue;
+                                }
+                                if ($replacement->paid_at === null) {
+                                    $serviceRecovery += $amount;
+                                }
+                                if ($reviews->has($replacement->id)) {
+                                    $blockers[] = 'provider_review';
+                                }
+                            }
+                        }
+                        if (! $ledgerValid) {
+                            $blockers[] = 'opening_ledger_integrity';
+                        }
+                        if ($serviceOpen + $serviceRecovery > 0) {
+                            $blockers[] = 'opening_debt_review';
+                        }
+                        $outstanding += $serviceOpen;
+                        $recoveryOpen += $serviceRecovery;
+                        // This report never permits or performs adoption. The recorded binding is not current live proof.
+                        $blockers[] = 'operator_cutover_and_live_verification_required';
+                        $services[] = [
+                            'service_key' => $key, 'subscription_id' => $id, 'status' => $sub->status ?? null,
+                            'access_type' => $terms->access_type ?? null, 'binding_state' => $state,
+                            'binding_id' => $binding->id ?? null, 'observed_at' => $binding->observed_at ?? null,
+                            'opening_idr' => $sourceAmount, 'open_original_idr' => $ledgerValid ? $serviceOpen : null,
+                            'open_recovery_idr' => $ledgerValid ? $serviceRecovery : null, 'blockers' => array_values(array_unique($blockers)),
+                        ];
+                    }
+                }
+            }
+
+            return ['batch_id' => $batch, 'cutoff_on' => $row->cutoff_on, 'inventory_only' => true,
+                'integrity_ok' => $errors === [] && $matched === $totals['opening_idr'],
+                'source_totals' => $totals, 'matched_opening_idr' => $matched,
+                'open_original_idr' => $errors === [] ? $outstanding : null,
+                'open_recovery_idr' => $errors === [] ? $recoveryOpen : null,
+                'conflicts' => $errors, 'services' => $services];
+        })]);
+    }
+
     private function detail(int $organization, string $id): array
     {
         $row = $this->imports($organization)->where('id', $id)->first();

@@ -230,7 +230,8 @@ final class ProvisioningTest extends TestCase
         ], 'network.acs' => ['url' => 'https://acs.qa.test', 'paths' => ['serial' => 'Device.Serial', 'username' => 'Device.Username', 'ip_address' => 'Device.IP']]]);
         $fresh = true;
         $ip = '192.168.100.15';
-        Http::fake(function ($request) use (&$fresh, &$ip) {
+        $nasIp = $ip;
+        Http::fake(function ($request) use (&$fresh, &$ip, &$nasIp) {
             $this->assertSame('GET', $request->method());
             if (str_starts_with($request->url(), 'https://acs.qa.test/devices')) {
                 $time = $fresh ? now()->toIso8601String() : now()->subHours(2)->toIso8601String();
@@ -242,7 +243,7 @@ final class ProvisioningTest extends TestCase
                 ]]]);
             }
 
-            return Http::response([['name' => 'qa-legacy', 'address' => '192.168.100.15', 'service' => 'pppoe']]);
+            return Http::response([['name' => 'qa-legacy', 'address' => $nasIp, 'service' => 'pppoe']]);
         });
         $path = "$base/network/bindings";
         $lookup = ['nas_id' => $net['nas_id'], 'kind' => 'serial', 'value' => 'QA-SERIAL'];
@@ -255,8 +256,20 @@ final class ProvisioningTest extends TestCase
         $fresh = false;
         $this->postJson($path, $input)->assertStatus(503);
         $fresh = true;
+        $this->postJson("$base/network/exclusions", ['pool_id' => $net['pool_id'], 'network' => '192.168.100.16/32', 'reason' => 'Gateway'])->assertCreated();
+        foreach (['192.168.100.0', '192.168.100.255', '192.168.100.16'] as $forbidden) {
+            $ip = $nasIp = $forbidden;
+            $this->postJson($path, [...$input, 'expected_ip' => $forbidden])->assertConflict();
+        }
+        $ip = $nasIp = '192.168.100.15';
         $id = $this->postJson($path, $input)->assertCreated()->json('data.id');
+        $this->postJson("$base/network/exclusions", ['pool_id' => $net['pool_id'], 'network' => '192.168.100.15/32', 'reason' => 'QA'])->assertConflict();
+        $first = DB::table('observed_network_bindings')->where('id', $id)->value('observed_at');
+        $this->travel(16)->minutes();
         $this->postJson($path, $input)->assertCreated()->assertJsonPath('data.id', $id);
+        $this->assertNotSame($first, DB::table('observed_network_bindings')->where('id', $id)->value('observed_at'));
+        $this->assertDatabaseHas('audit_events', ['organization_id' => $org, 'event' => 'migration.identity_reverified', 'subject_id' => $id]);
+        $this->travelBack();
         $this->postJson($path, [...$input, 'subscription_id' => $other])->assertConflict();
         $this->getJson($path)->assertOk()->assertJsonCount(1, 'data.data');
         $this->assertDatabaseHas('subscriptions', ['id' => $sub, 'status' => 'pending_installation']);
@@ -264,7 +277,19 @@ final class ProvisioningTest extends TestCase
         $this->assertDatabaseCount('invoices', 0);
         $this->postJson("$path/$id/release", ['reason' => 'QA unbind'])->assertOk();
         $this->getJson($path)->assertOk()->assertJsonCount(0, 'data.data');
-        $this->postJson($path, [...$input, 'subscription_id' => $other])->assertCreated();
+        $second = $this->postJson($path, [...$input, 'subscription_id' => $other])->assertCreated()->json('data.id');
+        $this->postJson("$path/$second/release", ['reason' => 'QA free address'])->assertOk();
+        $this->postJson("$base/network/exclusions", ['pool_id' => $net['pool_id'], 'network' => '192.168.100.15/32', 'reason' => 'QA'])->assertCreated();
+        $this->postJson($path, $input)->assertConflict();
+        $ip = $nasIp = '192.0.2.0';
+        $legacy = $this->postJson($path, [...$input, 'expected_ip' => $ip])->assertCreated()->json('data.id');
+        $domain = DB::table('nas_devices')->where('id', $net['nas_id'])->value('domain_id');
+        $pool = ['name' => 'QA new fixed pool', 'domain_id' => $domain, 'network' => '192.0.2.0/24'];
+        $this->postJson("$base/network/pools", $pool)->assertConflict();
+        $this->postJson("$path/$legacy/release", ['reason' => 'QA verified release'])->assertOk();
+        $this->postJson("$base/network/pools", $pool)->assertCreated();
+        $this->assertDatabaseCount('network_intents', 0);
+        $this->assertDatabaseCount('provisioning_outbox', 0);
     }
 
     public static function rollingCases(): array
