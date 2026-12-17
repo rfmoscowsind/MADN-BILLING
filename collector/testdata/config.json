@@ -1,0 +1,1 @@
+{"targets":[{"organization_id":1,"nas_id":"00000000-0000-4000-8000-000000000001","source":"routeros","fixture":"testdata/observation.json","freshness_ms":90000,"max_gap_ms":90000}],"concurrency":2,"interval_ms":30000,"poll_timeout_ms":5000,"drain_timeout_ms":10000,"spool_dir":"/tmp/madn-collector-example-private","spool_max_bytes":134217728,"spool_max_files":1000}

@@ -1,0 +1,25 @@
+# M3.1 — Read-only telemetry collector (first slice)
+
+R06 and M3.1. This separate Go module consumes bounded normalized **synthetic fixtures** and writes only to a dedicated telemetry database. No live RouterOS/RADIUS/ACS/OLT adapter, network mutation, core/AAA write, automatic service binding, inferred disconnect, or dashboard API. Later adapters must prove counter direction, stable session generation, source identity and completeness with actual lab evidence.
+
+## Contracts
+
+Trusted private configuration supplies organization_id, NAS UUID and source (routeros or radius). Fixture fields: observed_at (RFC3339 capture timestamp, not replay time), state (complete/partial/error), reason (empty/incomplete/timeout/unavailable/invalid), sessions. Each sample has opaque session_key (generation, not reusable username/IP), subscriber_key (source identity, not automatically verified service ID) and nullable nonnegative signed 64-bit uptime_seconds, download_bytes and upload_bytes. Absolute bytes are relative to the subscriber. Unverified/out-of-range values cannot be guessed. Error observations have no sessions.
+
+Fresh complete poll = observed; stale, partial or failed = unknown. No absent session is labelled offline. Missing uptime/counters = unknown; counter/identity reset = reset, never assumed wrap. Failed/incomplete predecessor, absent session or over-threshold time interval = gap. Raw polls and samples are immutable. Adjacent intervals are derived in SQL, including late replay; gaps/reset/unknown have NULL deltas, not zero. RouterOS/RADIUS remain separate; one source per NAS per collector process. Do not sum overlapping sources. Actual login/disconnect events and service binding still open.
+
+## Isolated QA
+
+Apply infra/telemetry/001_observations.sql to a new separate madn_telemetry_test database, not core/AAA. On an authorized TimescaleDB installation apply 002_timescale.sql before ingestion; extension/hypertable behavior is a separate release gate. Runtime role needs schema USAGE, SELECT on schema_version/polls and INSERT on polls/session_samples, not DDL/delete or core/AAA privileges. Explicit MADN_TELEMETRY_DSN, restricted database name, verified TLS for remote DB; local Unix socket for QA. No automatic migration. Use private credentials, config, spool and caches. Do not commit real data or credentials.
+
+From collector/: go mod verify; go test ./...; go vet ./...; go build ./cmd/collector. Run go test -race ./... with a supported C compiler. Optional PostgreSQL integration test requires MADN_TELEMETRY_TEST_DSN (restricted writer) and MADN_TELEMETRY_TEST_ADMIN_DSN (disposable isolated schema owner), with a fresh empty madn_telemetry_test DB and 001 applied. The test inserts synthetic rows and a temporary constraint; never point it at a real database.
+
+Synthetic example: collector/testdata/config.json. Set private paths and MADN_TELEMETRY_DSN, then go run ./cmd/collector -config testdata/config.json -once. Omit -once for repeated fixture polling. Fixture capture time stays fixed; re-reading does not make old data fresh. All sample settings are QA proposals, not approved retention or sizing.
+
+## Reliability and limits
+
+One non-overlapping sweep, up to 16 workers and 256 NAS, per-poll and drain deadlines, bounded exponential backoff plus jitter. Adapter must honor context; file input bounded to 4 MiB/10,000 samples. Locked single-process private spool (0700 directory, 0600 files), atomic write/fsync/rename, count and byte limits, oldest-first drain. DB metadata and COPY atomic; same stream/timestamp + digest idempotent, changed payload fails. Commit before unlink, lost acknowledgement replays safely. Corrupt/conflicting records remain in spool for operator review. Capacity exhaustion explicitly counts missed samples; no silent eviction. Logs only counts and failure flags. No automatic deletion. Retention, HA, sizing, device adapters and tenant-scoped serving API require separate tests. Raw interval view is correctness baseline, not a measured production aggregation strategy. The collector is not a billing/provisioning dependency.
+
+## First-slice QA evidence
+
+Isolated Go 1.26.3 linux/amd64 toolchain (official archive checksum verified), private PostgreSQL 17 cluster listening only on a Unix socket, dedicated restricted telemetry writer. Nine tests passed including the real PostgreSQL integration test; go mod verify, go vet and build passed. Single synthetic 5,000-session COPY took approximately 407 ms, and canonicalization benchmark averaged 12.9 ms/op over 10 iterations. This is not a sustained load test. The CLI was run twice with identical input and stored one poll; then with the QA database stopped, retained one spool record, recovered after restart and verified exactly one new poll and 800/100 byte deltas. The QA PostgreSQL instance was stopped afterward. No live source queried. Timescale extension was absent; 002 migration still requires an actual Timescale test. Race tests remain pending because a C compiler is unavailable; do not upgrade the shared QA system just to satisfy that gate. No claim of production readiness.
