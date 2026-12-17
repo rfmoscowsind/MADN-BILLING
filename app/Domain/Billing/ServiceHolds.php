@@ -132,23 +132,28 @@ final class ServiceHolds
                 $end = $today->lte($anchor) ? $anchor : RecurringBilling::anchor($today->addMonthNoOverflow(), $account->anchor_day);
             }
             if ($account && $account->resume_mode === 'rolling') {
-                DB::table('billing_rollovers')->insertOrIgnore([
+                // Date-only policy: one rollover per subscription/day. A repeated same-day restore cannot
+                // reset the calendar again; cutting the already-restarted cycle at its period start would
+                // credit the whole replacement invoice without scheduling another one.
+                $inserted = DB::table('billing_rollovers')->insertOrIgnore([
                     'id' => (string) Str::uuid(), 'organization_id' => $organization, 'subscription_id' => $subscription,
                     'restored_on' => $today->toDateString(), 'created_at' => now(),
                 ]);
-                // Existing issued periods must be corrected before the new calendar can issue overlapping service days.
-                $cycles = DB::table('billing_cycles')->where('organization_id', $organization)->where('subscription_id', $subscription)
-                    ->where('period_end', '>', $today->toDateString())
-                    ->where(fn ($query) => $query->whereNull('cutoff_on')->orWhere('cutoff_on', '>', $today->toDateString()));
-                foreach ((clone $cycles)->get() as $cycle) {
-                    if ($cycle->invoice_id) {
-                        DB::table('billing_review_items')->insertOrIgnore([
-                            'id' => (string) Str::uuid(), 'organization_id' => $organization, 'subscription_id' => $subscription,
-                            'invoice_id' => $cycle->invoice_id, 'reason' => 'rolling_resume_review', 'created_at' => now(),
-                        ]);
+                if ($inserted > 0) {
+                    // Existing issued periods must be corrected before the new calendar can issue overlapping service days.
+                    $cycles = DB::table('billing_cycles')->where('organization_id', $organization)->where('subscription_id', $subscription)
+                        ->where('period_end', '>', $today->toDateString())
+                        ->where(fn ($query) => $query->whereNull('cutoff_on')->orWhere('cutoff_on', '>', $today->toDateString()));
+                    foreach ((clone $cycles)->get() as $cycle) {
+                        if ($cycle->invoice_id) {
+                            DB::table('billing_review_items')->insertOrIgnore([
+                                'id' => (string) Str::uuid(), 'organization_id' => $organization, 'subscription_id' => $subscription,
+                                'invoice_id' => $cycle->invoice_id, 'reason' => 'rolling_resume_review', 'created_at' => now(),
+                            ]);
+                        }
                     }
+                    $cycles->update(['cutoff_on' => $today->toDateString()]);
                 }
-                $cycles->update(['cutoff_on' => $today->toDateString()]);
             }
             $pauses->update(['end_on' => $end->toDateString()]);
             Audit::record('service.reconnect_verified', null, $organization, $subscription);
