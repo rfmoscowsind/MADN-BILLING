@@ -14,6 +14,7 @@ use App\Http\Controllers\NetworkPlanController;
 use App\Http\Controllers\ObservedBindingController;
 use App\Http\Controllers\OrganizationController;
 use App\Http\Controllers\PaymentExceptionController;
+use App\Http\Controllers\ProviderReversalController;
 use App\Http\Controllers\ProvisioningController;
 use App\Http\Controllers\ProvisioningPreviewController;
 use App\Http\Controllers\ServiceHoldController;
@@ -102,6 +103,8 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::get('/payments/tripay', [TriPayController::class, 'index']);
             Route::post('/payments/tripay', [TriPayController::class, 'store']);
             Route::post('/payments/tripay/{checkout}/refresh', [TriPayController::class, 'refresh'])->whereUuid('checkout');
+            Route::get('/payments/tripay/{checkout}/reversal', [ProviderReversalController::class, 'show'])->whereUuid('checkout');
+            Route::post('/payments/tripay/{checkout}/reversal', [ProviderReversalController::class, 'resolve'])->whereUuid('checkout');
             Route::get('/payments', [BillingController::class, 'payments']);
             Route::post('/payments/verify', [BillingController::class, 'verify']);
             Route::get('/finance/summary', [BillingController::class, 'summary']);

@@ -7529,13 +7529,18 @@
                                         "type": "null"
                                       }
                                     ]
+                                  },
+                                  "reversed_idr": {
+                                    "type": "integer",
+                                    "minimum": 0
                                   }
                                 },
                                 "required": [
                                   "refunded_idr",
                                   "remaining_idr",
                                   "refund_count",
-                                  "last_returned_on"
+                                  "last_returned_on",
+                                  "reversed_idr"
                                 ]
                               }
                             ]
@@ -12748,6 +12753,323 @@
           }
         }
       }
+    },
+    "/organizations/{organization}/payments/tripay/{checkout}/reversal": {
+      "get": {
+        "summary": "Read recorded reversal and replacement settlement status",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "checkout",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/ProviderReversal"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "meta": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "replacement_required": {
+                          "anyOf": [
+                            {
+                              "type": "boolean"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "replacement_required"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "419": {
+            "description": "CSRF invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Gateway unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Record independently confirmed full principal reversal and manual-only replacement obligations; no money movement",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "checkout",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": [],
+            "csrfToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderReversalInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ProviderReversal"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "419": {
+            "description": "CSRF invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Gateway unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Reversal recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ProviderReversal"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -14470,7 +14792,8 @@
             "enum": [
               "installation",
               "recurring",
-              "legacy_opening"
+              "legacy_opening",
+              "reversal_recovery"
             ]
           },
           "issued_on": {
@@ -14793,6 +15116,22 @@
           "new_billed_idr": {
             "type": "integer",
             "minimum": 0
+          },
+          "reversed_principal_idr": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reversed_unallocated_idr": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "effective_allocated_idr": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "recovery_issued_idr": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
@@ -14813,7 +15152,11 @@
           "net_invoiced_idr",
           "allocated_refunded_idr",
           "opening_balance_idr",
-          "new_billed_idr"
+          "new_billed_idr",
+          "reversed_principal_idr",
+          "reversed_unallocated_idr",
+          "effective_allocated_idr",
+          "recovery_issued_idr"
         ]
       },
       "RoutingDomainInput": {
@@ -16697,7 +17040,8 @@
               "exception",
               "expired",
               "failed",
-              "review_required"
+              "review_required",
+              "reversed"
             ]
           },
           "review_reason": {
@@ -18336,6 +18680,161 @@
           "invoices"
         ],
         "additionalProperties": false
+      },
+      "ProviderReversalInput": {
+        "type": "object",
+        "properties": {
+          "principal_idr": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50000000000000
+          },
+          "evidence_reference": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "reversed_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "replacement_due_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "confirmed": {
+            "const": true
+          }
+        },
+        "required": [
+          "principal_idr",
+          "evidence_reference",
+          "reversed_on",
+          "note",
+          "confirmed"
+        ]
+      },
+      "ProviderReversal": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organization_id": {
+            "type": "integer"
+          },
+          "checkout_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "payment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "principal_idr": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unallocated_idr": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "evidence_reference": {
+            "type": "string"
+          },
+          "reversed_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "replacement_due_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "recorded_by": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "replacements": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "original_invoice_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "replacement_invoice_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "amount_idr": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "due_on": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "paid_at": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "original_invoice_id",
+                "replacement_invoice_id",
+                "amount_idr",
+                "due_on",
+                "paid_at"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "organization_id",
+          "checkout_id",
+          "payment_id",
+          "principal_idr",
+          "unallocated_idr",
+          "evidence_reference",
+          "reversed_on",
+          "replacement_due_on",
+          "note",
+          "recorded_by",
+          "created_at",
+          "replacements"
+        ]
       }
     }
   }

@@ -242,11 +242,12 @@ final class BillingController
         $today = now('Asia/Jakarta')->toDateString();
         $row = DB::selectOne(
             'WITH i AS (
-                SELECT COALESCE(SUM(amount_idr), 0) AS invoiced_idr,
+                SELECT COALESCE(SUM(amount_idr) FILTER (WHERE kind <> \'reversal_recovery\'), 0) AS invoiced_idr,
                     COALESCE(SUM(amount_idr) FILTER (WHERE kind = \'legacy_opening\'), 0) AS opening_balance_idr,
-                    COALESCE(SUM(amount_idr) FILTER (WHERE kind <> \'legacy_opening\'), 0) AS new_billed_idr,
+                    COALESCE(SUM(amount_idr) FILTER (WHERE kind NOT IN (\'legacy_opening\', \'reversal_recovery\')), 0) AS new_billed_idr,
                     COALESCE(SUM(credited_idr), 0) AS credited_idr,
-                    COALESCE(SUM(net_idr), 0) AS net_invoiced_idr,
+                    COALESCE(SUM(net_idr) FILTER (WHERE kind <> \'reversal_recovery\'), 0) AS net_invoiced_idr,
+                    COALESCE(SUM(amount_idr) FILTER (WHERE kind = \'reversal_recovery\'), 0) AS recovery_issued_idr,
                     COALESCE(SUM(net_idr) FILTER (WHERE paid_at IS NULL AND waived_at IS NULL), 0) AS outstanding_idr,
                     COALESCE(SUM(net_idr) FILTER (WHERE paid_at IS NULL AND waived_at IS NULL AND due_on < CAST(? AS date)), 0) AS overdue_idr,
                     COALESCE(SUM(net_idr) FILTER (WHERE paid_at IS NULL AND waived_at IS NULL AND due_on = CAST(? AS date)), 0) AS due_today_idr,
@@ -263,14 +264,20 @@ final class BillingController
             ), a AS (
                 SELECT COALESCE(SUM(amount_idr) FILTER (WHERE kind = \'refund\'), 0) AS allocated_refunded_idr
                 FROM invoice_adjustments WHERE organization_id = ?
+            ), v AS (
+                SELECT COALESCE(SUM(principal_idr), 0) AS reversed_principal_idr,
+                    COALESCE(SUM(unallocated_idr), 0) AS reversed_unallocated_idr
+                FROM tripay_reversals WHERE organization_id = ?
             )
             SELECT i.*, p.received_idr, p.received_idr - p.unallocated_idr AS allocated_idr,
-                p.unallocated_idr - r.refunded_idr AS unallocated_open_idr,
+                p.unallocated_idr - r.refunded_idr - v.reversed_unallocated_idr AS unallocated_open_idr,
+                v.reversed_principal_idr, v.reversed_unallocated_idr,
+                p.received_idr - p.unallocated_idr - (v.reversed_principal_idr - v.reversed_unallocated_idr) AS effective_allocated_idr,
                 r.refunded_idr + a.allocated_refunded_idr AS refunded_idr, a.allocated_refunded_idr,
-                p.received_idr - r.refunded_idr - a.allocated_refunded_idr AS net_received_idr, p.gateway_fee_idr,
+                p.received_idr - r.refunded_idr - a.allocated_refunded_idr - v.reversed_principal_idr AS net_received_idr, p.gateway_fee_idr,
                 p.received_idr + p.gateway_fee_idr AS customer_paid_idr
-            FROM i CROSS JOIN p CROSS JOIN r CROSS JOIN a',
-            [$today, $today, $organization, $organization, $organization, $organization],
+            FROM i CROSS JOIN p CROSS JOIN r CROSS JOIN a CROSS JOIN v',
+            [$today, $today, $organization, $organization, $organization, $organization, $organization],
         );
 
         return response()->json(['data' => [

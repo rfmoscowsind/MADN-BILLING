@@ -834,6 +834,162 @@ final class TriPayTest extends TestCase
         $this->assertNull(DB::table('invoices')->where('id', $invoice)->value('paid_at'));
     }
 
+    public function test_confirmed_full_principal_reversal_preserves_original_and_creates_one_manual_replacement(): void
+    {
+        [$org, $base, $invoice, $input] = $this->checkoutFixture('+6286200000791');
+        $status = 'UNPAID';
+        $checkoutId = null;
+        Http::fake(function ($request) use (&$status, &$checkoutId) {
+            if (str_ends_with($request->url(), '/transaction/create')) {
+                $checkoutId = $request['merchant_ref'];
+            }
+
+            return Http::response(['success' => true, 'data' => $this->providerData($checkoutId, $status)]);
+        });
+        $id = $this->postJson("$base/payments/tripay", $input)->assertCreated()->json('data.id');
+        $status = 'PAID';
+        $this->signedCallback($id)->assertOk();
+        $original = DB::table('invoices')->where('id', $invoice)->first();
+        $receipt = DB::table('payments')->where('request_id', $id)->first();
+        $status = 'REFUND';
+        $this->signedCallback($id, true, 'REFUND')->assertOk();
+        $path = "$base/payments/tripay/$id/reversal";
+        $today = now('Asia/Jakarta')->toDateString();
+        $body = ['principal_idr' => 100000, 'evidence_reference' => 'qa-settlement-1', 'reversed_on' => $today,
+            'replacement_due_on' => now('Asia/Jakarta')->addDays(7)->toDateString(), 'note' => 'Synthetic full principal evidence', 'confirmed' => true];
+        $this->getJson($path)->assertOk()->assertJsonPath('data', null)->assertJsonPath('meta.enabled', false);
+        $this->postJson($path, $body)->assertForbidden();
+        config(['tripay.reversal_resolution_enabled' => true]);
+        $status = 'PAID';
+        $this->postJson($path, $body)->assertConflict();
+        $status = 'REFUND';
+        $this->postJson($path, [...$body, 'principal_idr' => 99999])->assertConflict();
+        $this->postJson($path, [...$body, 'confirmed' => false])->assertUnprocessable();
+        $this->assertDatabaseCount('tripay_reversals', 0);
+        $reversal = $this->postJson($path, $body)->assertCreated()->assertJsonPath('data.principal_idr', 100000)
+            ->assertJsonPath('data.unallocated_idr', 0)->assertJsonCount(1, 'data.replacements')->json('data');
+        $replacement = $reversal['replacements'][0]['replacement_invoice_id'];
+        $this->assertDatabaseHas('tripay_checkouts', ['id' => $id, 'status' => 'reversed']);
+        $this->assertDatabaseHas('invoices', ['id' => $replacement, 'kind' => 'reversal_recovery', 'amount_idr' => 100000, 'isolation_eligible_on' => null]);
+        $this->assertEquals($original, DB::table('invoices')->where('id', $invoice)->first());
+        $this->assertEquals($receipt, DB::table('payments')->where('id', $receipt->id)->first());
+        $this->assertDatabaseCount('payment_allocations', 1);
+        $this->assertTrue(TriPay::disputed($org, $original->subscription_id));
+        $this->assertDatabaseCount('service_holds', 0);
+        $this->assertDatabaseCount('provisioning_outbox', 0);
+        $this->getJson("$base/finance/summary")->assertOk()->assertJsonPath('data.invoiced_idr', 100000)
+            ->assertJsonPath('data.new_billed_idr', 100000)->assertJsonPath('data.recovery_issued_idr', 100000)
+            ->assertJsonPath('data.reversed_principal_idr', 100000)->assertJsonPath('data.effective_allocated_idr', 0)
+            ->assertJsonPath('data.received_idr', 100000)->assertJsonPath('data.net_received_idr', 0)
+            ->assertJsonPath('data.outstanding_idr', 100000);
+        $this->postJson("$base/payments/tripay", [...$input, 'request_id' => (string) Str::uuid(), 'invoice_ids' => [$replacement]])->assertConflict();
+        $replacementReceipt = ['request_id' => (string) Str::uuid(), 'invoice_ids' => [$replacement], 'method' => 'cash',
+            'reference' => 'qa-replacement-receipt', 'amount_idr' => 100000, 'confirmed' => true];
+        $this->postJson("$base/payments/verify", $replacementReceipt)->assertCreated();
+        $this->postJson("$base/payments/verify", $replacementReceipt)->assertOk();
+        $this->assertFalse(TriPay::disputed($org, $original->subscription_id));
+        $this->getJson($path)->assertOk()->assertJsonPath('data.id', $reversal['id']);
+        $this->assertNotNull($this->getJson($path)->json('data.replacements.0.paid_at'));
+        $this->getJson("$base/finance/summary")->assertOk()->assertJsonPath('data.invoiced_idr', 100000)
+            ->assertJsonPath('data.effective_allocated_idr', 100000)->assertJsonPath('data.net_received_idr', 100000)
+            ->assertJsonPath('data.outstanding_idr', 0);
+        $status = 'PAID';
+        $this->signedCallback($id)->assertOk();
+        $this->signedCallback($id, true, 'REFUND')->assertOk();
+        $this->postJson($path, $body)->assertOk()->assertJsonPath('data.id', $reversal['id']);
+        $this->postJson($path, [...$body, 'note' => 'Changed evidence'])->assertConflict();
+        $this->assertDatabaseHas('tripay_checkouts', ['id' => $id, 'status' => 'reversed']);
+        $this->assertDatabaseCount('tripay_reversals', 1);
+        $this->assertDatabaseCount('invoices', 2);
+        $this->assertDatabaseCount('payments', 2);
+        $this->assertDatabaseCount('payment_allocations', 2);
+        $this->assertDatabaseCount('service_holds', 0);
+        $this->assertDatabaseCount('provisioning_outbox', 0);
+        $this->assertDatabaseHas('audit_events', ['organization_id' => $org, 'event' => 'tripay.reversal_reconciled', 'subject_id' => $reversal['id']]);
+        $owner = auth()->user();
+        $outsider = $this->user('+6286200000792');
+        $otherOrg = $this->organization($outsider);
+        $this->signIn($outsider);
+        $this->getJson("$base/payments/tripay/$id/reversal")->assertNotFound();
+        $this->getJson("/api/v1/organizations/$otherOrg/payments/tripay/$id/reversal")->assertNotFound();
+        $this->signIn($owner);
+    }
+
+    public function test_full_reversal_of_unallocated_receipt_does_not_duplicate_invoice_or_allow_refund(): void
+    {
+        [$org, $base, $invoice, $input] = $this->checkoutFixture('+6286200000793');
+        config(['tripay.reversal_resolution_enabled' => true]);
+        $status = 'UNPAID';
+        $checkoutId = null;
+        Http::fake(function ($request) use (&$status, &$checkoutId) {
+            if (str_ends_with($request->url(), '/transaction/create')) {
+                $checkoutId = $request['merchant_ref'];
+            }
+
+            return Http::response(['success' => true, 'data' => $this->providerData($checkoutId, $status)]);
+        });
+        $id = $this->postJson("$base/payments/tripay", $input)->assertCreated()->json('data.id');
+        $this->postJson("$base/payments/verify", ['request_id' => (string) Str::uuid(), 'invoice_ids' => [$invoice],
+            'method' => 'cash', 'reference' => 'qa-already-settled', 'amount_idr' => 100000, 'confirmed' => true])->assertCreated();
+        $status = 'PAID';
+        $this->signedCallback($id)->assertOk();
+        $receipt = DB::table('payments')->where('request_id', $id)->first();
+        $this->assertSame(100000, $receipt->unallocated_idr);
+        $status = 'REFUND';
+        $this->signedCallback($id, true, 'REFUND')->assertOk();
+        $today = now('Asia/Jakarta')->toDateString();
+        $body = ['principal_idr' => 100000, 'evidence_reference' => 'qa-settlement-2', 'reversed_on' => $today,
+            'replacement_due_on' => null, 'note' => 'Synthetic unallocated reversal', 'confirmed' => true];
+        $path = "$base/payments/tripay/$id/reversal";
+        $this->getJson($path)->assertOk()->assertJsonPath('meta.replacement_required', false);
+        $this->postJson($path, $body)->assertCreated()->assertJsonPath('data.unallocated_idr', 100000)->assertJsonCount(0, 'data.replacements');
+        $this->getJson("$base/payments/exceptions")->assertOk()->assertJsonPath('data.data.0.reversed_idr', 100000)
+            ->assertJsonPath('data.data.0.remaining_idr', 0)->assertJsonPath('data.data.0.refunded_idr', 0);
+        $this->getJson("$base/finance/summary")->assertOk()->assertJsonPath('data.invoiced_idr', 100000)
+            ->assertJsonPath('data.recovery_issued_idr', 0)->assertJsonPath('data.outstanding_idr', 0)
+            ->assertJsonPath('data.received_idr', 200000)->assertJsonPath('data.net_received_idr', 100000)
+            ->assertJsonPath('data.reversed_unallocated_idr', 100000)->assertJsonPath('data.unallocated_open_idr', 0);
+        $this->postJson("$base/payments/{$receipt->id}/refund", ['amount_idr' => 100000, 'reference' => 'qa-extra-return',
+            'reason' => 'Synthetic duplicate prevention', 'returned_on' => $today, 'confirmed' => true])->assertConflict();
+        $this->assertDatabaseCount('invoices', 1);
+        $this->assertDatabaseCount('payment_refunds', 0);
+        $this->assertDatabaseCount('payment_allocations', 1);
+        $this->assertEquals($receipt, DB::table('payments')->where('id', $receipt->id)->first());
+    }
+
+    public function test_reversal_with_previous_external_refund_stays_under_review(): void
+    {
+        [$org, $base, $invoice, $input] = $this->checkoutFixture('+6286200000794');
+        config(['tripay.reversal_resolution_enabled' => true]);
+        $status = 'UNPAID';
+        $checkoutId = null;
+        Http::fake(function ($request) use (&$status, &$checkoutId) {
+            if (str_ends_with($request->url(), '/transaction/create')) {
+                $checkoutId = $request['merchant_ref'];
+            }
+
+            return Http::response(['success' => true, 'data' => $this->providerData($checkoutId, $status)]);
+        });
+        $id = $this->postJson("$base/payments/tripay", $input)->assertCreated()->json('data.id');
+        $this->postJson("$base/payments/verify", ['request_id' => (string) Str::uuid(), 'invoice_ids' => [$invoice],
+            'method' => 'cash', 'reference' => 'qa-prior-manual', 'amount_idr' => 100000, 'confirmed' => true])->assertCreated();
+        $status = 'PAID';
+        $this->signedCallback($id)->assertOk();
+        $receipt = DB::table('payments')->where('request_id', $id)->first();
+        $today = now('Asia/Jakarta')->toDateString();
+        $this->postJson("$base/payments/{$receipt->id}/refund", ['amount_idr' => 10000, 'reference' => 'qa-prior-return',
+            'reason' => 'Synthetic earlier partial return', 'returned_on' => $today, 'confirmed' => true])->assertCreated();
+        $status = 'REFUND';
+        $this->signedCallback($id, true, 'REFUND')->assertOk();
+        $this->postJson("$base/payments/tripay/$id/reversal", ['principal_idr' => 100000,
+            'evidence_reference' => 'qa-conflicting-evidence', 'reversed_on' => $today, 'replacement_due_on' => null,
+            'note' => 'Synthetic overlapping return', 'confirmed' => true])->assertConflict();
+        $this->assertDatabaseCount('tripay_reversals', 0);
+        $this->assertDatabaseCount('invoices', 1);
+        $this->assertDatabaseHas('tripay_checkouts', ['id' => $id, 'status' => 'review_required', 'review_reason' => 'provider_reversal']);
+        $this->assertDatabaseCount('payment_refunds', 1);
+    }
+
     private function signedCallback(string $id, bool $valid = true, string $status = 'PAID', string $reference = 'QA-VA-001')
     {
         $body = json_encode(['merchant_ref' => $id, 'reference' => $reference, 'status' => $status, 'is_closed_payment' => 1], JSON_THROW_ON_ERROR);

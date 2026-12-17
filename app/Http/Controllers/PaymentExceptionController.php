@@ -25,12 +25,15 @@ final class PaymentExceptionController
         return response()->json(['data' => DB::table('payments as p')
             ->leftJoinSub($refunds, 'r', function ($join): void {
                 $join->on('r.organization_id', '=', 'p.organization_id')->on('r.payment_id', '=', 'p.id');
+            })->leftJoin('tripay_reversals as v', function ($join): void {
+                $join->on('v.organization_id', '=', 'p.organization_id')->on('v.payment_id', '=', 'p.id');
             })->where('p.organization_id', $organization)->where('p.unallocated_idr', '>', 0)
             ->orderByDesc('p.verified_at')->orderBy('p.id')
             ->select('p.*')
             ->selectRaw('CAST(COALESCE(r.refunded_idr, 0) AS BIGINT) AS refunded_idr')
-            ->selectRaw('CAST(p.unallocated_idr - COALESCE(r.refunded_idr, 0) AS BIGINT) AS remaining_idr')
+            ->selectRaw('CAST(p.unallocated_idr - COALESCE(r.refunded_idr, 0) - COALESCE(v.unallocated_idr, 0) AS BIGINT) AS remaining_idr')
             ->selectRaw('CAST(COALESCE(r.refund_count, 0) AS BIGINT) AS refund_count')
+            ->selectRaw('COALESCE(v.unallocated_idr, 0) AS reversed_idr')
             ->addSelect('r.last_returned_on')
             ->paginate(50)
             ->through(fn ($row) => [
@@ -38,6 +41,7 @@ final class PaymentExceptionController
                 'refunded_idr' => (int) $row->refunded_idr,
                 'remaining_idr' => (int) $row->remaining_idr,
                 'refund_count' => (int) $row->refund_count,
+                'reversed_idr' => (int) $row->reversed_idr,
             ])]);
     }
 
@@ -119,7 +123,7 @@ final class PaymentExceptionController
             $receipt = DB::table('payments')->where('organization_id', $organization)->where('id', $payment)->lockForUpdate()->first();
             abort_unless($receipt, 404);
             abort_if(DB::table('tripay_checkouts')->where('organization_id', $organization)
-                ->where('payment_id', $receipt->id)->where('status', 'review_required')->exists(), 409, 'Provider reversal review pending.');
+                ->where('payment_id', $receipt->id)->whereIn('status', ['review_required', 'reversed'])->exists(), 409, 'Provider reversal review pending.');
             abort_unless($receipt->unallocated_idr > 0, 409);
             $receivedDate = CarbonImmutable::parse($receipt->verified_at)->setTimezone('Asia/Jakarta')->toDateString();
             abort_if($input['returned_on'] < $receivedDate, 422);

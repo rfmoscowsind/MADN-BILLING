@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Domain\Billing\BillingCalendar;
 use App\Domain\Billing\RecurringBilling;
 use App\Domain\Billing\ServiceHolds;
+use App\Domain\Billing\TriPay;
 use App\Domain\Network\Provisioning;
 use App\Domain\Network\RadiusProjection;
 use App\Models\User;
@@ -1379,6 +1380,73 @@ final class ProvisioningTest extends TestCase
             'subscription_id' => $sub, 'period_start' => '2027-02-10', 'period_end' => '2027-03-10',
             'amount_idr' => 150000, 'schedule_revision' => 1,
         ]);
+        $this->travelBack();
+    }
+
+    public function test_reversal_of_active_service_waits_for_earned_period_and_preserves_independent_holds(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2027-01-10 10:00:00', 'Asia/Jakarta'));
+        [$org, $base, $sub, $intent] = $this->activeBillingFixture('postpaid', 'fixed_prorata', 'lead');
+        $customer = DB::table('subscriptions')->where('id', $sub)->value('customer_id');
+        DB::table('customer_accounts')->where('id', $customer)->update(['email' => 'qa@example.test']);
+        config(['tripay.enabled' => true, 'tripay.sandbox' => true, 'tripay.organization_id' => $org,
+            'tripay.reversal_resolution_enabled' => true, 'tripay.merchant_code' => 'QA',
+            'tripay.api_key' => 'synthetic-test-token', 'tripay.private_key' => 'synthetic-test-signing-key', 'tripay.channels' => ['BRIVA']]);
+        $this->travelTo(CarbonImmutable::parse('2027-02-03 10:00:00', 'Asia/Jakarta'));
+        $billing = new RecurringBilling;
+        $this->assertSame(1, $billing->run($org)['issued']);
+        $invoice = DB::table('invoices')->where('subscription_id', $sub)->first();
+        $this->assertSame(150000, $invoice->amount_idr);
+        $status = 'UNPAID';
+        $checkoutId = null;
+        Http::fake(function ($request) use (&$status, &$checkoutId) {
+            if (str_ends_with($request->url(), '/transaction/create')) {
+                $checkoutId = $request['merchant_ref'];
+            }
+
+            return Http::response(['success' => true, 'data' => [
+                'merchant_ref' => $checkoutId, 'reference' => 'QA-ACTIVE-REVERSAL', 'payment_method' => 'BRIVA',
+                'amount' => 154000, 'fee_customer' => 4000, 'fee_merchant' => 0, 'total_fee' => 4000,
+                'amount_received' => 150000, 'status' => $status, 'pay_code' => '1234567890', 'paid_at' => now()->timestamp,
+            ]]);
+        });
+        $id = $this->postJson("$base/payments/tripay", [
+            'request_id' => (string) Str::uuid(), 'invoice_ids' => [$invoice->id], 'channel' => 'BRIVA',
+        ])->assertCreated()->json('data.id');
+        $status = 'PAID';
+        $this->postJson("$base/payments/tripay/$id/refresh")->assertOk()->assertJsonPath('data.status', 'paid');
+        $status = 'REFUND';
+        $this->postJson("$base/payments/tripay/$id/refresh")->assertOk()->assertJsonPath('data.review_reason', 'provider_reversal');
+        $path = "$base/payments/tripay/$id/reversal";
+        $body = ['principal_idr' => 150000, 'evidence_reference' => 'qa-active-settlement', 'reversed_on' => '2027-02-03',
+            'replacement_due_on' => '2027-02-10', 'note' => 'Synthetic full settlement reconciliation', 'confirmed' => true];
+        $this->postJson($path, $body)->assertConflict();
+        $this->assertDatabaseCount('tripay_reversals', 0);
+        $this->assertTrue(TriPay::disputed($org, $sub));
+        $this->travelTo(CarbonImmutable::parse('2027-02-10 10:00:00', 'Asia/Jakarta'));
+        $before = DB::table('network_intents')->where('id', $intent)->first();
+        $outbox = DB::table('provisioning_outbox')->count();
+        $result = $this->postJson($path, $body)->assertCreated()->assertJsonCount(1, 'data.replacements')->json('data');
+        $replacement = $result['replacements'][0]['replacement_invoice_id'];
+        $this->assertEquals($before, DB::table('network_intents')->where('id', $intent)->first());
+        $this->assertDatabaseHas('subscriptions', ['id' => $sub, 'status' => 'active']);
+        $this->assertDatabaseCount('service_holds', 0);
+        $this->assertDatabaseCount('provisioning_outbox', $outbox);
+        $this->assertFalse(TriPay::disputed($org, $sub));
+        $this->travelTo(CarbonImmutable::parse('2027-02-15 10:00:00', 'Asia/Jakarta'));
+        $billing->run($org);
+        $this->assertDatabaseCount('service_holds', 0);
+        $this->assertFalse(ServiceHolds::unreviewedDebt($org, $sub)->where('id', $replacement)->exists());
+        $hold = $this->postJson("$base/subscriptions/$sub/holds", ['kind' => 'manual', 'reason' => 'Independent QA hold'])->assertCreated()->json('data.id');
+        $held = DB::table('network_intents')->where('id', $intent)->first();
+        $outbox = DB::table('provisioning_outbox')->count();
+        $this->postJson("$base/payments/verify", [
+            'request_id' => (string) Str::uuid(), 'invoice_ids' => [$replacement], 'method' => 'cash',
+            'reference' => 'qa-active-replacement', 'amount_idr' => 150000, 'confirmed' => true,
+        ])->assertCreated();
+        $this->assertDatabaseHas('service_holds', ['id' => $hold, 'released_at' => null]);
+        $this->assertEquals($held, DB::table('network_intents')->where('id', $intent)->first());
+        $this->assertDatabaseCount('provisioning_outbox', $outbox);
         $this->travelBack();
     }
 

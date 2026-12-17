@@ -26,6 +26,11 @@ final class InvoiceSettlement
                 if ((! $before && ! $after) || $order->installation_fee_idr !== $invoice->amount_idr) {
                     return false;
                 }
+            } elseif ($invoice->kind === 'reversal_recovery') {
+                if ($exceptCheckout !== null || $sub->status === 'cancelled' || ! DB::table('tripay_reversal_items')
+                    ->where('organization_id', $organization)->where('replacement_invoice_id', $invoice->id)->exists()) {
+                    return false;
+                }
             } elseif ($invoice->kind === 'legacy_opening') {
                 if (! in_array($sub->status, ['legacy_unbound', 'active'], true)) {
                     return false;

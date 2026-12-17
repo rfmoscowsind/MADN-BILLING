@@ -55,6 +55,7 @@ final class TriPayController
             }
             $invoices = DB::table('invoices')->where('organization_id', $organization)->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
             abort_unless($invoices->count() === count($ids), 404);
+            abort_if($invoices->contains(fn ($invoice) => $invoice->kind === 'reversal_recovery'), 409, 'Replacement collection is manual-only pending provider sandbox verification.');
             abort_unless(InvoiceSettlement::eligible($organization, $invoices), 409);
             abort_if(DB::table('tripay_checkout_items as i')->join('tripay_checkouts as c', function ($join): void {
                 $join->on('c.organization_id', '=', 'i.organization_id')->on('c.id', '=', 'i.checkout_id');
@@ -208,6 +209,9 @@ final class TriPayController
         DB::transaction(function () use ($organization, $id, $reference): void {
             $this->lock($organization);
             $row = $this->checkout($organization, $id);
+            if ($row->status === 'reversed') {
+                return;
+            }
             if ($row->status === 'review_required' && $row->review_reason === 'provider_reversal') {
                 return;
             }
@@ -239,6 +243,9 @@ final class TriPayController
         DB::transaction(function () use ($organization, $id, $reference, $status): void {
             $this->lock($organization);
             $row = $this->checkout($organization, $id);
+            if ($row->status === 'reversed') {
+                return;
+            }
             if ($row->provider_reference === null || $row->provider_reference === $reference) {
                 return;
             }
@@ -265,6 +272,9 @@ final class TriPayController
             $this->lock($organization);
             $row = $this->checkout($organization, $id);
             abort_if($row->provider_reference !== null && $row->provider_reference !== $reference, 409, 'Provider reference mismatch.');
+            if ($row->status === 'reversed') {
+                return;
+            }
             $query = DB::table('tripay_checkouts')->where('organization_id', $organization)->where('id', $id);
             $status = $data['status'] ?? null;
             $matches = TriPay::matches($row, $data, $reference);

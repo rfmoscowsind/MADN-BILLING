@@ -69,6 +69,7 @@ final class InvoiceAdjustmentController
                 abort_if($reference !== null || $returnedOn !== null, 422);
             }
             if ($preview['kind'] !== 'no_change') {
+                abort_if(DB::table('tripay_reversal_items')->where('organization_id', $organization)->where('original_invoice_id', $invoice->id)->exists(), 409, 'Correction of a reversed receipt requires separate reconciliation.');
                 // Do not change the payable or refunded amount under a still-live or ambiguous provider payment code.
                 abort_if(DB::table('tripay_checkout_items as i')->join('tripay_checkouts as c', function ($join): void {
                     $join->on('i.organization_id', '=', 'c.organization_id')->on('i.checkout_id', '=', 'c.id');

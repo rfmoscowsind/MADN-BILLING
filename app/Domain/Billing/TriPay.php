@@ -62,6 +62,14 @@ final class TriPay
 
     public static function disputed(int $organization, string $subscription): bool
     {
+        // A pending installation cannot proceed on a historically reversed payment.
+        // An already-active service retains its independent operator-managed holds.
+        if (DB::table('subscriptions')->where('organization_id', $organization)->where('id', $subscription)->where('status', 'pending_installation')->exists()
+            && DB::table('invoices')->where('organization_id', $organization)->where('subscription_id', $subscription)
+                ->where('kind', 'reversal_recovery')->whereNull('paid_at')->exists()) {
+            return true;
+        }
+
         return DB::table('tripay_checkouts as c')
             ->join('tripay_checkout_items as i', function ($join): void {
                 $join->on('i.organization_id', '=', 'c.organization_id')->on('i.checkout_id', '=', 'c.id');
