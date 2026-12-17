@@ -73,7 +73,7 @@ final class TriPay
             ->where('c.status', 'review_required')->exists();
     }
 
-    public static function disputedInvoice(int $organization, string $invoice): bool
+    public static function disputedInvoice(int $organization, string $invoice, ?string $exceptCheckout = null): bool
     {
         return DB::table('tripay_checkouts as c')
             ->join('tripay_checkout_items as i', function ($join): void {
@@ -81,10 +81,8 @@ final class TriPay
             })
             ->where('c.organization_id', $organization)->where('i.invoice_id', $invoice)
             ->where('c.status', 'review_required')
-            ->where(function ($query): void {
-                $query->whereNotNull('c.payment_id')->orWhereNull('c.review_reason')
-                    ->orWhere('c.review_reason', '!=', 'create_outcome_unknown');
-            })->exists();
+            ->when($exceptCheckout !== null, fn ($query) => $query->where('c.id', '!=', $exceptCheckout))
+            ->exists();
     }
 
     public static function reversalConcern(?string $reason): bool

@@ -92,6 +92,13 @@ final class TriPayTest extends TestCase
         Http::assertSentCount(1);
         $this->postJson("$base/payments/tripay", [...$input, 'request_id' => (string) Str::uuid()])->assertConflict();
         $this->postJson("$base/payments/tripay/$id/abandon", ['note' => 'Unsafe', 'confirmed' => true])->assertNotFound();
+        $this->assertTrue(TriPay::disputedInvoice($org, $invoice));
+        $this->postJson("$base/payments/verify", [
+            'request_id' => (string) Str::uuid(), 'invoice_ids' => [$invoice], 'method' => 'cash',
+            'reference' => 'manual-during-unknown-create', 'amount_idr' => 100000, 'confirmed' => true,
+        ])->assertConflict();
+        $this->assertDatabaseCount('payments', 0);
+        $this->assertNull(DB::table('invoices')->where('id', $invoice)->value('paid_at'));
         Http::fake(['https://tripay.co.id/api-sandbox/transaction/detail*' => Http::response([
             'success' => true, 'data' => [...$this->providerData($id, 'PAID'), 'amount_received' => 99999],
         ])]);
@@ -585,6 +592,105 @@ final class TriPayTest extends TestCase
         $this->postJson("$base/payments/tripay/$id/refresh")->assertNotFound();
         $this->assertDatabaseHas('tripay_checkouts', ['id' => $id, 'status' => 'unpaid']);
         $this->assertNull(DB::table('invoices')->where('id', $invoice)->value('paid_at'));
+    }
+
+    public function test_signed_refund_with_stale_reference_still_records_concern_without_touching_ledger(): void
+    {
+        [$org, $base, $invoice, $input] = $this->checkoutFixture('+6286200000719');
+        $status = 'UNPAID';
+        $checkoutId = null;
+        Http::fake(function ($request) use (&$checkoutId, &$status) {
+            if (str_ends_with($request->url(), '/transaction/create')) {
+                $checkoutId = $request['merchant_ref'];
+            }
+
+            return Http::response(['success' => true, 'data' => $this->providerData($checkoutId, $status)]);
+        });
+        $id = $this->postJson("$base/payments/tripay", $input)->assertCreated()->json('data.id');
+        $this->signedCallback($id, true, 'REFUND', 'STALE-VA-001')->assertStatus(409);
+        $this->assertDatabaseHas('tripay_checkouts', [
+            'id' => $id, 'status' => 'review_required', 'review_reason' => 'provider_reversal_signed',
+            'provider_reference' => 'QA-VA-001',
+        ]);
+        $this->assertDatabaseHas('audit_events', [
+            'organization_id' => $org, 'event' => 'tripay.provider_reversal_reported', 'subject_id' => $id,
+        ]);
+        $this->assertDatabaseCount('payments', 0);
+        $this->assertNull(DB::table('invoices')->where('id', $invoice)->value('paid_at'));
+    }
+
+    public function test_refresh_race_with_changed_provider_reference_fails_closed_without_poisoning_terms(): void
+    {
+        [$org, $base, $invoice, $input] = $this->checkoutFixture('+6286200000720');
+        $checkoutId = null;
+        $race = false;
+        Http::fake(function ($request) use (&$checkoutId, &$race) {
+            if (str_ends_with($request->url(), '/transaction/create')) {
+                $checkoutId = $request['merchant_ref'];
+
+                return Http::response(['success' => true, 'data' => $this->providerData($checkoutId, 'UNPAID')]);
+            }
+            if ($race) {
+                DB::table('tripay_checkouts')->where('id', $checkoutId)->update([
+                    'provider_reference' => 'QA-VA-RACE-001', 'updated_at' => now(),
+                ]);
+            }
+
+            return Http::response(['success' => true, 'data' => $this->providerData($checkoutId, 'PAID')]);
+        });
+        $id = $this->postJson("$base/payments/tripay", $input)->assertCreated()->json('data.id');
+        $race = true;
+        $this->postJson("$base/payments/tripay/$id/refresh")->assertConflict();
+        $this->assertDatabaseHas('tripay_checkouts', [
+            'id' => $id, 'status' => 'unpaid', 'review_reason' => null, 'provider_reference' => 'QA-VA-RACE-001',
+        ]);
+        $this->assertDatabaseMissing('audit_events', ['organization_id' => $org, 'event' => 'tripay.provider_terms_mismatch']);
+        $this->assertDatabaseCount('payments', 0);
+        $this->assertNull(DB::table('invoices')->where('id', $invoice)->value('paid_at'));
+    }
+
+    public function test_reconcile_provider_reference_conflict_fails_closed(): void
+    {
+        [$org, $base, $invoice, $input] = $this->checkoutFixture('+6286200000721');
+        $checkoutId = null;
+        $reference = 'QA-VA-001';
+        Http::fake(function ($request) use (&$checkoutId, &$reference) {
+            if (str_ends_with($request->url(), '/transaction/create')) {
+                $checkoutId = $request['merchant_ref'];
+
+                return Http::response(['success' => true, 'data' => [
+                    ...$this->providerData($checkoutId, 'UNPAID'), 'reference' => $reference,
+                ]]);
+            }
+
+            return Http::response(['success' => true, 'data' => [
+                ...$this->providerData($checkoutId, 'PAID'), 'reference' => 'QA-VA-001',
+            ]]);
+        });
+        $first = $this->postJson("$base/payments/tripay", $input)->assertCreated()
+            ->assertJsonPath('data.provider_reference', 'QA-VA-001')->json('data.id');
+        [$sub2] = $this->subscriptionFixture($base, 'test2');
+        $customer2 = DB::table('subscriptions')->where('id', $sub2)->value('customer_id');
+        DB::table('customer_accounts')->where('id', $customer2)->update(['email' => 'qa2@example.test']);
+        $invoice2 = $this->invoiceFixture($base, $sub2);
+        $reference = 'QA-VA-002';
+        $second = $this->postJson("$base/payments/tripay", [
+            'request_id' => (string) Str::uuid(), 'invoice_ids' => [$invoice2], 'channel' => 'BRIVA',
+        ])->assertCreated()->assertJsonPath('data.provider_reference', 'QA-VA-002')->json('data.id');
+        DB::table('tripay_checkouts')->where('id', $second)->update([
+            'provider_reference' => null, 'status' => 'unpaid', 'review_reason' => null,
+        ]);
+        $checkoutId = $second;
+        $this->postJson("$base/payments/tripay/$second/refresh", ['reference' => 'QA-VA-001'])->assertOk()
+            ->assertJsonPath('data.status', 'review_required')
+            ->assertJsonPath('data.review_reason', 'provider_reference_conflict')
+            ->assertJsonPath('data.provider_reference', null);
+        $this->assertDatabaseHas('audit_events', [
+            'organization_id' => $org, 'event' => 'tripay.provider_reference_conflict', 'subject_id' => $second,
+        ]);
+        $this->assertDatabaseCount('payments', 0);
+        $this->assertNull(DB::table('invoices')->where('id', $invoice2)->value('paid_at'));
+        $this->assertDatabaseHas('tripay_checkouts', ['id' => $first, 'provider_reference' => 'QA-VA-001']);
     }
 
     private function signedCallback(string $id, bool $valid = true, string $status = 'PAID', string $reference = 'QA-VA-001')

@@ -144,10 +144,11 @@ final class TriPayController
             'is_closed_payment' => ['required', 'in:1'],
         ]);
         $checkout = $this->checkout($organization, $input['merchant_ref']);
-        abort_unless($checkout->provider_reference === null || $checkout->provider_reference === $input['reference'], 409);
         if ($input['status'] === 'REFUND') {
             $this->recordSignedReversalConcern($organization, $checkout->id, $input['reference']);
+            $checkout = $this->checkout($organization, $checkout->id);
         }
+        abort_unless($checkout->provider_reference === null || $checkout->provider_reference === $input['reference'], 409);
         $this->reconcile($organization, $checkout->id, $input['reference']);
 
         return response()->json(['success' => true]);
@@ -202,12 +203,10 @@ final class TriPayController
         DB::transaction(function () use ($organization, $id, $reference): void {
             $this->lock($organization);
             $row = $this->checkout($organization, $id);
-            if ($row->provider_reference !== null && $row->provider_reference !== $reference) {
-                abort(409);
-            }
             if ($row->status === 'review_required' && $row->review_reason === 'provider_reversal') {
                 return;
             }
+            $referenceConflict = $row->provider_reference !== null && $row->provider_reference !== $reference;
             $already = $row->status === 'review_required' && $row->review_reason === 'provider_reversal_signed';
             $update = ['status' => 'review_required', 'review_reason' => 'provider_reversal_signed', 'updated_at' => now()];
             if ($row->provider_reference === null) {
@@ -219,9 +218,11 @@ final class TriPayController
             }
             DB::table('tripay_checkouts')->where('organization_id', $organization)->where('id', $id)->update($update);
             if (! $already) {
-                Audit::record('tripay.provider_reversal_reported', null, $organization, $row->payment_id ?? $id, [
-                    'checkout_id' => $id, 'reference' => $reference, 'source' => 'signed_callback',
-                ]);
+                $metadata = ['checkout_id' => $id, 'reference' => $reference, 'source' => 'signed_callback'];
+                if ($referenceConflict) {
+                    $metadata['reference_conflict'] = true;
+                }
+                Audit::record('tripay.provider_reversal_reported', null, $organization, $row->payment_id ?? $id, $metadata);
             }
         });
     }
@@ -233,6 +234,7 @@ final class TriPayController
         DB::transaction(function () use ($organization, $id, $reference, $data): void {
             $this->lock($organization);
             $row = $this->checkout($organization, $id);
+            abort_if($row->provider_reference !== null && $row->provider_reference !== $reference, 409, 'Provider reference mismatch.');
             $query = DB::table('tripay_checkouts')->where('organization_id', $organization)->where('id', $id);
             $status = $data['status'] ?? null;
             $matches = TriPay::matches($row, $data, $reference);
@@ -249,6 +251,20 @@ final class TriPayController
 
                     return;
                 }
+            }
+
+            if ($row->provider_reference === null
+                && DB::table('tripay_checkouts')->where('organization_id', $organization)
+                    ->where('provider_reference', $reference)->where('id', '!=', $id)->exists()) {
+                if (! ($row->status === 'review_required' && TriPay::reversalConcern($row->review_reason))
+                    && ($row->status !== 'review_required' || $row->review_reason !== 'provider_reference_conflict')) {
+                    $query->update(['status' => 'review_required', 'review_reason' => 'provider_reference_conflict', 'updated_at' => now()]);
+                    Audit::record('tripay.provider_reference_conflict', null, $organization, $row->payment_id ?? $id, [
+                        'checkout_id' => $id, 'reference' => $reference,
+                    ]);
+                }
+
+                return;
             }
 
             if (! $matches) {
@@ -337,7 +353,7 @@ final class TriPayController
             $eligible = $items->isNotEmpty() && $invoices->count() === $items->count() && $subs->pluck('customer_id')->unique()->values()->all() === [$row->customer_id]
                 && $invoices->sum('net_idr') === $row->principal_idr
                 && $invoices->every(fn ($invoice) => $invoice->net_idr === $items[$invoice->id]->amount_idr)
-                && InvoiceSettlement::eligible($organization, $invoices);
+                && InvoiceSettlement::eligible($organization, $invoices, $id);
             $payment = (string) Str::uuid();
             DB::table('payments')->insert([
                 'id' => $payment, 'organization_id' => $organization, 'request_id' => $id, 'method' => 'tripay', 'reference' => $reference,

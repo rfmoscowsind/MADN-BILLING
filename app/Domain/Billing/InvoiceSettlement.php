@@ -9,10 +9,10 @@ use Illuminate\Support\Facades\DB;
 final class InvoiceSettlement
 {
     // Caller holds the organization lock and all invoice row locks.
-    public static function eligible(int $organization, Collection $invoices): bool
+    public static function eligible(int $organization, Collection $invoices, ?string $exceptCheckout = null): bool
     {
         foreach ($invoices as $invoice) {
-            if ($invoice->paid_at !== null || $invoice->waived_at !== null || $invoice->net_idr <= 0 || TriPay::disputedInvoice($organization, $invoice->id)) {
+            if ($invoice->paid_at !== null || $invoice->waived_at !== null || $invoice->net_idr <= 0 || TriPay::disputedInvoice($organization, $invoice->id, $exceptCheckout)) {
                 return false;
             }
             $sub = DB::table('subscriptions')->where('organization_id', $organization)->where('id', $invoice->subscription_id)->first();
