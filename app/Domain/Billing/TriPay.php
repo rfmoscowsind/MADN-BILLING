@@ -80,7 +80,7 @@ final class TriPay
                 $join->on('i.organization_id', '=', 'c.organization_id')->on('i.checkout_id', '=', 'c.id');
             })
             ->where('c.organization_id', $organization)->where('i.invoice_id', $invoice)
-            ->where('c.status', 'review_required')
+            ->whereIn('c.status', ['creating', 'review_required'])
             ->when($exceptCheckout !== null, fn ($query) => $query->where('c.id', '!=', $exceptCheckout))
             ->exists();
     }
