@@ -1,0 +1,288 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Domain\Billing\BillingCalendar;
+use App\Domain\Billing\InvoiceSettlement;
+use App\Domain\Billing\RecurringBilling;
+use App\Domain\Identity\Audit;
+use App\Domain\Identity\OrganizationAccess as Access;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+
+final class BillingController
+{
+    public function preview(Request $request, int $organization): JsonResponse
+    {
+        Access::requirePermission($request->user(), $organization, 'billing.read');
+
+        return response()->json(['data' => BillingCalendar::preview($this->previewInput($request))]);
+    }
+
+    public function previewSubscription(Request $request, int $organization, string $subscription): JsonResponse
+    {
+        foreach (['billing.read', 'customers.read', 'subscriptions.read'] as $permission) {
+            Access::requirePermission($request->user(), $organization, $permission);
+        }
+        $sub = DB::table('subscriptions as s')
+            ->join('product_revisions as r', function ($join): void {
+                $join->on('r.organization_id', '=', 's.organization_id')->on('r.product_id', '=', 's.product_id')
+                    ->on('r.revision', '=', 's.product_revision');
+            })->where('s.organization_id', $organization)->where('s.id', $subscription)
+            ->first(['s.*', 'r.billing_mode', 'r.monthly_price_idr']);
+        abort_unless($sub, 404);
+        abort_if($sub->status === 'cancelled', 409);
+        $policy = DB::table('billing_policies as p')->leftJoin('customer_billing_overrides as o', function ($join) use ($sub): void {
+            $join->on('o.organization_id', '=', 'p.organization_id')->where('o.customer_id', $sub->customer_id);
+        })->where('p.organization_id', $organization)->first([
+            'p.*', 'o.anchor_day as override_anchor', 'o.resume_mode as override_resume', 'o.version as override_version',
+        ]);
+        abort_unless($policy, 409);
+        // Simulation only; the server pins terms and settings, not client-supplied prices.
+        $request->merge([
+            'anchor_day' => $policy->override_anchor ?? $policy->anchor_day,
+            'billing_mode' => $sub->billing_mode, 'monthly_price_idr' => $sub->monthly_price_idr,
+            'lead_days' => $policy->lead_days, 'grace_days' => $policy->grace_days, 'rounding' => $policy->rounding,
+            'postpaid_issuance' => $policy->postpaid_issuance ?? 'earned',
+        ]);
+
+        return response()->json(['data' => [
+            ...BillingCalendar::preview($this->previewInput($request)),
+            'subscription_id' => $sub->id, 'product_revision' => $sub->product_revision,
+            'policy_version' => $policy->version, 'override_version' => $policy->override_version,
+            'configured_resume_mode' => $policy->override_resume ?? $policy->resume_mode,
+            'configured_postpaid_issuance' => $policy->postpaid_issuance,
+            'resume_policy_applied' => false, 'hypothetical_activation' => true,
+        ]]);
+    }
+
+    public function postpaidForecast(Request $request, int $organization, string $subscription): JsonResponse
+    {
+        foreach (['billing.read', 'customers.read', 'subscriptions.read'] as $permission) {
+            Access::requirePermission($request->user(), $organization, $permission);
+        }
+
+        return response()->json(['data' => (new RecurringBilling)->postpaidForecast($organization, $subscription)]);
+    }
+
+    private function previewInput(Request $request): array
+    {
+        $input = $request->validate([
+            'cycle_month' => ['required', 'date_format:Y-m', 'regex:/^20[0-9]{2}-(0[1-9]|1[0-2])$/D'],
+            'anchor_day' => ['required', 'integer', 'min:1', 'max:31'],
+            'billing_mode' => ['required', Rule::in(['prepaid', 'postpaid'])],
+            'postpaid_issuance' => ['sometimes', Rule::in(['earned', 'lead'])],
+            'activation_date' => ['required', 'date_format:Y-m-d'],
+            'monthly_price_idr' => ['required', 'integer', 'min:0', 'max:1000000000000'],
+            'lead_days' => ['required', 'integer', 'min:0', 'max:30'],
+            'grace_days' => ['required', 'integer', 'min:0', 'max:30'],
+            'rounding' => ['required', Rule::in(['floor', 'half_up'])],
+            'excluded_intervals' => ['present', 'array', 'list', 'max:100'],
+            'excluded_intervals.*' => ['required', 'array:start,end'],
+            'excluded_intervals.*.start' => ['required', 'date_format:Y-m-d'],
+            'excluded_intervals.*.end' => ['required', 'date_format:Y-m-d'],
+            'discount_kind' => ['required', Rule::in(['nominal', 'percent_bps'])],
+            'discount_value' => ['required', 'integer', 'min:0', 'max:1000000000000'],
+        ]);
+        foreach ($input['excluded_intervals'] as $hold) {
+            if ($hold['end'] <= $hold['start']) {
+                throw ValidationException::withMessages(['excluded_intervals' => 'End must be after start (exclusive).']);
+            }
+        }
+        if ($input['discount_kind'] === 'percent_bps' && (int) $input['discount_value'] > 10000) {
+            throw ValidationException::withMessages(['discount_value' => 'Maximum 10000 basis points.']);
+        }
+
+        return $input;
+    }
+
+    public function invoices(Request $request, int $organization): JsonResponse
+    {
+        Access::requirePermission($request->user(), $organization, 'billing.read');
+        $filters = $request->validate([
+            'page' => ['sometimes', 'integer', 'min:1', 'max:100000'],
+            'status' => ['nullable', Rule::in(['open', 'paid', 'waived'])],
+        ]);
+        $query = DB::table('invoices as i')->join('subscriptions as s', function ($join): void {
+            $join->on('s.organization_id', '=', 'i.organization_id')->on('s.id', '=', 'i.subscription_id');
+        })->join('customer_accounts as c', function ($join): void {
+            $join->on('c.organization_id', '=', 's.organization_id')->on('c.id', '=', 's.customer_id');
+        })->where('i.organization_id', $organization);
+        if (($filters['status'] ?? null) === 'open') {
+            $query->whereNull('i.paid_at')->whereNull('i.waived_at');
+        } elseif (($filters['status'] ?? null) === 'paid') {
+            $query->whereNotNull('i.paid_at');
+        } elseif (($filters['status'] ?? null) === 'waived') {
+            $query->whereNotNull('i.waived_at');
+        }
+
+        return response()->json(['data' => $query->orderByDesc('i.issued_on')->orderBy('i.id')
+            ->paginate(50, ['i.*', 's.customer_id', 'c.name as customer_name'])]);
+    }
+
+    public function issueInstallation(Request $request, int $organization, string $order): JsonResponse
+    {
+        Access::requirePermission($request->user(), $organization, 'billing.read');
+        Access::requirePermission($request->user(), $organization, 'billing.issue');
+        $data = $request->validate(['due_on' => ['required', 'date_format:Y-m-d']]);
+        $today = now('Asia/Jakarta')->toDateString();
+        [$invoice, $created] = DB::transaction(function () use ($request, $organization, $order, $data, $today): array {
+            DB::table('organizations')->where('id', $organization)->lockForUpdate()->first();
+            $row = DB::table('installation_orders')->where('organization_id', $organization)->where('id', $order)->first();
+            abort_unless($row, 404);
+            $sub = DB::table('subscriptions')->where('organization_id', $organization)->where('id', $row->subscription_id)->lockForUpdate()->first();
+            $row = DB::table('installation_orders')->where('organization_id', $organization)->where('id', $order)->lockForUpdate()->first();
+            $query = DB::table('invoices')->where('organization_id', $organization)->where('subscription_id', $sub->id)->where('kind', 'installation');
+            $existing = $query->first();
+            if ($existing) {
+                abort_unless($existing->due_on === $data['due_on'], 409);
+
+                return [$existing, false];
+            }
+            $before = $row->status === 'awaiting_installation_payment' && $sub->status === 'pending_installation';
+            $after = $row->status === 'ready_for_provisioning' && $row->installation_timing === 'after_install' && $sub->status === 'active';
+            abort_unless($before || $after, 409);
+            abort_if($data['due_on'] < $today, 422);
+            $id = (string) Str::uuid();
+            DB::table('invoices')->insert([
+                'id' => $id, 'organization_id' => $organization, 'subscription_id' => $sub->id,
+                'kind' => 'installation', 'issued_on' => $today, 'due_on' => $data['due_on'],
+                'amount_idr' => $row->installation_fee_idr, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+            Audit::record('invoice.issued', $request->user()->id, $organization, $id, ['amount_idr' => $row->installation_fee_idr, 'kind' => 'installation']);
+
+            return [$query->first(), true];
+        });
+
+        return response()->json(['data' => $invoice], $created ? 201 : 200);
+    }
+
+    public function payments(Request $request, int $organization): JsonResponse
+    {
+        Access::requirePermission($request->user(), $organization, 'payments.read');
+        $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:100000']]);
+
+        return response()->json(['data' => DB::table('payments')->where('organization_id', $organization)
+            ->orderByDesc('verified_at')->orderBy('id')->paginate(50)]);
+    }
+
+    public function verify(Request $request, int $organization): JsonResponse
+    {
+        foreach (['billing.read', 'payments.read', 'payments.verify'] as $permission) {
+            Access::requirePermission($request->user(), $organization, $permission);
+        }
+        $input = $request->validate([
+            'request_id' => ['required', 'uuid'],
+            'invoice_ids' => ['required', 'array', 'list', 'min:1', 'max:50'],
+            'invoice_ids.*' => ['required', 'uuid'],
+            'method' => ['required', Rule::in(['cash', 'transfer'])],
+            'reference' => ['required', 'string', 'max:120', 'regex:/^[A-Za-z0-9][A-Za-z0-9._-]*$/D'],
+            'amount_idr' => ['required', 'integer', 'min:1', 'max:50000000000000'],
+            'confirmed' => ['required', 'accepted'],
+            'excess_reason' => ['nullable', 'string', 'max:500'],
+        ]);
+        $ids = array_map('strtolower', $input['invoice_ids']);
+        sort($ids);
+        abort_unless(count(array_unique($ids)) === count($ids), 422);
+        $key = strtolower($input['request_id']);
+        $reference = strtolower($input['reference']);
+        $amount = (int) $input['amount_idr'];
+        [$payment, $created] = DB::transaction(function () use ($request, $organization, $ids, $input, $key, $reference, $amount): array {
+            // Serialize the small manual ledger per organization before checking replay and allocations.
+            DB::table('organizations')->where('id', $organization)->lockForUpdate()->first();
+            $payments = DB::table('payments')->where('organization_id', $organization);
+            $old = (clone $payments)->where('request_id', $key)->first();
+            if ($old) {
+                $allocated = DB::table('payment_allocations')->where('organization_id', $organization)
+                    ->where('payment_id', $old->id)->orderBy('invoice_id')->pluck('invoice_id')->all();
+                abort_unless($old->amount_idr === $amount && $old->method === $input['method']
+                    && $old->reference === $reference && $allocated === $ids
+                    && $old->exception_reason === ($input['excess_reason'] ?? null), 409);
+
+                return [$old, false];
+            }
+            abort_if((clone $payments)->where('method', $input['method'])->where('reference', $reference)->exists(), 409);
+            $invoices = DB::table('invoices')->where('organization_id', $organization)->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
+            abort_unless($invoices->count() === count($ids), 404);
+            abort_if($invoices->contains(fn ($invoice) => $invoice->paid_at !== null || $invoice->waived_at !== null), 409);
+            $excess = $amount - (int) $invoices->sum('net_idr');
+            abort_if($excess < 0 || ($excess > 0 && empty($input['excess_reason'])) || ($excess === 0 && ! empty($input['excess_reason'])), 409);
+
+            $subs = DB::table('subscriptions')->where('organization_id', $organization)
+                ->whereIn('id', $invoices->pluck('subscription_id'))->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            abort_unless($subs->pluck('customer_id')->unique()->count() === 1, 409);
+            DB::table('installation_orders')->where('organization_id', $organization)
+                ->whereIn('subscription_id', $subs->keys())->orderBy('subscription_id')->lockForUpdate()->get();
+            abort_unless(InvoiceSettlement::eligible($organization, $invoices), 409);
+            $id = (string) Str::uuid();
+            $now = now();
+            DB::table('payments')->insert([
+                'id' => $id, 'organization_id' => $organization, 'request_id' => $key, 'method' => $input['method'],
+                'reference' => $reference, 'amount_idr' => $amount, 'customer_id' => $subs->first()->customer_id,
+                'unallocated_idr' => $excess, 'exception_reason' => $excess > 0 ? $input['excess_reason'] : null,
+                'verified_by' => $request->user()->id, 'verified_at' => $now,
+            ]);
+            InvoiceSettlement::allocate($organization, $id, $invoices, $request->user()->id);
+            Audit::record('payment.verified', $request->user()->id, $organization, $id, ['amount_idr' => $amount, 'invoice_count' => count($ids), 'unallocated_idr' => $excess]);
+
+            return [(clone $payments)->where('id', $id)->first(), true];
+        });
+
+        return response()->json(['data' => $payment], $created ? 201 : 200);
+    }
+
+    public function summary(Request $request, int $organization): JsonResponse
+    {
+        Access::requirePermission($request->user(), $organization, 'billing.read');
+        Access::requirePermission($request->user(), $organization, 'payments.read');
+        $today = now('Asia/Jakarta')->toDateString();
+        $row = DB::selectOne(
+            'WITH i AS (
+                SELECT COALESCE(SUM(amount_idr) FILTER (WHERE kind <> \'reversal_recovery\'), 0) AS invoiced_idr,
+                    COALESCE(SUM(amount_idr) FILTER (WHERE kind = \'legacy_opening\'), 0) AS opening_balance_idr,
+                    COALESCE(SUM(amount_idr) FILTER (WHERE kind NOT IN (\'legacy_opening\', \'reversal_recovery\')), 0) AS new_billed_idr,
+                    COALESCE(SUM(credited_idr), 0) AS credited_idr,
+                    COALESCE(SUM(net_idr) FILTER (WHERE kind <> \'reversal_recovery\'), 0) AS net_invoiced_idr,
+                    COALESCE(SUM(amount_idr) FILTER (WHERE kind = \'reversal_recovery\'), 0) AS recovery_issued_idr,
+                    COALESCE(SUM(net_idr) FILTER (WHERE paid_at IS NULL AND waived_at IS NULL), 0) AS outstanding_idr,
+                    COALESCE(SUM(net_idr) FILTER (WHERE paid_at IS NULL AND waived_at IS NULL AND due_on < CAST(? AS date)), 0) AS overdue_idr,
+                    COALESCE(SUM(net_idr) FILTER (WHERE paid_at IS NULL AND waived_at IS NULL AND due_on = CAST(? AS date)), 0) AS due_today_idr,
+                    COUNT(*) FILTER (WHERE paid_at IS NULL AND waived_at IS NULL) AS open_count
+                FROM invoices WHERE organization_id = ?
+            ), p AS (
+                SELECT COALESCE(SUM(amount_idr), 0) AS received_idr,
+                    COALESCE(SUM(unallocated_idr), 0) AS unallocated_idr,
+                    COALESCE(SUM(gateway_fee_idr), 0) AS gateway_fee_idr
+                FROM payments WHERE organization_id = ?
+            ), r AS (
+                SELECT COALESCE(SUM(amount_idr), 0) AS refunded_idr
+                FROM payment_refunds WHERE organization_id = ?
+            ), a AS (
+                SELECT COALESCE(SUM(amount_idr) FILTER (WHERE kind = \'refund\'), 0) AS allocated_refunded_idr
+                FROM invoice_adjustments WHERE organization_id = ?
+            ), v AS (
+                SELECT COALESCE(SUM(principal_idr), 0) AS reversed_principal_idr,
+                    COALESCE(SUM(unallocated_idr), 0) AS reversed_unallocated_idr
+                FROM tripay_reversals WHERE organization_id = ?
+            )
+            SELECT i.*, p.received_idr, p.received_idr - p.unallocated_idr AS allocated_idr,
+                p.unallocated_idr - r.refunded_idr - v.reversed_unallocated_idr AS unallocated_open_idr,
+                v.reversed_principal_idr, v.reversed_unallocated_idr,
+                p.received_idr - p.unallocated_idr - (v.reversed_principal_idr - v.reversed_unallocated_idr) AS effective_allocated_idr,
+                r.refunded_idr + a.allocated_refunded_idr AS refunded_idr, a.allocated_refunded_idr,
+                p.received_idr - r.refunded_idr - a.allocated_refunded_idr - v.reversed_principal_idr AS net_received_idr, p.gateway_fee_idr,
+                p.received_idr + p.gateway_fee_idr AS customer_paid_idr
+            FROM i CROSS JOIN p CROSS JOIN r CROSS JOIN a CROSS JOIN v',
+            [$today, $today, $organization, $organization, $organization, $organization, $organization],
+        );
+
+        return response()->json(['data' => [
+            'as_of_wib' => $today,
+            ...array_map('intval', (array) $row),
+        ]]);
+    }
+}

@@ -18,3 +18,6 @@ This repo is a greenfield specification. Read README.md and docs/PRD.md before i
 Before coding: identify milestone, requirement IDs, dependencies, affected paths, acceptance cases and assumptions. After coding: list changed files, migrations, API changes, tests and actual results, risks/rollback, next task. Update docs when contract changes. Do not mark DONE until acceptance tests pass; distinguish implemented from deployed.
 
 Start with [roadmap M0](docs/ROADMAP.md), not all modules simultaneously.
+
+## Test runner policy (2026-12-15)
+Run builds and tests in an authorized isolated Proxmox LXC; do not add, dispatch or rerun GitHub Actions workflows. Keep synthetic databases and separate work directories. Report exact commit and test evidence, and never use production services or data.

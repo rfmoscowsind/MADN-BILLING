@@ -1,0 +1,317 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue';
+import { api, request } from './api';
+import CustomerWorkspace from './CustomerWorkspace.vue';
+import CatalogWorkspace from './CatalogWorkspace.vue';
+import InstallationQueue from './InstallationQueue.vue';
+import FinanceWorkspace from './FinanceWorkspace.vue';
+import NetworkWorkspace from './NetworkWorkspace.vue';
+
+type Role = { id: number; name: string; permissions: string[] };
+type RoleRef = { id: number; name: string };
+type Member = { id: number; user_id: string; name: string; is_owner: boolean; roles: RoleRef[] };
+type AuditEvent = { id: number; event: string; actor_id: string | null; subject_id: string | null; details: unknown; created_at: string };
+type Page<T> = { data: T[]; current_page: number; last_page: number; total: number };
+type Tab = 'roles' | 'members' | 'audit-events' | 'customers' | 'products' | 'installation-orders' | 'finance' | 'network';
+const props = defineProps<{ organization: { id: number; is_owner: boolean; permissions: string[] }; disabled: boolean }>();
+const tab = ref<Tab>('roles');
+const tabs = computed(() => ([
+    { id: 'network', label: 'Jaringan', permission: 'network.read' },
+    { id: 'finance', label: 'Keuangan', permission: 'billing.read' },
+    { id: 'installation-orders', label: 'Pemasangan', permission: 'orders.read' },
+    { id: 'products', label: 'Paket', permission: 'catalog.read' },
+    { id: 'customers', label: 'Pelanggan', permission: 'customers.read' },
+    { id: 'roles', label: 'Role', permission: 'roles.read' },
+    { id: 'members', label: 'Anggota', permission: 'members.read' },
+    { id: 'audit-events', label: 'Audit log', permission: 'audit.read' },
+] as const).filter(item => props.organization.permissions.includes(item.permission) && (item.id !== 'installation-orders' || ['customers.read', 'subscriptions.read'].every(p => props.organization.permissions.includes(p)))));
+const roles = ref<Role[]>([]);
+const members = ref<Member[]>([]);
+const events = ref<AuditEvent[]>([]);
+const grants = ref<string[]>([]);
+const page = ref(1);
+const lastPage = ref(1);
+const total = ref(0);
+const loading = ref(false);
+const saving = ref(false);
+const error = ref('');
+const notice = ref('');
+const busy = computed(() => props.disabled || loading.value || saving.value);
+const roleEditor = ref(false);
+const editingRole = ref<number | null>(null);
+const roleName = ref('');
+const rolePermissions = ref<string[]>([]);
+const memberEditor = ref(false);
+const editingMember = ref<Member | null>(null);
+const memberId = ref('');
+const verified = ref(false);
+const selectedRoles = ref<RoleRef[]>([]);
+const pickerRoles = ref<Role[]>([]);
+const pickerPage = ref(1);
+const pickerLast = ref(1);
+const pickerLoading = ref(false);
+const pickerError = ref('');
+let loadVersion = 0;
+let pickerVersion = 0;
+
+const base = computed(() => '/organizations/' + props.organization.id);
+function errorMessage(e: unknown) { return e instanceof Error ? e.message : 'Permintaan gagal.'; }
+function clearRows() {
+    roles.value = []; members.value = []; events.value = [];
+    page.value = 1; lastPage.value = 1; total.value = 0;
+}
+function closeEditors() {
+    roleEditor.value = false;
+    memberEditor.value = false;
+    roleName.value = '';
+    rolePermissions.value = [];
+    memberId.value = '';
+    selectedRoles.value = [];
+    verified.value = false;
+    pickerVersion++;
+    pickerLoading.value = false;
+    pickerRoles.value = [];
+    pickerError.value = '';
+}
+
+async function load(nextPage = 1) {
+    const version = ++loadVersion;
+    const currentTab = tab.value;
+    error.value = '';
+    loading.value = true;
+    clearRows();
+    if (currentTab === 'customers' || currentTab === 'products' || currentTab === 'installation-orders' || currentTab === 'finance' || currentTab === 'network') { loading.value = false; return; }
+    try {
+        const path = base.value + '/' + currentTab + '?page=' + nextPage;
+        let result: Page<Role | Member | AuditEvent> | null;
+        if (currentTab === 'roles') {
+            const payload = await api<Page<Role>, { grantable_permissions: string[] }>(path);
+            if (version !== loadVersion) return;
+            result = payload.data ?? null;
+            roles.value = payload.data?.data ?? [];
+            grants.value = payload.meta?.grantable_permissions ?? [];
+        } else if (currentTab === 'members') {
+            const data = await request<Page<Member>>(path);
+            if (version !== loadVersion) return;
+            result = data;
+            members.value = data?.data ?? [];
+        } else {
+            const data = await request<Page<AuditEvent>>(path);
+            if (version !== loadVersion) return;
+            result = data;
+            events.value = data?.data ?? [];
+        }
+        if (!result) throw new Error('Data tidak tersedia.');
+        if (nextPage > result.last_page) { await load(Math.max(1, result.last_page)); return; }
+        page.value = result.current_page; lastPage.value = result.last_page; total.value = result.total;
+    } catch (e) {
+        if (version === loadVersion) { clearRows(); error.value = errorMessage(e); }
+    } finally {
+        if (version === loadVersion) loading.value = false;
+    }
+}
+function chooseTab(next: Tab) {
+    if (busy.value) return;
+    closeEditors(); notice.value = ''; tab.value = next; void load();
+}
+watch(tabs, list => {
+    if (!list.some(item => item.id === tab.value)) tab.value = list[0]?.id ?? 'roles';
+    closeEditors();
+    if (list.length) void load();
+    else { loadVersion++; clearRows(); loading.value = false; }
+}, { immediate: true });
+
+function openRole(role?: Role) {
+    closeEditors(); error.value = ''; notice.value = '';
+    editingRole.value = role?.id ?? null;
+    roleName.value = role?.name ?? '';
+    rolePermissions.value = [...(role?.permissions ?? [])];
+    roleEditor.value = true;
+}
+async function mutate(action: () => Promise<unknown>, message: string) {
+    if (busy.value) return;
+    saving.value = true; error.value = ''; notice.value = '';
+    try {
+        await action();
+        closeEditors();
+        notice.value = message;
+        await load(page.value);
+    } catch (e) { error.value = errorMessage(e); }
+    finally { saving.value = false; }
+}
+async function saveRole() {
+    const id = editingRole.value;
+    await mutate(() => request(base.value + '/roles' + (id === null ? '' : '/' + id), id === null ? 'POST' : 'PATCH', {
+        name: roleName.value.trim(), permissions: rolePermissions.value,
+    }), id === null ? 'Role dibuat.' : 'Role diperbarui.');
+}
+async function deleteRole(role: Role) {
+    if (!window.confirm('Hapus role "' + role.name + '"? Semua assignment role ini ikut dilepas.')) return;
+    await mutate(() => request(base.value + '/roles/' + role.id, 'DELETE'), 'Role dihapus.');
+}
+
+async function loadPicker(next = 1) {
+    const version = ++pickerVersion;
+    pickerLoading.value = true; pickerError.value = ''; pickerRoles.value = [];
+    try {
+        const result = await request<Page<Role>>(base.value + '/roles?page=' + next);
+        if (version !== pickerVersion) return;
+        if (!result) throw new Error('Daftar role tidak tersedia.');
+        pickerRoles.value = result.data; pickerPage.value = result.current_page; pickerLast.value = result.last_page;
+    } catch (e) {
+        if (version === pickerVersion) pickerError.value = errorMessage(e);
+    } finally {
+        if (version === pickerVersion) pickerLoading.value = false;
+    }
+}
+function openMember(member?: Member) {
+    closeEditors(); error.value = ''; notice.value = '';
+    editingMember.value = member ?? null;
+    memberId.value = member?.user_id ?? '';
+    selectedRoles.value = [...(member?.roles ?? [])];
+    memberEditor.value = true;
+    void loadPicker();
+}
+function hasRole(id: number) { return selectedRoles.value.some(role => role.id === id); }
+function toggleRole(role: RoleRef) {
+    if (hasRole(role.id)) selectedRoles.value = selectedRoles.value.filter(item => item.id !== role.id);
+    else if (selectedRoles.value.length < 50) selectedRoles.value.push({ id: role.id, name: role.name });
+}
+async function saveMember() {
+    const member = editingMember.value;
+    if (!member && !verified.value) return;
+    const role_ids = selectedRoles.value.map(role => role.id);
+    await mutate(() => member
+        ? request(base.value + '/members/' + member.id + '/roles', 'PUT', { role_ids })
+        : request(base.value + '/members', 'POST', { user_id: memberId.value.trim(), role_ids }),
+    member ? 'Assignment role diperbarui.' : 'Anggota ditambahkan.');
+}
+async function removeMember(member: Member) {
+    if (!window.confirm('Lepas akses organisasi untuk "' + member.name + '"? Akun global tidak dihapus.')) return;
+    await mutate(() => request(base.value + '/members/' + member.id, 'DELETE'), 'Akses anggota dilepas.');
+}
+function displayTime(value: string) {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) + ' WIB';
+}
+</script>
+
+<template>
+    <div>
+        <nav class="admin-tabs" aria-label="Menu administrasi organisasi">
+            <button v-for="item in tabs" :key="item.id" type="button" class="secondary-button"
+                :aria-pressed="tab === item.id" :disabled="busy" @click="chooseTab(item.id)">{{ item.label }}</button>
+        </nav>
+        <CustomerWorkspace v-if="tab === 'customers'" :organization="organization" :disabled="disabled" />
+        <CatalogWorkspace v-else-if="tab === 'products'" :organization="organization" :disabled="disabled" />
+        <InstallationQueue v-else-if="tab === 'installation-orders'" :organization="organization" :disabled="disabled" />
+        <FinanceWorkspace v-else-if="tab === 'finance'" :organization="organization" :disabled="disabled" />
+        <NetworkWorkspace v-else-if="tab === 'network'" :organization="organization" :disabled="disabled" />
+        <template v-else>
+        <p v-if="error" role="alert" class="form-error">{{ error }}</p>
+        <p v-if="notice" role="status" class="form-notice">{{ notice }}</p>
+        <div class="admin-toolbar">
+            <p aria-live="polite">{{ loading ? 'Memuat data…' : total + ' record' }}</p>
+            <div class="security-actions">
+                <button v-if="organization.is_owner && tab === 'roles' && !error && !loading" type="button" :disabled="busy" @click="openRole()">Tambah role</button>
+                <button v-if="organization.is_owner && tab === 'members' && !error && !loading" type="button" :disabled="busy" @click="openMember()">Tambah anggota</button>
+                <button type="button" class="secondary-button" :disabled="busy" @click="load(page)">Muat ulang</button>
+            </div>
+        </div>
+
+        <form v-if="roleEditor && organization.is_owner && tab === 'roles'" class="identity-form admin-editor" @submit.prevent="saveRole">
+            <h4>{{ editingRole === null ? 'Role baru' : 'Edit role' }}</h4>
+            <label>Nama role<input v-model="roleName" required maxlength="100" :disabled="busy"></label>
+            <fieldset :disabled="busy">
+                <legend>Permission</legend>
+                <label v-for="permission in grants" :key="permission" class="check-row">
+                    <input v-model="rolePermissions" type="checkbox" :value="permission"> {{ permission }}
+                </label>
+                <p v-if="!grants.length">Permission belum tersedia. Muat ulang daftar role.</p>
+            </fieldset>
+            <p>Hak pengelolaan role dan anggota masih khusus owner.</p>
+            <div class="security-actions">
+                <button type="submit" :disabled="busy || !grants.length">Simpan role</button>
+                <button type="button" class="secondary-button" :disabled="busy" @click="closeEditors">Batal</button>
+            </div>
+        </form>
+
+        <form v-if="memberEditor && organization.is_owner && tab === 'members'" class="identity-form admin-editor" @submit.prevent="saveMember">
+            <h4>{{ editingMember ? 'Edit role: ' + editingMember.name : 'Tambah anggota' }}</h4>
+            <template v-if="!editingMember">
+                <label>ID akun terverifikasi<input v-model="memberId" required maxlength="36" pattern="[0-9a-fA-F-]{36}" :disabled="busy"></label>
+                <p>Minta ID dari akun yang sudah terverifikasi. Ini memberi akses staf organisasi, bukan binding pelanggan.</p>
+                <label class="check-row"><input v-model="verified" type="checkbox" required :disabled="busy"> Saya sudah memeriksa identitas dan otorisasi anggota.</label>
+            </template>
+            <fieldset :disabled="busy || pickerLoading">
+                <legend>Role dipilih ({{ selectedRoles.length }}/50)</legend>
+                <div v-if="selectedRoles.length" class="selected-role-list">
+                    <button v-for="role in selectedRoles" :key="role.id" class="secondary-button" type="button" @click="toggleRole(role)" :aria-label="'Lepas role ' + role.name">{{ role.name }} ×</button>
+                </div>
+                <p v-else>Tanpa role, anggota tidak memiliki permission.</p>
+                <p v-if="pickerError" class="form-error" role="alert">{{ pickerError }}</p>
+                <p v-else-if="pickerLoading">Memuat role…</p>
+                <p v-else-if="!pickerRoles.length">Belum ada role yang tersedia.</p>
+                <label v-for="role in pickerRoles" :key="role.id" class="check-row">
+                    <input type="checkbox" :checked="hasRole(role.id)" :disabled="!hasRole(role.id) && selectedRoles.length >= 50" @change="toggleRole(role)"> {{ role.name }}
+                </label>
+                <div class="admin-pagination">
+                    <button type="button" class="secondary-button" :disabled="pickerPage <= 1 || pickerLoading" @click="loadPicker(pickerPage - 1)">Sebelumnya</button>
+                    <span>{{ pickerPage }} / {{ pickerLast }}</span>
+                    <button type="button" class="secondary-button" :disabled="pickerPage >= pickerLast || pickerLoading" @click="loadPicker(pickerPage + 1)">Berikutnya</button>
+                    <button v-if="pickerError" type="button" class="secondary-button" @click="loadPicker(pickerPage)">Coba lagi</button>
+                </div>
+            </fieldset>
+            <div class="security-actions">
+                <button type="submit" :disabled="busy || pickerLoading || !!pickerError || (!editingMember && !verified)">Simpan anggota</button>
+                <button type="button" class="secondary-button" :disabled="busy" @click="closeEditors">Batal</button>
+            </div>
+        </form>
+
+        <template v-if="!loading && !error">
+            <ul v-if="tab === 'roles'" class="admin-records">
+                <li v-for="role in roles" :key="role.id">
+                    <div><strong>{{ role.name }}</strong><p>{{ role.permissions.join(', ') || 'Tanpa permission' }}</p></div>
+                    <div v-if="organization.is_owner" class="record-actions">
+                        <button type="button" class="secondary-button" :disabled="busy" @click="openRole(role)">Edit</button>
+                        <button type="button" class="danger-button" :disabled="busy" @click="deleteRole(role)">Hapus</button>
+                    </div>
+                </li>
+                <li v-if="!roles.length">Belum ada role.</li>
+            </ul>
+            <ul v-else-if="tab === 'members'" class="admin-records">
+                <li v-for="member in members" :key="member.id">
+                    <div>
+                        <strong>{{ member.name }}</strong>
+                        <p>{{ member.is_owner ? 'Owner (terlindungi)' : member.roles.map(role => role.name).join(', ') || 'Tanpa role' }}</p>
+                        <p class="account-id">{{ member.user_id }}</p>
+                    </div>
+                    <div v-if="organization.is_owner && !member.is_owner" class="record-actions">
+                        <button type="button" class="secondary-button" :disabled="busy" @click="openMember(member)">Edit role</button>
+                        <button type="button" class="danger-button" :disabled="busy" @click="removeMember(member)">Lepas</button>
+                    </div>
+                </li>
+                <li v-if="!members.length">Belum ada anggota.</li>
+            </ul>
+            <ol v-else class="admin-records">
+                <li v-for="event in events" :key="event.id">
+                    <div>
+                        <strong>{{ event.event }}</strong><p>{{ displayTime(event.created_at) }} · #{{ event.id }}</p>
+                        <details><summary>Detail audit</summary>
+                            <p class="account-id">Aktor: {{ event.actor_id ?? 'Sistem/operator' }}</p>
+                            <p class="account-id">Subjek: {{ event.subject_id ?? '—' }}</p>
+                            <pre>{{ JSON.stringify(event.details, null, 2) }}</pre>
+                        </details>
+                    </div>
+                </li>
+                <li v-if="!events.length">Belum ada audit log.</li>
+            </ol>
+            <div v-if="lastPage > 1" class="admin-pagination">
+                <button type="button" class="secondary-button" :disabled="busy || page <= 1" @click="load(page - 1)">Sebelumnya</button>
+                <span>Halaman {{ page }} / {{ lastPage }}</span>
+                <button type="button" class="secondary-button" :disabled="busy || page >= lastPage" @click="load(page + 1)">Berikutnya</button>
+            </div>
+        </template>
+        </template>
+    </div>
+</template>

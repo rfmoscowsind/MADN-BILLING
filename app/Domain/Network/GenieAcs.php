@@ -1,0 +1,67 @@
+<?php
+
+namespace App\Domain\Network;
+
+use Illuminate\Support\Facades\Http;
+use RuntimeException;
+
+final class GenieAcs
+{
+    public function find(int $organization, string $kind, string $value): array
+    {
+        $config = config('network.acs');
+        $paths = $config['paths'] ?? [];
+        $url = $config['url'] ?? '';
+        $parsed = parse_url($url);
+        if ((int) config('network.organization_id') !== $organization || ! is_array($parsed)
+            || ($parsed['scheme'] ?? null) !== 'https' || empty($parsed['host']) || isset($parsed['user']) || isset($parsed['pass'])
+            || isset($parsed['query']) || isset($parsed['fragment']) || ! in_array($parsed['path'] ?? '', ['', '/'], true)
+            || (isset($config['ca_file']) && (! is_string($config['ca_file']) || ! is_readable($config['ca_file'])))) {
+            throw new RuntimeException('acs_not_configured');
+        }
+        foreach (['serial', 'username', 'ip_address'] as $field) {
+            if (! is_string($paths[$field] ?? null) || ! preg_match('/^[A-Za-z][A-Za-z0-9_.-]+$/D', $paths[$field])) {
+                throw new RuntimeException('acs_paths_not_configured');
+            }
+        }
+        $client = Http::acceptJson()->connectTimeout(2)->timeout(5)->withOptions(['allow_redirects' => false, 'verify' => $config['ca_file'] ?? true]);
+        if (isset($config['username'], $config['password'])) {
+            $client = $client->withBasicAuth($config['username'], $config['password']);
+        }
+        $response = $client->get(rtrim($url, '/').'/devices', [
+            'query' => json_encode([$paths[$kind].'._value' => $value], JSON_THROW_ON_ERROR),
+            'projection' => implode(',', ['_id', '_lastInform', ...array_values($paths)]),
+            'limit' => 2,
+        ]);
+        $rows = $response->json();
+        if (! $response->successful() || ! is_array($rows) || ! array_is_list($rows) || count($rows) !== 1) {
+            throw new RuntimeException('acs_observation_not_unique');
+        }
+        $row = $rows[0];
+        $result = ['acs_device_id' => $row['_id'] ?? null];
+        if (! is_string($result['acs_device_id']) || strlen($result['acs_device_id']) > 255 || ! $this->fresh($row['_lastInform'] ?? null)) {
+            throw new RuntimeException('acs_stale');
+        }
+        foreach (['serial', 'username', 'ip_address'] as $field) {
+            $param = data_get($row, $paths[$field]);
+            if (! is_array($param) || ! is_string($param['_value'] ?? null) || ! $this->fresh($param['_timestamp'] ?? null)) {
+                throw new RuntimeException('acs_parameter_stale');
+            }
+            $result[$field] = $param['_value'];
+        }
+        if ($result[$kind] !== $value || ! preg_match('/^[A-Za-z0-9._-]{1,128}$/D', $result['serial'])
+            || ! preg_match('/^[a-z0-9][a-z0-9._@-]{0,63}$/D', $result['username'])
+            || ! filter_var($result['ip_address'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+            throw new RuntimeException('acs_identity_mismatch');
+        }
+
+        return $result;
+    }
+
+    private function fresh(mixed $value): bool
+    {
+        $stamp = is_string($value) ? strtotime($value) : false;
+
+        return $stamp !== false && $stamp <= now()->timestamp && $stamp >= now()->timestamp - 900;
+    }
+}

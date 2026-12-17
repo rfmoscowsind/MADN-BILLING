@@ -69,3 +69,18 @@ Null for unsupported/missing. Do not infer optical attenuation unless correspond
 ## Internal events and adapter boundaries
 Core outbox: event_id, org_id, aggregate_type/id, version, event_type, occurred_at, payload, attempts. Events invoice.issued, payment.verified, entitlement.changed, provisioning.verified, binding.confirmed, ticket.message, notification.requested. Minimal payload, no credentials. Consumers durable dedup and replay; transaction creates business state and outbox together.
 Collector ingestion separate scoped service identity, batch normalized observations (source/device/service ref, time, metric, unit, quality, dedup key); no arbitrary mutation endpoint. Use independent telemetry DB/ingest boundary. AAA projection writer scoped to relevant rows, accounting append/reconcile. External adapters return typed failure/unsupported, bounded timeout, verify readback. Reverb channels authorize scope; REST resync, never authoritative event-only state.
+
+## M0.2a implemented candidate contract
+[IDENTITY.md](IDENTITY.md) defines the concrete organization-scoped identity routes; this supersedes the proposed generic role and user-role routes above for this slice. TOTP, password recovery, customer-service binding and mobile credentials are not yet implemented. Do not assume the proposed routes are live.
+
+## M0.2b implemented security contract
+See [identity security](IDENTITY-SECURITY.md) and [OpenAPI](../contracts/openapi.yaml). MFA challenge is 202 with no authenticated identity. Reset/phone assistance codes are issued locally only. Existing identity and organization routes enforce phone verification and session version. Remaining planned endpoints are not live.
+
+## M1.1a customer directory
+Concrete organization-scoped routes and payloads are in [CUSTOMERS.md](CUSTOMERS.md) and the OpenAPI contract. Generic unscoped customer routes above remain proposals, not deployed endpoints.
+
+## M1.1b catalog and subscription
+See [CATALOG-SUBSCRIPTIONS.md](CATALOG-SUBSCRIPTIONS.md) and OpenAPI for implemented versioned product and pending-service operations. No billing or network actions.
+
+## M1.1c installation order
+See [INSTALLATION-ORDERS.md](INSTALLATION-ORDERS.md) and OpenAPI. Approval only evaluates payment requirement; no provisioning or payment bypass endpoint.
