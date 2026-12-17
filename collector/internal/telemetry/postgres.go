@@ -39,7 +39,7 @@ func OpenPostgres(ctx context.Context, dsn string) (*Postgres, error) {
 	cfg.MinIdleConns = 0
 	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 		var version int
-		if e := conn.QueryRow(ctx, "SELECT version FROM telemetry.schema_version WHERE singleton").Scan(&version); e != nil || version != 1 {
+		if e := conn.QueryRow(ctx, "SELECT version FROM telemetry.schema_version WHERE singleton").Scan(&version); e != nil || version != 2 {
 			return errors.New("telemetry schema not ready")
 		}
 		return nil
@@ -85,10 +85,10 @@ func (p *Postgres) Ingest(ctx context.Context, snapshot Snapshot) error {
 			return ErrConflict
 		}
 	} else if len(s.Sessions) > 0 {
-		n, e := tx.CopyFrom(ctx, pgx.Identifier{"telemetry", "session_samples"}, []string{"observed_at", "organization_id", "nas_id", "source", "session_key", "subscriber_key", "uptime_seconds", "download_bytes", "upload_bytes"},
+		n, e := tx.CopyFrom(ctx, pgx.Identifier{"telemetry", "session_samples"}, []string{"observed_at", "organization_id", "nas_id", "source", "session_key", "subscriber_key", "uptime_seconds", "download_bytes", "upload_bytes", "sampled_at", "started_at"},
 			pgx.CopyFromSlice(len(s.Sessions), func(i int) ([]any, error) {
 				r := s.Sessions[i]
-				return []any{s.ObservedAt, s.OrganizationID, nas, s.Source, r.SessionKey, r.SubscriberKey, r.UptimeSeconds, r.DownloadBytes, r.UploadBytes}, nil
+				return []any{s.ObservedAt, s.OrganizationID, nas, s.Source, r.SessionKey, r.SubscriberKey, r.UptimeSeconds, r.DownloadBytes, r.UploadBytes, r.SampledAt, r.StartedAt}, nil
 			}))
 		if e != nil || n != int64(len(s.Sessions)) {
 			return errors.New("sample insert failed")

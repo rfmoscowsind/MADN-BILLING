@@ -123,6 +123,49 @@ func TestPostgresSyntheticIntegration(t *testing.T) {
 	if status != "unknown" {
 		t.Fatal(status)
 	}
+	// RADIUS poll time differs from accounting sample time. Repeated interim
+	// reads must not fabricate zero-traffic intervals or shift sample time.
+	r1 := example(at)
+	r1.OrganizationID = 4
+	r1.Source = "radius"
+	stamp := at.Add(-30 * time.Second)
+	started := at.Add(-time.Minute)
+	r1.Sessions[0].SampledAt = &stamp
+	r1.Sessions[0].StartedAt = &started
+	put(r1)
+	query(r1, "first", nil, nil)
+	clone := func(s Snapshot, at time.Time) Snapshot {
+		s.ObservedAt = at
+		s.Sessions = append([]Session{}, s.Sessions...)
+		return s
+	}
+	r2 := clone(r1, at.Add(10*time.Second))
+	put(r2)
+	query(r2, "repeat", nil, nil)
+	r3 := clone(r1, at.Add(40*time.Second))
+	nextStamp := at.Add(30 * time.Second)
+	r3.Sessions[0].SampledAt = &nextStamp
+	r3.Sessions[0].DownloadBytes = ptr(2000)
+	r3.Sessions[0].UploadBytes = ptr(300)
+	r3.Sessions[0].UptimeSeconds = ptr(120)
+	put(r3)
+	query(r3, "ok", ptr(1000), ptr(100))
+	var seconds float64
+	check(t, conn.QueryRow(ctx, "SELECT interval_seconds FROM telemetry.session_intervals WHERE organization_id=4 AND source='radius' AND observed_at=$1", r3.ObservedAt).Scan(&seconds))
+	if seconds != 60 {
+		t.Fatalf("interim period got %f, want 60", seconds)
+	}
+	r4 := clone(r3, at.Add(50*time.Second))
+	r4.Sessions[0].DownloadBytes = ptr(2100)
+	put(r4)
+	query(r4, "unknown", nil, nil)
+	r5 := clone(r3, at.Add(130*time.Second))
+	put(r5)
+	query(r5, "unknown", nil, nil)
+	r6 := clone(r5, at.Add(140*time.Second))
+	r6.Sessions[0].SampledAt = nil
+	put(r6)
+	query(r6, "unknown", nil, nil)
 	// Force a row-level error after poll insertion; transaction must roll back.
 	_, e = conn.Exec(ctx, "ALTER TABLE telemetry.session_samples ADD CONSTRAINT qa_reject CHECK (subscriber_key <> 'reject-qa')")
 	check(t, e)
@@ -142,7 +185,7 @@ func TestPostgresSyntheticIntegration(t *testing.T) {
 	load.Stream.OrganizationID = 3
 	load.Sessions = nil
 	for i := 0; i < 5000; i++ {
-		load.Sessions = append(load.Sessions, Session{fmt.Sprintf("session-%d", i), fmt.Sprintf("subscriber-%d", i), ptr(60), ptr(1000), ptr(200)})
+		load.Sessions = append(load.Sessions, Session{SessionKey: fmt.Sprintf("session-%d", i), SubscriberKey: fmt.Sprintf("subscriber-%d", i), UptimeSeconds: ptr(60), DownloadBytes: ptr(1000), UploadBytes: ptr(200)})
 	}
 	start := time.Now()
 	put(load)

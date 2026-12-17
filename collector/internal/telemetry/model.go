@@ -25,11 +25,13 @@ type Stream struct {
 	Source         string `json:"source"`
 }
 type Session struct {
-	SessionKey    string `json:"session_key"`
-	SubscriberKey string `json:"subscriber_key"`
-	UptimeSeconds *int64 `json:"uptime_seconds"`
-	DownloadBytes *int64 `json:"download_bytes"`
-	UploadBytes   *int64 `json:"upload_bytes"`
+	SessionKey    string     `json:"session_key"`
+	SubscriberKey string     `json:"subscriber_key"`
+	UptimeSeconds *int64     `json:"uptime_seconds"`
+	DownloadBytes *int64     `json:"download_bytes"`
+	UploadBytes   *int64     `json:"upload_bytes"`
+	SampledAt     *time.Time `json:"sampled_at,omitempty"`
+	StartedAt     *time.Time `json:"started_at,omitempty"`
 }
 type Observation struct {
 	ObservedAt time.Time `json:"observed_at"`
@@ -80,6 +82,18 @@ func Canonical(s Snapshot) (Snapshot, []byte, string, error) {
 	for i, row := range s.Sessions {
 		if !keyPattern.MatchString(row.SessionKey) || !keyPattern.MatchString(row.SubscriberKey) || (i > 0 && row.SessionKey == s.Sessions[i-1].SessionKey) {
 			return s, nil, "", errors.New("invalid or duplicate session")
+		}
+		for _, timestamp := range []**time.Time{&s.Sessions[i].SampledAt, &s.Sessions[i].StartedAt} {
+			if *timestamp != nil {
+				t := normalizedTime(**timestamp)
+				if t.Year() < 2000 || t.After(s.ObservedAt) {
+					return s, nil, "", errors.New("invalid source timestamp")
+				}
+				*timestamp = &t
+			}
+		}
+		if row.SampledAt != nil && row.StartedAt != nil && row.SampledAt.Before(*row.StartedAt) {
+			return s, nil, "", errors.New("sample precedes session start")
 		}
 		for _, v := range []*int64{row.UptimeSeconds, row.DownloadBytes, row.UploadBytes} {
 			if v != nil && *v < 0 {

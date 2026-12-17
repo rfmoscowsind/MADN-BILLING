@@ -11,9 +11,11 @@ import (
 
 type Target struct {
 	Stream
-	Fixture     string `json:"fixture"`
-	FreshnessMS int64  `json:"freshness_ms"`
-	MaxGapMS    int64  `json:"max_gap_ms"`
+	Fixture     string        `json:"fixture,omitempty"`
+	Router      *RouterTarget `json:"router,omitempty"`
+	Radius      *RadiusTarget `json:"radius,omitempty"`
+	FreshnessMS int64         `json:"freshness_ms"`
+	MaxGapMS    int64         `json:"max_gap_ms"`
 }
 type Config struct {
 	Targets        []Target `json:"targets"`
@@ -32,8 +34,27 @@ func (c Config) Validate() error {
 	}
 	seen := map[string]bool{}
 	for _, t := range c.Targets {
-		if !uuidPattern.MatchString(t.NASID) || seen[t.NASID] || t.Fixture == "" || t.FreshnessMS < c.IntervalMS || t.MaxGapMS < c.IntervalMS {
+		if !uuidPattern.MatchString(t.NASID) || seen[t.NASID] || t.FreshnessMS < c.IntervalMS || t.MaxGapMS < c.IntervalMS {
 			return errors.New("invalid or duplicate NAS target")
+		}
+		modes := 0
+		if t.Fixture != "" {
+			modes++
+		}
+		if t.Router != nil {
+			modes++
+			if t.Source != "routeros" {
+				return errors.New("RouterOS source mismatch")
+			}
+		}
+		if t.Radius != nil {
+			modes++
+			if t.Source != "radius" {
+				return errors.New("RADIUS source mismatch")
+			}
+		}
+		if modes != 1 {
+			return errors.New("exactly one target reader required")
 		}
 		seen[t.NASID] = true
 		if _, _, _, e := Canonical(Snapshot{Stream: t.Stream, Observation: Observation{ObservedAt: time.Now(), State: "complete"}, FreshnessMS: t.FreshnessMS, MaxGapMS: t.MaxGapMS}); e != nil {

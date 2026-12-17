@@ -14,6 +14,7 @@ import (
 func run() int {
 	path := flag.String("config", "", "private JSON configuration")
 	once := flag.Bool("once", false, "run one bounded collection cycle")
+	allow := flag.Bool("allow-live-read", false, "enable explicitly configured read-only device/accounting readers")
 	flag.Parse()
 	if *path == "" {
 		log.Print("configuration required")
@@ -45,9 +46,15 @@ func run() int {
 		return 1
 	}
 	defer db.Close()
+	readers, err := telemetry.NewReaders(cfg, *allow)
+	if err != nil {
+		log.Print(err)
+		return 1
+	}
+	defer readers.Close()
 	failures := 0
 	for {
-		stats, err := telemetry.RunCycle(ctx, cfg, telemetry.FixtureAdapter{}, spool, db)
+		stats, err := telemetry.RunCycle(ctx, cfg, readers, spool, db)
 		pending, size, spoolErr := spool.Pending()
 		failed := err != nil || spoolErr != nil || stats.PollErrors > 0
 		log.Printf("queued=%d acknowledged=%d poll_errors=%d not_persisted=%d pending=%d bytes=%d failed=%t", stats.Queued, stats.Replayed, stats.PollErrors, stats.NotPersisted, pending, size, failed)

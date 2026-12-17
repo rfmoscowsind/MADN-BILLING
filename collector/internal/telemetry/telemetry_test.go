@@ -17,7 +17,7 @@ func ptr(n int64) *int64 { return &n }
 func example(at time.Time) Snapshot {
 	return Snapshot{
 		Stream:      Stream{OrganizationID: 1, NASID: "00000000-0000-4000-8000-000000000001", Source: "routeros"},
-		Observation: Observation{ObservedAt: at, State: "complete", Sessions: []Session{{"session-1", "subscriber-1", ptr(60), ptr(1000), ptr(200)}}},
+		Observation: Observation{ObservedAt: at, State: "complete", Sessions: []Session{{SessionKey: "session-1", SubscriberKey: "subscriber-1", UptimeSeconds: ptr(60), DownloadBytes: ptr(1000), UploadBytes: ptr(200)}}},
 		FreshnessMS: 90000, MaxGapMS: 90000,
 	}
 }
@@ -29,7 +29,7 @@ func check(t *testing.T, err error) {
 }
 func TestCanonicalOrderAndIdentity(t *testing.T) {
 	a := example(time.Now())
-	a.Sessions = append(a.Sessions, Session{"session-0", "subscriber-0", nil, nil, nil})
+	a.Sessions = append(a.Sessions, Session{SessionKey: "session-0", SubscriberKey: "subscriber-0"})
 	b := a
 	b.Sessions = []Session{a.Sessions[1], a.Sessions[0]}
 	_, _, ha, e := Canonical(a)
@@ -267,7 +267,7 @@ func BenchmarkCanonical5000(b *testing.B) {
 	a := example(time.Now())
 	a.Sessions = nil
 	for i := 0; i < 5000; i++ {
-		a.Sessions = append(a.Sessions, Session{fmt.Sprintf("session-%d", i), fmt.Sprintf("subscriber-%d", i), ptr(60), ptr(1000), ptr(200)})
+		a.Sessions = append(a.Sessions, Session{SessionKey: fmt.Sprintf("session-%d", i), SubscriberKey: fmt.Sprintf("subscriber-%d", i), UptimeSeconds: ptr(60), DownloadBytes: ptr(1000), UploadBytes: ptr(200)})
 	}
 	b.ResetTimer()
 	b.ReportAllocs()
