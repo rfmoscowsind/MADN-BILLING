@@ -122,9 +122,12 @@ async function load(nextPage = 1) {
         if (version === loadVersion) loading.value = false;
     }
 }
+function canLeave(): boolean {
+    return !busy.value && (tab.value !== 'topology' || !!topologyWorkspace.value?.canLeave());
+}
+defineExpose({ canLeave });
 function chooseTab(next: Tab, openRequest: TopologyOpenRequest | null = null) {
-    if (busy.value) return;
-    if (next !== tab.value && tab.value === 'topology' && !topologyWorkspace.value?.canLeave()) return;
+    if (busy.value || (next !== tab.value && !canLeave())) return;
     closeEditors(); notice.value = ''; topologyRequest.value = next === 'topology' ? openRequest : null; tab.value = next; void load();
 }
 function openTopology(openRequest: TopologyOpenRequest): void {

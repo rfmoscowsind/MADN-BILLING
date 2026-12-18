@@ -14,8 +14,6 @@ import (
 )
 
 const MaxNOCTopologyBindings = 256
-const MaxNOCTopologyHistoryRows = 128
-const MaxNOCTopologyRecordVersions = 8
 const NOCTopologyFreshness = 900 * time.Second
 
 // The private caller obtains every field from confirmed, scoped core records.
@@ -98,16 +96,100 @@ type topologySourceRow struct {
 	StopVersions                      int64
 	StopStarted, StopAt, StopReceived *time.Time
 	StopOtherIdentity                 bool
+	StopTiedRecords                   bool
 	StopCause                         *string
 	SameClosedSession                 bool
 	OtherOpenSession                  bool
-	EvidenceLimited                   bool
 }
+
+const nocTopologySQL = `
+	WITH requested AS MATERIALIZED (
+		SELECT * FROM jsonb_to_recordset($4::jsonb)
+		AS r(ref text, nas_id uuid, subscriber_key text, ownership_start timestamptz, evidence_start timestamptz)
+	), scopes AS (
+		SELECT DISTINCT nas_id FROM requested
+	), latest_polls AS MATERIALIZED (
+		SELECT scope.nas_id, p.observed_at, p.received_at, p.state, p.reason, p.freshness_ms, p.session_count
+		FROM scopes scope LEFT JOIN LATERAL (
+			SELECT observed_at, received_at, state, reason, freshness_ms, session_count
+			FROM telemetry.polls
+			WHERE organization_id=$1 AND nas_id=scope.nas_id AND source=$2 AND received_at<=$3
+			ORDER BY observed_at DESC LIMIT 1
+		) p ON true
+	), history_scope AS MATERIALIZED (
+		SELECT array_agg(DISTINCT nas_id) AS nas_ids,
+			jsonb_object_agg(nas_id::text||':'||subscriber_key,ref) AS ref_by_identity
+		FROM requested
+	), record_heads AS MATERIALIZED (
+		SELECT e.nas_id,e.record_key,count(*)::bigint AS versions,
+			min(e.started_at) AS started_at,max(e.stopped_at) AS stopped_at,max(e.received_at) AS received_at,
+			CASE WHEN count(*)=1 THEN min(e.subscriber_key) END AS subscriber_key,
+			CASE WHEN count(*)=1 THEN min(e.terminate_cause) END AS cause,
+			CASE WHEN count(*)=1 THEN min(e.session_key) END AS session_key,
+			array_agg(DISTINCT e.requested_ref) FILTER (WHERE e.requested_ref IS NOT NULL) AS refs
+		FROM history_scope scope CROSS JOIN LATERAL (
+			SELECT e.*,scope.ref_by_identity->>(e.nas_id::text||':'||e.subscriber_key) AS requested_ref
+			FROM telemetry.closed_session_evidence e
+			WHERE $2='radius' AND e.organization_id=$1 AND e.nas_id=ANY(scope.nas_ids) AND e.received_at<=$3
+		) e
+		GROUP BY e.nas_id,e.record_key
+		HAVING count(e.requested_ref)>0
+	), ranked_records AS (
+		SELECT matched.ref,h.*,
+			row_number() OVER (PARTITION BY matched.ref ORDER BY h.stopped_at DESC,h.record_key ASC) AS position,
+			lead(h.stopped_at) OVER (PARTITION BY matched.ref ORDER BY h.stopped_at DESC,h.record_key ASC) AS next_stop
+		FROM record_heads h CROSS JOIN LATERAL unnest(h.refs) matched(ref)
+	), history AS MATERIALIZED (
+		SELECT *,stopped_at=next_stop AS tied_records FROM ranked_records WHERE position=1
+	)
+	SELECT r.ref, r.nas_id::text,
+		p.observed_at, p.received_at, coalesce(p.state,'missing'), coalesce(p.reason,''), p.freshness_ms, p.session_count,
+		s.sample_count, s.counter_at, s.invalid_time, s.pre_identity,
+		h.record_key, coalesce(h.versions,0), h.started_at, h.stopped_at, h.received_at,
+		coalesce(h.subscriber_key<>r.subscriber_key,false), coalesce(h.tied_records,false), h.cause,
+		EXISTS (
+			SELECT 1 FROM telemetry.session_samples exact_session
+			WHERE $2='radius' AND h.versions=1 AND exact_session.organization_id=$1
+			  AND exact_session.nas_id=r.nas_id AND exact_session.source=$2
+			  AND exact_session.subscriber_key=r.subscriber_key AND exact_session.observed_at=p.observed_at
+			  AND exact_session.session_key=h.session_key AND exact_session.sampled_at>=h.stopped_at
+		),
+		EXISTS (
+			SELECT 1 FROM telemetry.session_samples other_session
+			WHERE $2='radius' AND h.versions=1 AND other_session.organization_id=$1
+			  AND other_session.nas_id=r.nas_id AND other_session.source=$2
+			  AND other_session.subscriber_key=r.subscriber_key AND other_session.observed_at=p.observed_at
+			  AND other_session.session_key<>h.session_key AND other_session.sampled_at<=h.stopped_at
+			  AND other_session.started_at>=r.ownership_start AND other_session.sampled_at>=r.evidence_start
+			  AND other_session.sampled_at>=$3::timestamptz-LEAST(p.freshness_ms,900000)*interval '1 millisecond'
+		)
+	FROM requested r JOIN latest_polls p ON p.nas_id=r.nas_id
+	LEFT JOIN history h ON h.ref=r.ref
+	LEFT JOIN LATERAL (
+		SELECT count(*)::bigint AS sample_count,
+			max(CASE WHEN $2='radius' THEN sample.sampled_at ELSE coalesce(sample.sampled_at,sample.observed_at) END) AS counter_at,
+			coalesce(bool_or(
+				CASE WHEN $2='radius' THEN sample.sampled_at IS NULL OR sample.started_at IS NULL
+					OR sample.sampled_at<sample.started_at ELSE false END
+				OR sample.sampled_at>sample.observed_at),false) AS invalid_time,
+			coalesce(bool_or((CASE WHEN $2='radius' THEN sample.sampled_at ELSE coalesce(sample.sampled_at,sample.observed_at) END)<r.evidence_start
+				OR ($2='radius' AND sample.started_at<r.ownership_start)),false) AS pre_identity
+		FROM telemetry.session_samples sample
+		WHERE sample.organization_id=$1 AND sample.nas_id=r.nas_id AND sample.source=$2
+		  AND sample.subscriber_key=r.subscriber_key AND sample.observed_at=p.observed_at
+	) s ON true
+	ORDER BY r.ref`
 
 // Topology executes one set-based query for the entire bounded graph, under a
 // read-only repeatable-read transaction and the bridge's global deadline.
 // Latest evidence is chosen before ownership/quality filtering. There is no
 // fallback to an earlier good row and no inference from absent sessions.
+// Record membership includes all retained versions received by asOf: an old
+// subscriber version can acquire a newer correction for a different identity.
+// One NAS-scoped history scan uses a bounded identity dictionary, counts every
+// version and then expands matched refs. No statistics-dependent record join
+// can repeat that history scan once per retained record or requested binding.
+// History is never truncated; expensive reads fail under the query deadline.
 func (q *NOCQuery) Topology(ctx context.Context, organization int64, source string, asOf time.Time, targets []NOCTopologyTarget) (NOCTopologyResponse, error) {
 	if organization <= 0 || (source != "radius" && source != "routeros") || asOf.Year() < 2000 ||
 		asOf.After(time.Now().Add(5*time.Second)) || !normalizedTime(asOf).Equal(asOf) ||
@@ -134,83 +216,7 @@ func (q *NOCQuery) Topology(ctx context.Context, organization int64, source stri
 		return NOCTopologyResponse{}, errors.New("NOC topology snapshot unavailable")
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `
-		WITH requested AS MATERIALIZED (
-			SELECT * FROM jsonb_to_recordset($4::jsonb)
-			AS r(ref text, nas_id uuid, subscriber_key text, ownership_start timestamptz, evidence_start timestamptz)
-		), scopes AS (
-			SELECT DISTINCT nas_id FROM requested
-		), latest_polls AS MATERIALIZED (
-			SELECT scope.nas_id, p.observed_at, p.received_at, p.state, p.reason, p.freshness_ms, p.session_count
-			FROM scopes scope LEFT JOIN LATERAL (
-				SELECT observed_at, received_at, state, reason, freshness_ms, session_count
-				FROM telemetry.polls
-				WHERE organization_id=$1 AND nas_id=scope.nas_id AND source=$2 AND received_at<=$3
-				ORDER BY observed_at DESC LIMIT 1
-			) p ON true
-		)
-		SELECT r.ref, r.nas_id::text,
-			p.observed_at, p.received_at, coalesce(p.state,'missing'), coalesce(p.reason,''), p.freshness_ms, p.session_count,
-			s.sample_count, s.counter_at, s.invalid_time, s.pre_identity,
-			h.record_key, coalesce(h.versions,0), h.started_at, h.stopped_at, h.received_at, coalesce(h.other_identity,false), h.cause,
-			EXISTS (
-				SELECT 1 FROM telemetry.session_samples exact_session
-				WHERE $2='radius' AND h.versions=1 AND exact_session.organization_id=$1
-				  AND exact_session.nas_id=r.nas_id AND exact_session.source=$2
-				  AND exact_session.subscriber_key=r.subscriber_key AND exact_session.observed_at=p.observed_at
-				  AND exact_session.session_key=h.session_key AND exact_session.sampled_at>=h.stopped_at
-			),
-			EXISTS (
-				SELECT 1 FROM telemetry.session_samples other_session
-				WHERE $2='radius' AND h.versions=1 AND other_session.organization_id=$1
-				  AND other_session.nas_id=r.nas_id AND other_session.source=$2
-				  AND other_session.subscriber_key=r.subscriber_key AND other_session.observed_at=p.observed_at
-				  AND other_session.session_key<>h.session_key AND other_session.sampled_at<=h.stopped_at
-				  AND other_session.started_at>=r.ownership_start AND other_session.sampled_at>=r.evidence_start
-				  AND other_session.sampled_at>=$3::timestamptz-LEAST(p.freshness_ms,900000)*interval '1 millisecond'
-			), coalesce(h.limited,false)
-		FROM requested r JOIN latest_polls p ON p.nas_id=r.nas_id
-		LEFT JOIN LATERAL (
-			SELECT count(*)::bigint AS sample_count,
-				max(CASE WHEN $2='radius' THEN sample.sampled_at ELSE coalesce(sample.sampled_at,sample.observed_at) END) AS counter_at,
-				coalesce(bool_or(
-					CASE WHEN $2='radius' THEN sample.sampled_at IS NULL OR sample.started_at IS NULL
-						OR sample.sampled_at<sample.started_at ELSE false END
-					OR sample.sampled_at>sample.observed_at),false) AS invalid_time,
-				coalesce(bool_or((CASE WHEN $2='radius' THEN sample.sampled_at ELSE coalesce(sample.sampled_at,sample.observed_at) END)<r.evidence_start
-					OR ($2='radius' AND sample.started_at<r.ownership_start)),false) AS pre_identity
-			FROM telemetry.session_samples sample
-			WHERE sample.organization_id=$1 AND sample.nas_id=r.nas_id AND sample.source=$2
-			  AND sample.subscriber_key=r.subscriber_key AND sample.observed_at=p.observed_at
-		) s ON true
-		LEFT JOIN LATERAL (
-			WITH matching AS MATERIALIZED (
-				SELECT e.record_key FROM telemetry.closed_session_evidence e
-				WHERE $2='radius' AND e.organization_id=$1 AND e.nas_id=r.nas_id
-				  AND e.subscriber_key=r.subscriber_key AND e.received_at<=$3
-				ORDER BY e.stopped_at DESC,e.record_key ASC LIMIT $5
-			), records AS (
-				SELECT DISTINCT record_key FROM matching
-			), versions AS MATERIALIZED (
-				SELECT records.record_key,e.* FROM records CROSS JOIN LATERAL (
-					SELECT started_at,stopped_at,received_at,subscriber_key,terminate_cause,session_key
-					FROM telemetry.closed_session_evidence
-					WHERE organization_id=$1 AND nas_id=r.nas_id AND record_key=records.record_key AND received_at<=$3
-					ORDER BY stopped_at DESC,evidence_sha256 ASC LIMIT $6
-				) e
-			), grouped AS MATERIALIZED (
-				SELECT record_key,count(*)::bigint AS versions,min(started_at) AS started_at,max(stopped_at) AS stopped_at,
-					max(received_at) AS received_at,bool_or(subscriber_key<>r.subscriber_key) AS other_identity,
-					CASE WHEN count(*)=1 THEN min(terminate_cause) END AS cause,
-					CASE WHEN count(*)=1 THEN min(session_key) END AS session_key
-				FROM versions GROUP BY record_key
-			), winner AS (
-				SELECT * FROM grouped ORDER BY stopped_at DESC,record_key ASC LIMIT 1
-			)
-			SELECT winner.*, ((SELECT count(*) FROM matching)>=$5 OR EXISTS(SELECT 1 FROM grouped WHERE versions>=$6)) AS limited
-			FROM (SELECT 1) anchor LEFT JOIN winner ON true
-		) h ON true
-		ORDER BY r.ref`, organization, source, asOf, string(encoded), MaxNOCTopologyHistoryRows+1, MaxNOCTopologyRecordVersions+1)
+	rows, err := tx.Query(ctx, nocTopologySQL, organization, source, asOf, string(encoded))
 	if err != nil {
 		return NOCTopologyResponse{}, errors.New("NOC topology query unavailable")
 	}
@@ -222,8 +228,8 @@ func (q *NOCQuery) Topology(ctx context.Context, organization int64, source stri
 		var row topologySourceRow
 		if err = rows.Scan(&row.Ref, &row.NASID, &row.PollObserved, &row.PollReceived, &row.PollState, &row.PollReason,
 			&row.FreshnessMS, &row.ReportedRows, &row.SampleCount, &row.SampleAt, &row.SampleInvalid, &row.SamplePreIdentity,
-			&row.StopRecord, &row.StopVersions, &row.StopStarted, &row.StopAt, &row.StopReceived, &row.StopOtherIdentity, &row.StopCause,
-			&row.SameClosedSession, &row.OtherOpenSession, &row.EvidenceLimited); err != nil {
+			&row.StopRecord, &row.StopVersions, &row.StopStarted, &row.StopAt, &row.StopReceived, &row.StopOtherIdentity, &row.StopTiedRecords, &row.StopCause,
+			&row.SameClosedSession, &row.OtherOpenSession); err != nil {
 			return NOCTopologyResponse{}, errors.New("NOC topology response invalid")
 		}
 		target, ok := byRef[row.Ref]
@@ -290,10 +296,6 @@ func topologyEvidence(organization int64, source string, target NOCTopologyTarge
 	}
 	item.ObservedAt, item.ReceivedAt = nil, nil
 	item.Reason, item.Freshness = "missing_session_evidence", "missing"
-	if row.EvidenceLimited {
-		item.Reason, item.Freshness = "evidence_limit_exceeded", "invalid"
-		return poll, item
-	}
 	var sampleRank *time.Time
 	if row.SampleCount > 0 {
 		sampleRank = row.SampleAt
@@ -308,7 +310,7 @@ func topologyEvidence(organization int64, source string, target NOCTopologyTarge
 		return poll, topologyConflict(item)
 	}
 	if stop && (sampleRank == nil || row.StopAt.After(*sampleRank)) {
-		if row.StopVersions != 1 || row.StopOtherIdentity {
+		if row.StopVersions != 1 || row.StopOtherIdentity || row.StopTiedRecords {
 			return poll, topologyConflict(item)
 		}
 		if row.StopStarted == nil || row.StopStarted.Before(target.OwnershipStart) || row.StopAt.Before(target.EvidenceStart) {
