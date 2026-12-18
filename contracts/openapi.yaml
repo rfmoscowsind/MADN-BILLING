@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MADN ISP OS API",
-    "version": "0.6.0-alpha.7",
-    "description": "Installation ledger plus M2 planning slice. No production provisioning, actual AAA, automated recurring billing or verified external gateway."
+    "version": "0.7.0-alpha.2",
+    "description": "Organization-scoped ISP operations with source-specific NOC telemetry, correlated cached CPE observations and isolated optical scenario calculations. Implementation does not imply deployment, live hardware validation or production readiness."
   },
   "servers": [
     {
@@ -13180,6 +13180,986 @@
           }
         }
       }
+    },
+    "/organizations/{organization}/noc/nas": {
+      "get": {
+        "summary": "List NAS choices for NOC",
+        "description": "Requires telemetry.read and network.read for the organization. Every NAS is resolved within that organization. Read-only; no collector or network configuration changes. Returns IDs and names only, 50 per page.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000,
+              "default": 1
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped read succeeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/NocNas"
+                          },
+                          "maxItems": 50
+                        },
+                        "current_page": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "last_page": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "per_page": {
+                          "const": 50
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "current_page",
+                        "last_page",
+                        "per_page",
+                        "total"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or expired identity session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Required organization permission missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization, NAS, subscription or active binding not accessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid query, unsupported source, range outside ownership or invalid cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{organization}/noc/nas/{nas}/health": {
+      "get": {
+        "summary": "Read latest source-specific NAS observation",
+        "description": "Requires telemetry.read and network.read for the organization. Every NAS is resolved within that organization. Read-only; no collector or network configuration changes. Missing, stale, partial and failed observations remain distinct; complete observation is not proof of online state.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "nas",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "radius",
+                "routeros"
+              ]
+            },
+            "description": "Exactly one telemetry source; values from different sources are never added together."
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped read succeeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/NocPollHealth"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or expired identity session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Required organization permission missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization, NAS, subscription or active binding not accessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid query, unsupported source, range outside ownership or invalid cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "NOC disabled or telemetry query unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{organization}/noc/nas/{nas}/bindings": {
+      "get": {
+        "summary": "List confirmed service bindings for NOC",
+        "description": "Requires telemetry.read and network.read for the organization. Every NAS is resolved within that organization. Read-only; no collector or network configuration changes. Also requires subscriptions.read. Only active confirmed observed bindings with scoped subscriptions are eligible; reserved network intents alone are insufficient. No raw username, serial, address or customer contact data is returned.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "nas",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000,
+              "default": 1
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "description": "Optional service or product filter."
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped read succeeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/NocBinding"
+                          },
+                          "maxItems": 50
+                        },
+                        "current_page": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "last_page": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "per_page": {
+                          "const": 50
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "current_page",
+                        "last_page",
+                        "per_page",
+                        "total"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or expired identity session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Required organization permission missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization, NAS, subscription or active binding not accessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid query, unsupported source, range outside ownership or invalid cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{organization}/noc/nas/{nas}/bindings/{binding}/traffic": {
+      "get": {
+        "summary": "Read sampled usage for a confirmed service binding",
+        "description": "Requires telemetry.read, network.read and subscriptions.read. Resolve organization, NAS, subscription and active confirmed binding on every request; callers cannot supply telemetry HMAC keys or network usernames. Requested window is at most 24 hours. Effective from is max(requested from, binding creation time); a window entirely before ownership is rejected. Bytes are exact decimal strings, bins follow observation time, and missing bins stay missing. Not a billing total or a uniform five-minute bitrate.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "nas",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "binding",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "radius",
+                "routeros"
+              ]
+            },
+            "description": "Exactly one telemetry source; values from different sources are never added together."
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "Inclusive ISO 8601 instant with timezone. Server clamps it to the confirmed binding ownership start."
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "Exclusive ISO 8601 instant with timezone. At most five seconds ahead of the server clock is accepted; the effective end is capped at server time. Must follow the effective from instant."
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped read succeeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/NocTraffic"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or expired identity session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Required organization permission missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization, NAS, subscription or active binding not accessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid query, unsupported source, range outside ownership or invalid cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "NOC disabled or telemetry query unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{organization}/noc/nas/{nas}/bindings/{binding}/history": {
+      "get": {
+        "summary": "Read source-reported closed RADIUS sessions",
+        "description": "Requires telemetry.read, network.read and subscriptions.read. Resolve organization, NAS, subscription and active confirmed binding on every request; callers cannot supply telemetry HMAC keys or network usernames. RADIUS only, requested window at most seven days. No record that began before the binding ownership start, or contains another subscriber evidence version, is exposed. Conflict fields remain null. Cursor pagination is not a snapshot: late evidence may alter ordering. Never add these final totals to sampled usage.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "nas",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "binding",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "radius"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "Inclusive ISO 8601 instant with timezone. Server clamps it to the confirmed binding ownership start."
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "Exclusive ISO 8601 instant with timezone. At most five seconds ahead of the server clock is accepted; the effective end is capped at server time. Must follow the effective from instant."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "description": "Use the previous response next value with the same scope, requested window and page limit."
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped read succeeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/NocHistory"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or expired identity session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Required organization permission missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization, NAS, subscription or active binding not accessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid query, unsupported source, range outside ownership or invalid cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "NOC disabled or telemetry query unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{organization}/noc/nas/{nas}/bindings/{binding}/cpe": {
+      "get": {
+        "summary": "Read a correlated cached CPE snapshot",
+        "description": "Requires telemetry.read, network.read and subscriptions.read within the organization. The NAS, active confirmed binding and subscription are rechecked; no query parameters accepted. A bounded GET-only GenieACS cache read uses server-configured paths, verified HTTPS and identity/timestamp checks. No device task or network write. Bridge/multi-WAN/unsupported values remain unknown, and stale/mismatched identity fields are hidden.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "nas",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "binding",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Calculation or scoped observation succeeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CpeSnapshot"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or expired identity session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Required organization permission missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization or scoped binding not accessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid body, query or scenario input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "CPE observation disabled or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{organization}/network/optical/calculate": {
+      "post": {
+        "summary": "Calculate an isolated optical budget scenario",
+        "description": "Requires organization network.read and valid session/CSRF. JSON only; no query parameters. Maximum raw body 262144 bytes and JSON nesting depth 64. Pure calculation with no persistence, AAA/provisioning event, device read/write or live object lookup. Caller specifies every loss, transmitter level, receiver threshold and margin for one wavelength/direction. Per-port full insertion replaces ideal splitting loss, rather than being counted twice. Invalid input returns error.fields.scenario.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": [],
+            "csrfToken": []
+          }
+        ],
+        "x-max-body-bytes": 262144,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpticalScenario"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Calculation or scoped observation succeeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/OpticalResult"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or expired identity session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Required organization permission missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization or scoped binding not accessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Raw JSON body exceeds 262144 bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "419": {
+            "description": "CSRF token invalid or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid body, query or scenario input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -19180,6 +20160,1197 @@
           "conflicts",
           "services"
         ]
+      },
+      "NocNas": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "NocBinding": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "subscription_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "product_name": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "ownership_start": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "verified_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "subscription_id",
+          "product_name",
+          "ownership_start",
+          "verified_at"
+        ]
+      },
+      "NocBytes": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^(0|[1-9][0-9]{0,39})$",
+        "description": "Exact nonnegative byte count as decimal text, or null for unavailable/ambiguous evidence. Do not parse through a floating-point number.",
+        "maxLength": 40
+      },
+      "NocPollHealth": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "complete",
+              "partial",
+              "error"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "",
+              "timeout",
+              "unavailable",
+              "invalid",
+              "incomplete"
+            ]
+          },
+          "freshness": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "fresh",
+              "stale"
+            ]
+          },
+          "observation_status": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "observed"
+            ],
+            "description": "Observed means a complete recent poll; it does not mean NAS or subscriber online."
+          },
+          "observed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "received_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "reported_rows": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Rows in the last poll; not an online-customer count.",
+            "maximum": 10000
+          }
+        },
+        "required": [
+          "state",
+          "reason",
+          "freshness",
+          "observation_status",
+          "observed_at",
+          "received_at",
+          "reported_rows"
+        ]
+      },
+      "NocTrafficBucket": {
+        "type": "object",
+        "properties": {
+          "bucket_utc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "samples": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "valid_intervals": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "repeated": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "first": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "gap": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unknown": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "boundary_excluded": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "download_bytes": {
+            "$ref": "#/components/schemas/NocBytes"
+          },
+          "upload_bytes": {
+            "$ref": "#/components/schemas/NocBytes"
+          }
+        },
+        "required": [
+          "bucket_utc",
+          "samples",
+          "valid_intervals",
+          "repeated",
+          "first",
+          "gap",
+          "reset",
+          "unknown",
+          "boundary_excluded",
+          "download_bytes",
+          "upload_bytes"
+        ],
+        "description": "Source-specific sampled byte deltas, attributed to the observation endpoint five-minute UTC bin. Missing bins are omitted. Invalid intervals never become zero usage."
+      },
+      "NocTraffic": {
+        "type": "object",
+        "properties": {
+          "buckets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NocTrafficBucket"
+            },
+            "maxItems": 290
+          },
+          "interval_seconds": {
+            "const": 300
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ownership_start": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "buckets",
+          "interval_seconds",
+          "from",
+          "until",
+          "ownership_start"
+        ]
+      },
+      "NocHistoryItem": {
+        "type": "object",
+        "properties": {
+          "record_key": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "last_reported_stop": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "reported",
+              "conflict"
+            ]
+          },
+          "evidence_versions": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "stopped_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "duration_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "download_bytes": {
+            "$ref": "#/components/schemas/NocBytes"
+          },
+          "upload_bytes": {
+            "$ref": "#/components/schemas/NocBytes"
+          },
+          "terminate_cause": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Normalized source-reported reason, not a verified physical fault diagnosis."
+          }
+        },
+        "required": [
+          "record_key",
+          "last_reported_stop",
+          "quality",
+          "evidence_versions",
+          "started_at",
+          "stopped_at",
+          "duration_seconds",
+          "download_bytes",
+          "upload_bytes",
+          "terminate_cause"
+        ],
+        "description": "One RADIUS accounting record. Conflicting immutable evidence redacts ambiguous fields. Records that cross the binding ownership start or another subscriber are excluded."
+      },
+      "NocHistory": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NocHistoryItem"
+            },
+            "maxItems": 100
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 4096,
+            "description": "Encrypted authenticated pagination cursor, bound to organization, NAS, binding, ownership start, source, requested window and limit. Reuse with identical parameters; never interpret as authorization."
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ownership_start": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "items",
+          "next",
+          "from",
+          "until",
+          "ownership_start"
+        ]
+      },
+      "CpeSnapshot": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "const": "genieacs_cache"
+          },
+          "read_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_inform_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "freshness": {
+            "type": "string",
+            "enum": [
+              "fresh",
+              "stale",
+              "unknown"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "observed",
+              "stale",
+              "unknown",
+              "missing",
+              "identity_mismatch"
+            ]
+          },
+          "correlation": {
+            "type": "string",
+            "enum": [
+              "matched",
+              "unknown",
+              "mismatch"
+            ]
+          },
+          "fields": {
+            "type": "object",
+            "properties": {
+              "manufacturer": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 128
+                  },
+                  "observed_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "quality": {
+                    "type": "string",
+                    "enum": [
+                      "fresh",
+                      "stale",
+                      "missing",
+                      "unsupported",
+                      "invalid",
+                      "unverified"
+                    ]
+                  }
+                },
+                "required": [
+                  "value",
+                  "observed_at",
+                  "quality"
+                ],
+                "additionalProperties": false
+              },
+              "model": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 128
+                  },
+                  "observed_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "quality": {
+                    "type": "string",
+                    "enum": [
+                      "fresh",
+                      "stale",
+                      "missing",
+                      "unsupported",
+                      "invalid",
+                      "unverified"
+                    ]
+                  }
+                },
+                "required": [
+                  "value",
+                  "observed_at",
+                  "quality"
+                ],
+                "additionalProperties": false
+              },
+              "firmware": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 128
+                  },
+                  "observed_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "quality": {
+                    "type": "string",
+                    "enum": [
+                      "fresh",
+                      "stale",
+                      "missing",
+                      "unsupported",
+                      "invalid",
+                      "unverified"
+                    ]
+                  }
+                },
+                "required": [
+                  "value",
+                  "observed_at",
+                  "quality"
+                ],
+                "additionalProperties": false
+              },
+              "uptime_seconds": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "observed_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "quality": {
+                    "type": "string",
+                    "enum": [
+                      "fresh",
+                      "stale",
+                      "missing",
+                      "unsupported",
+                      "invalid",
+                      "unverified"
+                    ]
+                  }
+                },
+                "required": [
+                  "value",
+                  "observed_at",
+                  "quality"
+                ],
+                "additionalProperties": false
+              },
+              "wan_mode": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "enum": [
+                      "routed_pppoe",
+                      "bridge",
+                      null
+                    ]
+                  },
+                  "observed_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "quality": {
+                    "type": "string",
+                    "enum": [
+                      "fresh",
+                      "stale",
+                      "missing",
+                      "unsupported",
+                      "invalid",
+                      "unverified"
+                    ]
+                  }
+                },
+                "required": [
+                  "value",
+                  "observed_at",
+                  "quality"
+                ],
+                "additionalProperties": false
+              },
+              "wan_status": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "enum": [
+                      "connected",
+                      "disconnected",
+                      "connecting",
+                      null
+                    ]
+                  },
+                  "observed_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "quality": {
+                    "type": "string",
+                    "enum": [
+                      "fresh",
+                      "stale",
+                      "missing",
+                      "unsupported",
+                      "invalid",
+                      "unverified"
+                    ]
+                  }
+                },
+                "required": [
+                  "value",
+                  "observed_at",
+                  "quality"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "manufacturer",
+              "model",
+              "firmware",
+              "uptime_seconds",
+              "wan_mode",
+              "wan_status"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "source",
+          "read_at",
+          "last_inform_at",
+          "freshness",
+          "state",
+          "correlation",
+          "fields"
+        ],
+        "additionalProperties": false,
+        "description": "Bounded GenieACS cached snapshot with independently aged fields and verified identity correlation. Missing/stale values are not proof of offline state. No raw serial, username, IP, password or arbitrary parameters."
+      },
+      "OpticalPlcOutput": {
+        "type": "object",
+        "properties": {
+          "port": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "excess_loss_db": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "insertion_loss_db": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "port"
+        ],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "excess_loss_db"
+            ]
+          },
+          {
+            "required": [
+              "insertion_loss_db"
+            ]
+          }
+        ],
+        "description": "Exactly one loss mode. Excess is added to ideal equal 1:N splitting; full insertion replaces ideal plus excess. Explicit zero is allowed; no inferred hardware default."
+      },
+      "OpticalFbtOutput": {
+        "type": "object",
+        "properties": {
+          "port": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "excess_loss_db": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "insertion_loss_db": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "ratio_percent": {
+            "type": "number",
+            "minimum": 1e-06,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "port",
+          "ratio_percent"
+        ],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "excess_loss_db"
+            ]
+          },
+          {
+            "required": [
+              "insertion_loss_db"
+            ]
+          }
+        ],
+        "description": "FBT ratios over all outputs must total 100 within 0.000001 percentage point. Full insertion already includes splitting loss."
+      },
+      "OpticalNode": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "root",
+                  "terminal"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+              },
+              "kind": {
+                "const": "splitter"
+              },
+              "splitter_type": {
+                "const": "plc"
+              },
+              "outputs": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 128,
+                "items": {
+                  "$ref": "#/components/schemas/OpticalPlcOutput"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "splitter_type",
+              "outputs"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+              },
+              "kind": {
+                "const": "splitter"
+              },
+              "splitter_type": {
+                "const": "fbt"
+              },
+              "outputs": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 128,
+                "items": {
+                  "$ref": "#/components/schemas/OpticalFbtOutput"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "splitter_type",
+              "outputs"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "OpticalLink": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "port": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "to": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "loss_db": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "from",
+          "port",
+          "to",
+          "loss_db"
+        ],
+        "additionalProperties": false
+      },
+      "OpticalScenario": {
+        "type": "object",
+        "properties": {
+          "wavelength_nm": {
+            "type": "integer",
+            "minimum": 400,
+            "maximum": 2000
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "downstream",
+              "upstream"
+            ]
+          },
+          "tx_dbm": {
+            "type": "number",
+            "minimum": -100,
+            "maximum": 50
+          },
+          "receiver_min_dbm": {
+            "type": "number",
+            "minimum": -100,
+            "maximum": 50
+          },
+          "receiver_max_dbm": {
+            "type": "number",
+            "minimum": -100,
+            "maximum": 50
+          },
+          "required_margin_db": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 50
+          },
+          "root": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "nodes": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/OpticalNode"
+            }
+          },
+          "links": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 512,
+            "items": {
+              "$ref": "#/components/schemas/OpticalLink"
+            }
+          },
+          "measurements": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {
+              "type": "object",
+              "properties": {
+                "terminal": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+                },
+                "received_dbm": {
+                  "type": "number",
+                  "minimum": -100,
+                  "maximum": 50
+                }
+              },
+              "required": [
+                "terminal",
+                "received_dbm"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "wavelength_nm",
+          "direction",
+          "tx_dbm",
+          "receiver_min_dbm",
+          "receiver_max_dbm",
+          "required_margin_db",
+          "root",
+          "nodes",
+          "links"
+        ],
+        "additionalProperties": false,
+        "description": "One isolated direction/wavelength scenario, not a live topology mutation. Exactly one declared root with output out, at least one terminal, connected rooted tree, at most 64 hops, no cycles/shared inputs/reused output ports; spare outputs allowed. IDs are local only. All numeric values must be finite JSON numbers. Receiver minimum must be lower than maximum. Losses and limits must be supplied for this direction/wavelength; no interpolation or validated direction symmetry is assumed."
+      },
+      "OpticalMeasurement": {
+        "type": "object",
+        "properties": {
+          "received_dbm": {
+            "type": "number"
+          },
+          "delta_db": {
+            "type": "number"
+          },
+          "unexplained_loss_db": {
+            "type": "number"
+          },
+          "receiver_margin_db": {
+            "type": "number"
+          },
+          "overload_headroom_db": {
+            "type": "number"
+          },
+          "remaining_margin_db": {
+            "type": "number"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "within_budget",
+              "margin_low",
+              "below_sensitivity",
+              "overload"
+            ]
+          }
+        },
+        "required": [
+          "received_dbm",
+          "delta_db",
+          "unexplained_loss_db",
+          "receiver_margin_db",
+          "overload_headroom_db",
+          "remaining_margin_db",
+          "status"
+        ],
+        "additionalProperties": false,
+        "description": "Manual receiver reading for a terminal branch. Delta is measured minus estimated; unexplained_loss is the opposite sign and can be negative. This is not a fault diagnosis."
+      },
+      "OpticalHop": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "to": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "output_node": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "output_port": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "link_loss_db": {
+            "type": "number"
+          },
+          "split_loss_db": {
+            "type": "number"
+          },
+          "loss_basis": {
+            "type": "string",
+            "enum": [
+              "none",
+              "ratio_plus_excess",
+              "specified_insertion"
+            ]
+          },
+          "ratio_percent": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "ideal_split_loss_db": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "cumulative_loss_db": {
+            "type": "number"
+          },
+          "estimated_rx_dbm": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "output_node",
+          "output_port",
+          "link_loss_db",
+          "split_loss_db",
+          "loss_basis",
+          "ratio_percent",
+          "ideal_split_loss_db",
+          "cumulative_loss_db",
+          "estimated_rx_dbm"
+        ],
+        "additionalProperties": false
+      },
+      "OpticalPath": {
+        "type": "object",
+        "properties": {
+          "terminal": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "transmitter": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "receiver": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "hops": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "$ref": "#/components/schemas/OpticalHop"
+            }
+          },
+          "link_loss_db": {
+            "type": "number"
+          },
+          "split_loss_db": {
+            "type": "number"
+          },
+          "total_loss_db": {
+            "type": "number"
+          },
+          "estimated_rx_dbm": {
+            "type": "number"
+          },
+          "receiver_margin_db": {
+            "type": "number"
+          },
+          "overload_headroom_db": {
+            "type": "number"
+          },
+          "remaining_margin_db": {
+            "type": "number"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "within_budget",
+              "margin_low",
+              "below_sensitivity",
+              "overload"
+            ]
+          },
+          "measurement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpticalMeasurement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "terminal",
+          "transmitter",
+          "receiver",
+          "hops",
+          "link_loss_db",
+          "split_loss_db",
+          "total_loss_db",
+          "estimated_rx_dbm",
+          "receiver_margin_db",
+          "overload_headroom_db",
+          "remaining_margin_db",
+          "status",
+          "measurement"
+        ],
+        "additionalProperties": false
+      },
+      "OpticalResult": {
+        "type": "object",
+        "properties": {
+          "wavelength_nm": {
+            "type": "integer",
+            "minimum": 400,
+            "maximum": 2000
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "downstream",
+              "upstream"
+            ]
+          },
+          "tx_dbm": {
+            "type": "number",
+            "minimum": -100,
+            "maximum": 50
+          },
+          "receiver_min_dbm": {
+            "type": "number",
+            "minimum": -100,
+            "maximum": 50
+          },
+          "receiver_max_dbm": {
+            "type": "number",
+            "minimum": -100,
+            "maximum": 50
+          },
+          "required_margin_db": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 50
+          },
+          "root": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "theoretical",
+              "specified",
+              "mixed"
+            ]
+          },
+          "paths": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/OpticalPath"
+            }
+          },
+          "unused_ports": {
+            "type": "array",
+            "maxItems": 32768,
+            "items": {
+              "type": "object",
+              "properties": {
+                "node": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+                },
+                "port": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+                }
+              },
+              "required": [
+                "node",
+                "port"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "wavelength_nm",
+          "direction",
+          "tx_dbm",
+          "receiver_min_dbm",
+          "receiver_max_dbm",
+          "required_margin_db",
+          "root",
+          "model",
+          "paths",
+          "unused_ports"
+        ],
+        "additionalProperties": false,
+        "description": "Paths sorted by terminal ID, numeric results rounded to six decimal places after calculation. Upstream traverses each terminal to root with independently supplied channel settings; root-to-terminal output references remain physical-tree labels. Does not prove live connectivity or hardware compatibility."
       }
     }
   }

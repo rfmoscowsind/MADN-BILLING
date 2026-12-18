@@ -6,17 +6,21 @@ import CatalogWorkspace from './CatalogWorkspace.vue';
 import InstallationQueue from './InstallationQueue.vue';
 import FinanceWorkspace from './FinanceWorkspace.vue';
 import NetworkWorkspace from './NetworkWorkspace.vue';
+import NocWorkspace from './NocWorkspace.vue';
+import OpticalWorkspace from './OpticalWorkspace.vue';
 
 type Role = { id: number; name: string; permissions: string[] };
 type RoleRef = { id: number; name: string };
 type Member = { id: number; user_id: string; name: string; is_owner: boolean; roles: RoleRef[] };
 type AuditEvent = { id: number; event: string; actor_id: string | null; subject_id: string | null; details: unknown; created_at: string };
 type Page<T> = { data: T[]; current_page: number; last_page: number; total: number };
-type Tab = 'roles' | 'members' | 'audit-events' | 'customers' | 'products' | 'installation-orders' | 'finance' | 'network';
+type Tab = 'roles' | 'members' | 'audit-events' | 'customers' | 'products' | 'installation-orders' | 'finance' | 'network' | 'noc' | 'optical';
 const props = defineProps<{ organization: { id: number; is_owner: boolean; permissions: string[] }; disabled: boolean }>();
 const tab = ref<Tab>('roles');
 const tabs = computed(() => ([
+    { id: 'noc', label: 'NOC', permission: 'telemetry.read' },
     { id: 'network', label: 'Jaringan', permission: 'network.read' },
+    { id: 'optical', label: 'Optik', permission: 'network.read' },
     { id: 'finance', label: 'Keuangan', permission: 'billing.read' },
     { id: 'installation-orders', label: 'Pemasangan', permission: 'orders.read' },
     { id: 'products', label: 'Paket', permission: 'catalog.read' },
@@ -24,7 +28,9 @@ const tabs = computed(() => ([
     { id: 'roles', label: 'Role', permission: 'roles.read' },
     { id: 'members', label: 'Anggota', permission: 'members.read' },
     { id: 'audit-events', label: 'Audit log', permission: 'audit.read' },
-] as const).filter(item => props.organization.permissions.includes(item.permission) && (item.id !== 'installation-orders' || ['customers.read', 'subscriptions.read'].every(p => props.organization.permissions.includes(p)))));
+] as const).filter(item => props.organization.permissions.includes(item.permission)
+    && (item.id !== 'installation-orders' || ['customers.read', 'subscriptions.read'].every(p => props.organization.permissions.includes(p)))
+    && (item.id !== 'noc' || ['network.read', 'subscriptions.read'].every(p => props.organization.permissions.includes(p)))));
 const roles = ref<Role[]>([]);
 const members = ref<Member[]>([]);
 const events = ref<AuditEvent[]>([]);
@@ -80,7 +86,7 @@ async function load(nextPage = 1) {
     error.value = '';
     loading.value = true;
     clearRows();
-    if (currentTab === 'customers' || currentTab === 'products' || currentTab === 'installation-orders' || currentTab === 'finance' || currentTab === 'network') { loading.value = false; return; }
+    if (currentTab === 'customers' || currentTab === 'products' || currentTab === 'installation-orders' || currentTab === 'finance' || currentTab === 'network' || currentTab === 'noc' || currentTab === 'optical') { loading.value = false; return; }
     try {
         const path = base.value + '/' + currentTab + '?page=' + nextPage;
         let result: Page<Role | Member | AuditEvent> | null;
@@ -207,6 +213,8 @@ function displayTime(value: string) {
         <InstallationQueue v-else-if="tab === 'installation-orders'" :organization="organization" :disabled="disabled" />
         <FinanceWorkspace v-else-if="tab === 'finance'" :organization="organization" :disabled="disabled" />
         <NetworkWorkspace v-else-if="tab === 'network'" :organization="organization" :disabled="disabled" />
+        <NocWorkspace v-else-if="tab === 'noc'" :organization="organization" :disabled="disabled" />
+        <OpticalWorkspace v-else-if="tab === 'optical'" :organization="organization" :disabled="disabled" />
         <template v-else>
         <p v-if="error" role="alert" class="form-error">{{ error }}</p>
         <p v-if="notice" role="status" class="form-notice">{{ notice }}</p>

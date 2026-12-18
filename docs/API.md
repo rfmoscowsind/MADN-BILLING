@@ -84,3 +84,15 @@ See [CATALOG-SUBSCRIPTIONS.md](CATALOG-SUBSCRIPTIONS.md) and OpenAPI for impleme
 
 ## M1.1c installation order
 See [INSTALLATION-ORDERS.md](INSTALLATION-ORDERS.md) and OpenAPI. Approval only evaluates payment requirement; no provisioning or payment bypass endpoint.
+
+## M3.1 authorized NOC application
+
+See [NOC-APPLICATION.md](NOC-APPLICATION.md) and OpenAPI for the organization-scoped NAS observation, confirmed-binding usage and RADIUS history routes. They require explicit telemetry/network permissions and enforce the binding ownership interval. Generic unscoped telemetry and customer self-service routes above remain proposals. Source availability and production validation are separate from API implementation.
+
+## M3.2 cached CPE observations
+
+See [CPE-SNAPSHOTS.md](CPE-SNAPSHOTS.md) and OpenAPI for `GET /organizations/{organization}/noc/nas/{nas}/bindings/{binding}/cpe`. It requires `telemetry.read`, `network.read` and `subscriptions.read`, resolves an active confirmed binding, and accepts no additional query parameters. The response comes from a bounded read of the GenieACS cache with explicit field mappings and identity/freshness checks. It does not request new device data, write CPE configuration or prove that a customer is online. Full OLT/vendor monitoring remains a separate slice.
+
+## M3.3 optical scenario calculator
+
+See [OPTICAL-SCENARIOS.md](OPTICAL-SCENARIOS.md) and OpenAPI for `POST /organizations/{organization}/network/optical/calculate`. The organization-scoped, session/CSRF-protected route requires `network.read` and accepts a bounded JSON scenario for one direction and wavelength. It performs a pure calculation without persistence, equipment operations or live-topology changes. Persistent GIS, inventory and incident correlation remain separate work.

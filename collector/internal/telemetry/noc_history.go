@@ -9,8 +9,8 @@ import (
 // NOCHistoryCursor orders by last matching stop timestamp descending, then
 // opaque record ID ascending. Cursor is never interpreted as authorization.
 type NOCHistoryCursor struct {
-	LastReportedStop time.Time
-	RecordKey        string
+	LastReportedStop time.Time `json:"last_reported_stop"`
+	RecordKey        string    `json:"record_key"`
 }
 
 type NOCHistoryItem struct {
@@ -38,6 +38,27 @@ type NOCHistoryPage struct {
 func (q *NOCQuery) ClosedSessions(ctx context.Context, scope NOCScope,
 	subscriber string, from, until time.Time, limit int,
 	cursor *NOCHistoryCursor) (NOCHistoryPage, error) {
+	return q.closedSessions(ctx, scope, subscriber, from, until, limit, cursor, nil)
+}
+
+// ClosedSessionsOwned additionally enforces the verified identity ownership
+// boundary. Full-session counters cannot be attributed to the current service
+// when any evidence says that the session began before ownership or belonged
+// to another subscriber. Exclude those records before pagination; never hide
+// their conflicting versions and then present an apparently valid total.
+func (q *NOCQuery) ClosedSessionsOwned(ctx context.Context, scope NOCScope,
+	subscriber string, ownershipStart, from, until time.Time, limit int,
+	cursor *NOCHistoryCursor) (NOCHistoryPage, error) {
+	if ownershipStart.Year() < 2000 || ownershipStart.After(from) ||
+		!normalizedTime(ownershipStart).Equal(ownershipStart) {
+		return NOCHistoryPage{}, ErrNOCScope
+	}
+	return q.closedSessions(ctx, scope, subscriber, from, until, limit, cursor, &ownershipStart)
+}
+
+func (q *NOCQuery) closedSessions(ctx context.Context, scope NOCScope,
+	subscriber string, from, until time.Time, limit int,
+	cursor *NOCHistoryCursor, ownershipStart *time.Time) (NOCHistoryPage, error) {
 	if scope.validate() != nil || scope.Source != "radius" ||
 		!opaqueSubscriber.MatchString(subscriber) ||
 		validateNOCWindow(from, until, 7*24*time.Hour) != nil ||
@@ -57,9 +78,15 @@ func (q *NOCQuery) ClosedSessions(ctx context.Context, scope NOCScope,
 	rows, err := q.pool.Query(ctx, `
 		WITH scoped AS (
 			SELECT record_key, max(stopped_at) AS last_stop
-			FROM telemetry.closed_session_evidence
-			WHERE organization_id=$1 AND nas_id=$2::uuid AND subscriber_key=$3
-			  AND stopped_at >= $4 AND stopped_at < $5
+			FROM telemetry.closed_session_evidence selected
+			WHERE selected.organization_id=$1 AND selected.nas_id=$2::uuid AND selected.subscriber_key=$3
+			  AND selected.stopped_at >= $4 AND selected.stopped_at < $5
+			  AND ($9::timestamptz IS NULL OR NOT EXISTS (
+				SELECT 1 FROM telemetry.closed_session_evidence other
+				WHERE other.organization_id=$1 AND other.nas_id=$2::uuid
+				  AND other.record_key=selected.record_key
+				  AND (other.subscriber_key<>$3 OR other.started_at<$9::timestamptz)
+			  ))
 			GROUP BY record_key
 		),
 		page AS (
@@ -81,7 +108,7 @@ func (q *NOCQuery) ClosedSessions(ctx context.Context, scope NOCScope,
 		GROUP BY page.record_key,page.last_stop
 		ORDER BY page.last_stop DESC,page.record_key ASC`,
 		scope.OrganizationID, scope.NASID, subscriber, from, until,
-		afterStop, afterKey, limit+1)
+		afterStop, afterKey, limit+1, ownershipStart)
 	if err != nil {
 		return NOCHistoryPage{}, errors.New("NOC history unavailable")
 	}
