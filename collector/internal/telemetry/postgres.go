@@ -39,7 +39,7 @@ func OpenPostgres(ctx context.Context, dsn string) (*Postgres, error) {
 	cfg.MinIdleConns = 0
 	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 		var version int
-		if e := conn.QueryRow(ctx, "SELECT version FROM telemetry.schema_version WHERE singleton").Scan(&version); e != nil || version != 2 {
+		if e := conn.QueryRow(ctx, "SELECT version FROM telemetry.schema_version WHERE singleton").Scan(&version); e != nil || version != 3 {
 			return errors.New("telemetry schema not ready")
 		}
 		return nil

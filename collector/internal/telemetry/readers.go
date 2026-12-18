@@ -33,17 +33,19 @@ type RadiusTarget struct {
 var envPattern = regexp.MustCompile("^[A-Z_][A-Z0-9_]{0,127}$")
 
 type Readers struct {
-	key    []byte
-	router map[string]*RouterReader
-	radius map[string]*RadiusReader
+	key     []byte
+	router  map[string]*RouterReader
+	radius  map[string]*RadiusReader
+	streams map[string]Stream
 }
 
 func NewReaders(c Config, allow bool) (*Readers, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
-	r := &Readers{router: map[string]*RouterReader{}, radius: map[string]*RadiusReader{}}
+	r := &Readers{router: map[string]*RouterReader{}, radius: map[string]*RadiusReader{}, streams: map[string]Stream{}}
 	for _, t := range c.Targets {
+		r.streams[t.NASID] = t.Stream
 		if t.Router == nil && t.Radius == nil {
 			continue
 		}
