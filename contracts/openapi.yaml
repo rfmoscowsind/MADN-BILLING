@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MADN ISP OS API",
-    "version": "0.7.0-alpha.2",
-    "description": "Organization-scoped ISP operations with source-specific NOC telemetry, correlated cached CPE observations and isolated optical scenario calculations. Implementation does not imply deployment, live hardware validation or production readiness."
+    "version": "0.8.0-alpha.1",
+    "description": "Organization-scoped ISP operations with source-specific NOC telemetry, cached CPE observations, documented geographic network topology, revision-bound manual field evidence and isolated optical scenarios. Implementation does not imply deployment, live hardware validation or production readiness."
   },
   "servers": [
     {
@@ -14160,6 +14160,1311 @@
           }
         }
       }
+    },
+    "/organizations/{organization}/network/topologies": {
+      "get": {
+        "summary": "List documented PON topologies",
+        "description": "Requires network.read and subscriptions.read in the organization. Existing authenticated identity/session applies. Reads accept no request body. Only page and state query parameters; state defaults to active. Summary paginator, 50 per page.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "active",
+                "archived"
+              ],
+              "default": "active"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped operation succeeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/GisTopologyPage"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or expired identity session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Required organization permission missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization or scoped resource inaccessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input under error.fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create a documented PON topology",
+        "description": "Requires network.read, subscriptions.read and network.manage. Strict JSON object, no query parameters, maximum 262,144 raw bytes; unknown fields rejected. Transaction locks, scoped references, revision and audit are atomic. No device, AAA or entitlement changes. First request UUID returns 201. Same UUID with equal canonical document and trimmed reason returns current detail with 200; changed replay returns 409. Active OLT/PON reference pairs are unique ignoring case. A replay from a different actor returns 409 even with the same canonical document and trimmed reason.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": [],
+            "csrfToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped operation succeeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/GisTopologyDetail"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or expired identity session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Required organization permission missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization or scoped resource inaccessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale version, changed idempotent replay, invalid lifecycle or occupied reference/service",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Raw JSON body exceeds 262,144 bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "419": {
+            "description": "CSRF token invalid or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input under error.fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Topology created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/GisTopologyDetail"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Referenced scoped service metadata is unavailable; no partial successful detail is returned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-max-body-bytes": 262144,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GisTopologyCreate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{organization}/network/topologies/service-candidates": {
+      "get": {
+        "summary": "Find subscriptions for topology assignment",
+        "description": "Requires network.read and subscriptions.read in the organization. Existing authenticated identity/session applies. Reads accept no request body. Only page,q,topology_id query parameters. Returns unmapped eligible services plus current mappings for a supplied accessible topology; no customer names or network credentials.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "topology_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped operation succeeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/GisCandidatePage"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or expired identity session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Required organization permission missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization or scoped resource inaccessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input under error.fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{organization}/network/topologies/{topology}": {
+      "get": {
+        "summary": "Read a saved topology and capacity",
+        "description": "Requires network.read and subscriptions.read in the organization. Existing authenticated identity/session applies. Reads accept no request body. No query parameters. Active and archived records remain readable; active service counts are commercial status, not telemetry.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "topology",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped operation succeeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/GisTopologyDetail"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or expired identity session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Required organization permission missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization or scoped resource inaccessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input under error.fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Referenced scoped service metadata is unavailable; no partial successful detail is returned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Replace a topology at an expected version",
+        "description": "Requires network.read, subscriptions.read and network.manage. Strict JSON object, no query parameters, maximum 262,144 raw bytes; unknown fields rejected. Transaction locks, scoped references, revision and audit are atomic. No device, AAA or entitlement changes. Positive expected_version must match current active record or 409. Valid update increments version, snapshots immutable history and explicitly replaces service assignments. Archived records cannot be edited.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "topology",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": [],
+            "csrfToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped operation succeeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/GisTopologyDetail"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or expired identity session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Required organization permission missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization or scoped resource inaccessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale version, changed idempotent replay, invalid lifecycle or occupied reference/service",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Raw JSON body exceeds 262,144 bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "419": {
+            "description": "CSRF token invalid or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input under error.fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Referenced scoped service metadata is unavailable; no partial successful detail is returned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-max-body-bytes": 262144,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GisTopologyReplace"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{organization}/network/topologies/{topology}/archive": {
+      "post": {
+        "summary": "Archive an unassigned topology",
+        "description": "Requires network.read, subscriptions.read and network.manage. Strict JSON object, no query parameters, maximum 262,144 raw bytes; unknown fields rejected. Transaction locks, scoped references, revision and audit are atomic. No device, AAA or entitlement changes. All assignments must first be explicitly removed. Stale expected_version returns 409. Initial archival increments version; repetition with current version returns unchanged detail. History remains readable.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "topology",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": [],
+            "csrfToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped operation succeeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/GisTopologyDetail"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or expired identity session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Required organization permission missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization or scoped resource inaccessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale version, changed idempotent replay, invalid lifecycle or occupied reference/service",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Raw JSON body exceeds 262,144 bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "419": {
+            "description": "CSRF token invalid or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input under error.fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Referenced scoped service metadata is unavailable; no partial successful detail is returned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-max-body-bytes": 262144,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GisTopologyArchive"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{organization}/network/topologies/{topology}/revisions": {
+      "get": {
+        "summary": "Read immutable topology revision history",
+        "description": "Requires network.read and subscriptions.read in the organization. Existing authenticated identity/session applies. Reads accept no request body. Also requires audit.read. Only page query parameter. Newest first, 10 revisions per page; historical documents are never automatically restored.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "topology",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped operation succeeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/GisRevisionPage"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or expired identity session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Required organization permission missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization or scoped resource inaccessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input under error.fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{organization}/network/topologies/{topology}/observations": {
+      "get": {
+        "summary": "Read current-revision manual field evidence",
+        "description": "Requires network.read, subscriptions.read and telemetry.read in the organization. Existing authenticated identity/session applies. No request body. Only the optional opaque cursor is accepted. The encrypted cursor binds organization, topology, current version, frozen as_of and a private insertion high-water mark. It excludes records inserted after the first page even when observed_at is backdated. Revision changes require reload. Terminal identity changes redact values and note; stale or invalid evidence never becomes a current positive indication.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "topology",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current-revision field evidence page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/GisObservationPage"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or expired identity session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Required organization permission missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization or scoped topology inaccessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input or cursor under error.fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Record a manual status or OPM observation",
+        "description": "Requires network.read, subscriptions.read, telemetry.read and network.manage. Strict JSON object, no query parameters, maximum 65,536 raw bytes. The positive expected_version must match the current active topology; observed_at must carry a timezone and must not be future or before the current revision/applicable identity. New events return 201; identical request UUID, canonical contents and actor replay returns 200. Changed replay, archived topology or stale version returns 409, including a replay after a topology change. Evidence is immutable. An unassigned terminal can have physical evidence but it is never retroactively attributed to a later service owner. No raw binding identity is returned.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "topology",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": [],
+            "csrfToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GisObservationCreate"
+              }
+            }
+          }
+        },
+        "x-max-body-bytes": 65536,
+        "responses": {
+          "201": {
+            "description": "Manual field event recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/GisObservation"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Identical manual event replay",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/GisObservation"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or expired identity session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Required organization permission missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization or scoped topology inaccessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Topology version changed, topology archived, or request replay contents/actor differ",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Raw JSON body exceeds 65,536 bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "419": {
+            "description": "CSRF token invalid or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input or cursor under error.fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{organization}/network/topologies/{topology}/correlation": {
+      "get": {
+        "summary": "Read manual-evidence incident indications",
+        "description": "Requires network.read, subscriptions.read and telemetry.read in the organization. Existing authenticated identity/session applies. No request body. No query parameters. Uses the current topology revision and a server freshness window of 900 seconds. Selects the latest status per component before quality filtering; newer unknown or inapplicable status suppresses old faults. OPM readings do not supersede statuses or create fault candidates. Shared-path indications require fresh terminal faults on at least two distinct immediate child branches within the latest viable 300-second subset; normal evidence remains visible. Service groups require active commercial status and unchanged private mapping/binding identity. Response caps candidates at 64 with total/truncation metadata. These are indications, not confirmed outages or automatic actions.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "topology",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current-revision manual incident indications",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/GisCorrelation"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or expired identity session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Required organization permission missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization or scoped topology inaccessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input or cursor under error.fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -21351,6 +22656,1720 @@
         ],
         "additionalProperties": false,
         "description": "Paths sorted by terminal ID, numeric results rounded to six decimal places after calculation. Upstream traverses each terminal to root with independently supplied channel settings; root-to-terminal output references remain physical-tree labels. Does not prove live connectivity or hardware compatibility."
+      },
+      "GisEnclosure": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "olt",
+              "odc",
+              "odp",
+              "customer",
+              "joint"
+            ]
+          },
+          "latitude": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": -90,
+            "maximum": 90
+          },
+          "longitude": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": -180,
+            "maximum": 180
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "kind",
+          "latitude",
+          "longitude"
+        ],
+        "additionalProperties": false,
+        "description": "WGS84 coordinates must be a finite latitude/longitude pair or both null. The root component must belong to an olt enclosure; enclosure kinds do not otherwise impose a fixed splitter hierarchy."
+      },
+      "GisPlcOutput": {
+        "type": "object",
+        "properties": {
+          "port": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          }
+        },
+        "required": [
+          "port"
+        ],
+        "additionalProperties": false
+      },
+      "GisFbtOutput": {
+        "type": "object",
+        "properties": {
+          "port": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "ratio_percent": {
+            "type": "number",
+            "maximum": 100,
+            "minimum": 1e-06
+          }
+        },
+        "required": [
+          "port",
+          "ratio_percent"
+        ],
+        "additionalProperties": false
+      },
+      "GisNode": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "root",
+                  "terminal"
+                ]
+              },
+              "enclosure_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "kind",
+              "enclosure_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "kind": {
+                "const": "splitter"
+              },
+              "enclosure_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+              },
+              "splitter_type": {
+                "const": "plc"
+              },
+              "outputs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/GisPlcOutput"
+                },
+                "minItems": 2,
+                "maxItems": 128
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "kind",
+              "enclosure_id",
+              "splitter_type",
+              "outputs"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "kind": {
+                "const": "splitter"
+              },
+              "enclosure_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+              },
+              "splitter_type": {
+                "const": "fbt"
+              },
+              "outputs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/GisFbtOutput"
+                },
+                "minItems": 2,
+                "maxItems": 128
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "kind",
+              "enclosure_id",
+              "splitter_type",
+              "outputs"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "description": "Unique component key. Exactly one root matches document.root and exposes output out; terminals have no outputs; splitters have unique declared outputs. FBT percentages sum to 100. At most 2048 outputs in the graph."
+      },
+      "GisPosition": {
+        "type": "array",
+        "prefixItems": [
+          {
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180
+          },
+          {
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90
+          }
+        ],
+        "items": false,
+        "minItems": 2,
+        "maxItems": 2,
+        "description": "Finite WGS84 [longitude, latitude], two dimensions only."
+      },
+      "GisLineString": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "LineString"
+          },
+          "coordinates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GisPosition"
+            },
+            "minItems": 2,
+            "maxItems": 64
+          }
+        },
+        "required": [
+          "type",
+          "coordinates"
+        ],
+        "additionalProperties": false,
+        "description": "Explicit route geometry; at most 8192 positions across the document. Endpoints are not automatically snapped to enclosure positions. No optical loss or surveyed physical length is inferred."
+      },
+      "GisLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "from": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "port": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "to": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "physical_length_m": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "geometry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GisLineString"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "from",
+          "port",
+          "to",
+          "physical_length_m",
+          "geometry"
+        ],
+        "additionalProperties": false,
+        "description": "One upstream output to one downstream input. A source output and a downstream input can each be occupied once. All nodes must form one rooted, connected tree of at most 64 hops; no cycles. Physical length is an explicit optional metre value."
+      },
+      "GisAssignment": {
+        "type": "object",
+        "properties": {
+          "terminal": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "subscription_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "terminal",
+          "subscription_id"
+        ],
+        "additionalProperties": false,
+        "description": "Same-organization subscription on one terminal. Each terminal and subscription is unique; a subscription can occupy only one current topology. New mappings require pending_installation/active/cuti; an unchanged existing pair may remain inactive and is flagged."
+      },
+      "GisTopologyDocument": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "olt_ref": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,63}$"
+          },
+          "pon_ref": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,63}$"
+          },
+          "root": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "enclosures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GisEnclosure"
+            },
+            "minItems": 1,
+            "maxItems": 128
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GisNode"
+            },
+            "minItems": 1,
+            "maxItems": 256
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GisLink"
+            },
+            "minItems": 0,
+            "maxItems": 512
+          },
+          "assignments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GisAssignment"
+            },
+            "minItems": 0,
+            "maxItems": 256
+          }
+        },
+        "required": [
+          "name",
+          "olt_ref",
+          "pon_ref",
+          "root",
+          "enclosures",
+          "nodes",
+          "links",
+          "assignments"
+        ],
+        "additionalProperties": false,
+        "description": "Canonical operator-documented PON topology. Active OLT/PON reference pairs are organization-unique ignoring case. Root-only drafting and spare splitter outputs are valid. Unknown fields, dangling references and invalid occupancy are rejected. Powers, channel losses, credentials and live status are not part of this document."
+      },
+      "GisTopologyCreate": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "document": {
+            "$ref": "#/components/schemas/GisTopologyDocument"
+          }
+        },
+        "required": [
+          "request_id",
+          "reason",
+          "document"
+        ],
+        "additionalProperties": false
+      },
+      "GisTopologyReplace": {
+        "type": "object",
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "document": {
+            "$ref": "#/components/schemas/GisTopologyDocument"
+          }
+        },
+        "required": [
+          "expected_version",
+          "reason",
+          "document"
+        ],
+        "additionalProperties": false
+      },
+      "GisTopologyArchive": {
+        "type": "object",
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "expected_version",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "GisTopologySummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "active",
+              "archived"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "olt_ref": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,63}$"
+          },
+          "pon_ref": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,63}$"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "state",
+          "name",
+          "olt_ref",
+          "pon_ref",
+          "created_at",
+          "updated_at"
+        ],
+        "additionalProperties": false
+      },
+      "GisNodeCapacity": {
+        "type": "object",
+        "properties": {
+          "node": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "total_outputs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "occupied_outputs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "free_outputs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "descendant_terminals": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mapped_services": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "active_services": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "node",
+          "total_outputs",
+          "occupied_outputs",
+          "free_outputs",
+          "descendant_terminals",
+          "mapped_services",
+          "active_services"
+        ],
+        "additionalProperties": false
+      },
+      "GisEnclosureCapacity": {
+        "type": "object",
+        "properties": {
+          "enclosure": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "total_outputs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "occupied_outputs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "free_outputs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "descendant_terminals": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mapped_services": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "active_services": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "enclosure",
+          "total_outputs",
+          "occupied_outputs",
+          "free_outputs",
+          "descendant_terminals",
+          "mapped_services",
+          "active_services"
+        ],
+        "additionalProperties": false
+      },
+      "GisCapacity": {
+        "type": "object",
+        "properties": {
+          "total_outputs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "occupied_outputs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "free_outputs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mapped_services": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "active_services": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GisNodeCapacity"
+            },
+            "minItems": 1,
+            "maxItems": 256
+          },
+          "enclosures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GisEnclosureCapacity"
+            },
+            "minItems": 1,
+            "maxItems": 128
+          }
+        },
+        "required": [
+          "total_outputs",
+          "occupied_outputs",
+          "free_outputs",
+          "mapped_services",
+          "active_services",
+          "nodes",
+          "enclosures"
+        ],
+        "additionalProperties": false,
+        "description": "Outputs count actual linked/spare ports, not descendant subscriber count. Enclosure descendants and services are deduplicated. active_services is commercial status active, not observed online state."
+      },
+      "GisService": {
+        "type": "object",
+        "properties": {
+          "terminal": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "subscription_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "product_name": {
+            "type": "string"
+          },
+          "attention": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              null,
+              "inactive"
+            ]
+          }
+        },
+        "required": [
+          "terminal",
+          "subscription_id",
+          "status",
+          "product_name",
+          "attention"
+        ],
+        "additionalProperties": false
+      },
+      "GisTopologyDetail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "active",
+              "archived"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "olt_ref": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,63}$"
+          },
+          "pon_ref": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,63}$"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "document": {
+            "$ref": "#/components/schemas/GisTopologyDocument"
+          },
+          "capacity": {
+            "$ref": "#/components/schemas/GisCapacity"
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GisService"
+            },
+            "minItems": 0,
+            "maxItems": 256
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "state",
+          "name",
+          "olt_ref",
+          "pon_ref",
+          "created_at",
+          "updated_at",
+          "document",
+          "capacity",
+          "services"
+        ],
+        "additionalProperties": false
+      },
+      "GisTopologyRevision": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "active",
+              "archived"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "actor_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "document": {
+            "$ref": "#/components/schemas/GisTopologyDocument"
+          }
+        },
+        "required": [
+          "version",
+          "state",
+          "reason",
+          "actor_id",
+          "created_at",
+          "document"
+        ],
+        "additionalProperties": false
+      },
+      "GisServiceCandidate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "product_name": {
+            "type": "string"
+          },
+          "topology_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "terminal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "product_name",
+          "topology_id",
+          "terminal"
+        ],
+        "additionalProperties": false
+      },
+      "GisTopologyPage": {
+        "type": "object",
+        "properties": {
+          "current_page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GisTopologySummary"
+            },
+            "minItems": 0,
+            "maxItems": 50
+          },
+          "first_page_url": {
+            "type": "string"
+          },
+          "from": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "last_page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "last_page_url": {
+            "type": "string"
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                },
+                "active": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "url",
+                "label",
+                "active"
+              ]
+            }
+          },
+          "next_page_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "per_page": {
+            "const": 50
+          },
+          "prev_page_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "current_page",
+          "data",
+          "last_page",
+          "per_page",
+          "total"
+        ]
+      },
+      "GisRevisionPage": {
+        "type": "object",
+        "properties": {
+          "current_page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GisTopologyRevision"
+            },
+            "minItems": 0,
+            "maxItems": 10
+          },
+          "first_page_url": {
+            "type": "string"
+          },
+          "from": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "last_page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "last_page_url": {
+            "type": "string"
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                },
+                "active": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "url",
+                "label",
+                "active"
+              ]
+            }
+          },
+          "next_page_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "per_page": {
+            "const": 10
+          },
+          "prev_page_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "current_page",
+          "data",
+          "last_page",
+          "per_page",
+          "total"
+        ]
+      },
+      "GisCandidatePage": {
+        "type": "object",
+        "properties": {
+          "current_page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GisServiceCandidate"
+            },
+            "minItems": 0,
+            "maxItems": 50
+          },
+          "first_page_url": {
+            "type": "string"
+          },
+          "from": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "last_page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "last_page_url": {
+            "type": "string"
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                },
+                "active": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "url",
+                "label",
+                "active"
+              ]
+            }
+          },
+          "next_page_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "per_page": {
+            "const": 50
+          },
+          "prev_page_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "current_page",
+          "data",
+          "last_page",
+          "per_page",
+          "total"
+        ]
+      },
+      "GisOpmMeasurement": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "point": {
+                "type": "string",
+                "const": "input"
+              },
+              "port": {
+                "type": "null"
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "downstream",
+                  "upstream"
+                ]
+              },
+              "wavelength_nm": {
+                "type": "integer",
+                "minimum": 400,
+                "maximum": 2000
+              },
+              "received_dbm": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 50
+              }
+            },
+            "required": [
+              "point",
+              "port",
+              "direction",
+              "wavelength_nm",
+              "received_dbm"
+            ],
+            "additionalProperties": false,
+            "description": "Input of a splitter or terminal. The root has no input."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "point": {
+                "type": "string",
+                "const": "output"
+              },
+              "port": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "downstream",
+                  "upstream"
+                ]
+              },
+              "wavelength_nm": {
+                "type": "integer",
+                "minimum": 400,
+                "maximum": 2000
+              },
+              "received_dbm": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 50
+              }
+            },
+            "required": [
+              "point",
+              "port",
+              "direction",
+              "wavelength_nm",
+              "received_dbm"
+            ],
+            "additionalProperties": false,
+            "description": "A declared splitter output or root output out. A terminal has no output."
+          }
+        ],
+        "description": "Explicit manual OPM reading. Direction, wavelength and dBm must be supplied; graph port existence is validated by the server. Values do not imply a diagnosis or an estimated link budget."
+      },
+      "GisObservationCreate": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "request_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "expected_version": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "component_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "status"
+              },
+              "observed_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Valid calendar timestamp with uppercase T and uppercase Z or an explicit numeric timezone offset. Fractional seconds are optional and contain 1 to 6 digits; leap seconds are not accepted. Must not be future or precede the current topology revision, applicable mapping, subscription update or binding creation/release.",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])(?![\\s\\S])"
+              },
+              "note": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "fault",
+                  "los",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "request_id",
+              "expected_version",
+              "component_id",
+              "kind",
+              "observed_at",
+              "note",
+              "status"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "request_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "expected_version": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "component_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "opm"
+              },
+              "observed_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Valid calendar timestamp with uppercase T and uppercase Z or an explicit numeric timezone offset. Fractional seconds are optional and contain 1 to 6 digits; leap seconds are not accepted. Must not be future or precede the current topology revision, applicable mapping, subscription update or binding creation/release.",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])(?![\\s\\S])"
+              },
+              "note": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "measurement": {
+                "$ref": "#/components/schemas/GisOpmMeasurement"
+              }
+            },
+            "required": [
+              "request_id",
+              "expected_version",
+              "component_id",
+              "kind",
+              "observed_at",
+              "note",
+              "measurement"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "description": "Append-only manual field evidence for the current topology version. Status and OPM are distinct request forms; unused fields are forbidden."
+      },
+      "GisObservation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "topology_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "component_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "status",
+              "opm"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "const": "manual_field_report"
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              null,
+              "normal",
+              "fault",
+              "los",
+              "unknown"
+            ]
+          },
+          "measurement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GisOpmMeasurement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "description": "Operator note; null when a terminal ownership/identity change suppresses the evidence."
+          },
+          "freshness": {
+            "type": "string",
+            "enum": [
+              "fresh",
+              "stale",
+              "invalid"
+            ]
+          },
+          "applicability": {
+            "type": "string",
+            "enum": [
+              "current",
+              "identity_changed"
+            ]
+          },
+          "excluded_service_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "topology_id",
+          "version",
+          "component_id",
+          "kind",
+          "source",
+          "status",
+          "measurement",
+          "observed_at",
+          "recorded_at",
+          "note",
+          "freshness",
+          "applicability",
+          "excluded_service_count"
+        ],
+        "additionalProperties": false,
+        "description": "Current-revision manual evidence. Terminal identity changes redact status, measurement and note. A nonterminal record remains physical evidence while changed descendant identities are excluded from its impact. Raw subscription/binding fingerprints are private."
+      },
+      "GisObservationPage": {
+        "type": "object",
+        "properties": {
+          "topology_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "freshness_seconds": {
+            "type": "integer",
+            "const": 900
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GisObservation"
+            },
+            "maxItems": 50
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "topology_id",
+          "version",
+          "as_of",
+          "freshness_seconds",
+          "items",
+          "next_cursor"
+        ],
+        "additionalProperties": false,
+        "description": "At most 50 current-revision observations ordered by observed_at, recorded_at and ID descending. The encrypted cursor binds organization, topology, version, frozen as_of and a private insertion high-water mark so later or backdated inserts cannot enter subsequent pages. A topology revision change requires a fresh first page."
+      },
+      "GisStatusSummary": {
+        "type": "object",
+        "properties": {
+          "component_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "observation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              null,
+              "normal",
+              "fault",
+              "los",
+              "unknown"
+            ]
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "freshness": {
+            "type": "string",
+            "enum": [
+              "fresh",
+              "stale",
+              "invalid"
+            ]
+          },
+          "applicability": {
+            "type": "string",
+            "enum": [
+              "current",
+              "identity_changed"
+            ]
+          }
+        },
+        "required": [
+          "component_id",
+          "observation_id",
+          "status",
+          "observed_at",
+          "recorded_at",
+          "freshness",
+          "applicability"
+        ],
+        "additionalProperties": false,
+        "description": "Latest status event for this component, selected before freshness/identity filtering. A newer unknown or inapplicable status suppresses an older fault; OPM readings never replace status evidence."
+      },
+      "GisIncidentCandidate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Stable for this indication kind, topology version and component."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "reported_component_fault",
+              "shared_path_indication",
+              "terminal_report"
+            ]
+          },
+          "component_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "enclosure_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "evidence_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 256,
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "first_observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "mapped_service_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 256,
+            "uniqueItems": true
+          },
+          "reported_service_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 256,
+            "uniqueItems": true
+          },
+          "normal_service_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 256,
+            "uniqueItems": true
+          },
+          "unobserved_service_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 256,
+            "uniqueItems": true
+          },
+          "conclusion": {
+            "type": "string",
+            "const": "indication"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "component_id",
+          "enclosure_id",
+          "evidence_ids",
+          "first_observed_at",
+          "last_observed_at",
+          "mapped_service_ids",
+          "reported_service_ids",
+          "normal_service_ids",
+          "unobserved_service_ids",
+          "conclusion"
+        ],
+        "additionalProperties": false,
+        "description": "Candidate indication, never a confirmed outage or guaranteed diagnosis. Active current services with unchanged mapping/binding identity are partitioned into reported, normal and unobserved; their union is mapped. Reported requires terminal fault/LOS evidence. Shared-path support uses the latest viable <=300-second window with faults from distinct immediate child branches. Normal terminal reports remain counterevidence. Unobserved services are potentially downstream, not known offline."
+      },
+      "GisCorrelationCounts": {
+        "type": "object",
+        "properties": {
+          "mapped_services": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reported_services": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "normal_services": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unobserved_services": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fresh_statuses": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "stale_statuses": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "inapplicable_statuses": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "mapped_services",
+          "reported_services",
+          "normal_services",
+          "unobserved_services",
+          "fresh_statuses",
+          "stale_statuses",
+          "inapplicable_statuses"
+        ],
+        "additionalProperties": false
+      },
+      "GisCorrelation": {
+        "type": "object",
+        "properties": {
+          "topology_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "source": {
+            "type": "string",
+            "const": "manual_field_report"
+          },
+          "freshness_seconds": {
+            "type": "integer",
+            "const": 900
+          },
+          "coincidence_seconds": {
+            "type": "integer",
+            "const": 300
+          },
+          "latest_statuses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GisStatusSummary"
+            },
+            "maxItems": 256
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GisIncidentCandidate"
+            },
+            "maxItems": 64
+          },
+          "candidate_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Total candidates before the 64-item response cap."
+          },
+          "candidates_truncated": {
+            "type": "boolean"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/GisCorrelationCounts"
+          }
+        },
+        "required": [
+          "topology_id",
+          "version",
+          "as_of",
+          "source",
+          "freshness_seconds",
+          "coincidence_seconds",
+          "latest_statuses",
+          "candidates",
+          "candidate_count",
+          "candidates_truncated",
+          "counts"
+        ],
+        "additionalProperties": false,
+        "description": "Current-revision indications derived only from fresh, applicable manual fault/LOS status. Missing or stale reports do not prove online/offline state. OPM alone does not create fault candidates. Recording evidence does not poll devices, configure equipment, create tickets or change service entitlement."
       }
     }
   }

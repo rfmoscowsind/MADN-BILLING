@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { request } from './api';
+import type { OpticalTopologySeed } from './topology';
 
 type NumericInput = number | '';
 type Direction = 'downstream' | 'upstream';
@@ -10,7 +11,7 @@ type NodeDraft = { id: string; kind: 'root' | 'splitter' | 'terminal'; splitter:
 type LinkDraft = { key: number; from: string; port: string; to: string; loss: NumericInput };
 type Draft = {
     name: string; direction: Direction; wavelength: NumericInput; tx: NumericInput;
-    receiverMin: NumericInput; receiverMax: NumericInput; margin: NumericInput;
+    receiverMin: NumericInput; receiverMax: NumericInput; margin: NumericInput; root: string;
     nodes: NodeDraft[]; links: LinkDraft[];
 };
 type OutputInput = { port: string; ratio_percent?: number; excess_loss_db?: number; insertion_loss_db?: number };
@@ -44,7 +45,7 @@ type BudgetResult = {
     paths: BudgetPath[]; unused_ports: { node: string; port: string }[];
 };
 type Baseline = { name: string; input: ScenarioInput; result: BudgetResult | null };
-const props = defineProps<{ organization: { id: number; permissions: string[] }; disabled: boolean }>();
+const props = defineProps<{ organization: { id: number; permissions: string[] }; disabled: boolean; topologySeed?: OpticalTopologySeed | null }>();
 const canRead = computed(() => props.organization.permissions.includes('network.read'));
 const form = ref<HTMLFormElement | null>(null);
 let nextNode = 2;
@@ -57,11 +58,12 @@ function makeNode(id: string, kind: NodeDraft['kind']): NodeDraft {
         outputs: kind === 'splitter' ? [1, 2].map((port): OutputDraft => ({ port: 'p' + port, ratio: '', mode: 'excess', loss: '' })) : [], measured: '' };
 }
 function emptyDraft(): Draft {
-    return { name: '', direction: 'downstream', wavelength: '', tx: '', receiverMin: '', receiverMax: '', margin: '',
+    return { name: '', direction: 'downstream', wavelength: '', tx: '', receiverMin: '', receiverMax: '', margin: '', root: 'root',
         nodes: [makeNode('root', 'root'), makeNode('terminal-1', 'terminal')],
         links: [{ key: 1, from: 'root', port: 'out', to: 'terminal-1', loss: '' }] };
 }
 const draft = ref<Draft>(emptyDraft());
+const pristine = ref(JSON.stringify(draft.value));
 const result = ref<BudgetResult | null>(null);
 const calculatedInput = ref<ScenarioInput | null>(null);
 const baseline = ref<Baseline | null>(null);
@@ -71,7 +73,9 @@ const error = ref('');
 const baselineError = ref('');
 const example = ref(false);
 const channelNotice = ref(false);
+const seedName = ref('');
 const busy = computed(() => props.disabled || loading.value || baselineLoading.value);
+defineExpose({ hasDraftChanges: () => JSON.stringify(draft.value) !== pristine.value || baseline.value !== null });
 const splitters = computed(() => draft.value.nodes.filter(node => node.kind === 'splitter'));
 const terminals = computed(() => draft.value.nodes.filter(node => node.kind === 'terminal'));
 const sources = computed(() => draft.value.nodes.filter(node => node.kind !== 'terminal'));
@@ -92,9 +96,29 @@ const statuses: Record<BudgetStatus, string> = {
 function invalidate(): void { activeVersion++; result.value = null; calculatedInput.value = null; loading.value = false; error.value = ''; }
 function reset(): void {
     invalidate(); baselineVersion++; baseline.value = null; baselineLoading.value = false; baselineError.value = '';
-    nextNode = 2; nextLink = 2; example.value = false; channelNotice.value = false; draft.value = emptyDraft();
+    nextNode = 2; nextLink = 2; example.value = false; channelNotice.value = false; seedName.value = ''; draft.value = emptyDraft();
+    pristine.value = JSON.stringify(draft.value);
+}
+function importTopology(): void {
+    const seed = props.topologySeed;
+    reset();
+    if (!seed) return;
+    draft.value = {
+        ...emptyDraft(), name: seed.name, root: seed.root,
+        nodes: seed.nodes.map(node => ({ ...makeNode(node.id, node.kind),
+            ...(node.kind === 'splitter' ? {
+                splitter: node.splitter_type ?? 'plc', outputCount: node.outputs?.length ?? 0,
+                outputs: (node.outputs ?? []).map(output => ({ port: output.port, ratio: output.ratio_percent ?? '', mode: 'excess' as const, loss: '' as const })),
+            } : {}),
+        })),
+        links: seed.links.map((link, index) => ({ key: index + 1, from: link.from, port: link.port, to: link.to, loss: '' })),
+    };
+    nextLink = seed.links.length + 1;
+    seedName.value = seed.name;
+    pristine.value = JSON.stringify(draft.value);
 }
 watch(() => props.organization.id + ':' + canRead.value, reset);
+watch(() => props.topologySeed?.key, importTopology, { immediate: true });
 watch(draft, invalidate, { deep: true });
 onBeforeUnmount(() => { disposed = true; activeVersion++; baselineVersion++; });
 
@@ -106,7 +130,7 @@ function input(): ScenarioInput {
     return {
         wavelength_nm: number(draft.value.wavelength, 'panjang gelombang'), direction: draft.value.direction,
         tx_dbm: number(draft.value.tx, 'daya pemancar'), receiver_min_dbm: number(draft.value.receiverMin, 'sensitivitas penerima'),
-        receiver_max_dbm: number(draft.value.receiverMax, 'batas maksimum penerima'), required_margin_db: number(draft.value.margin, 'margin wajib'), root: 'root',
+        receiver_max_dbm: number(draft.value.receiverMax, 'batas maksimum penerima'), required_margin_db: number(draft.value.margin, 'margin wajib'), root: draft.value.root,
         nodes: draft.value.nodes.map(node => node.kind !== 'splitter' ? { id: node.id, kind: node.kind } : {
             id: node.id, kind: node.kind, splitter_type: node.splitter,
             outputs: node.outputs.map(output => ({ port: output.port,
@@ -152,10 +176,12 @@ async function calculate(asBaseline = false): Promise<void> {
 }
 function addNode(kind: 'splitter' | 'terminal'): void {
     if (busy.value || draft.value.nodes.length >= 256) return;
-    draft.value.nodes.push(makeNode(kind + '-' + nextNode++, kind));
+    let id = kind + '-' + nextNode++;
+    while (draft.value.nodes.some(node => node.id === id)) id = kind + '-' + nextNode++;
+    draft.value.nodes.push(makeNode(id, kind));
 }
 function removeNode(id: string): void {
-    if (busy.value || id === 'root') return;
+    if (busy.value || id === draft.value.root) return;
     draft.value.nodes = draft.value.nodes.filter(node => node.id !== id);
     draft.value.links = draft.value.links.filter(link => link.from !== id && link.to !== id);
 }
@@ -208,21 +234,22 @@ function demo(): void {
     fbt.splitter = 'fbt'; fbt.outputs = [{ port: 'p1', ratio: 20, mode: 'insertion', loss: 8 }, { port: 'p2', ratio: 80, mode: 'excess', loss: 0.2 }];
     const a = makeNode('terminal-A', 'terminal'); a.measured = -17;
     const b = makeNode('terminal-B', 'terminal'); const c = makeNode('terminal-C', 'terminal'); c.measured = -12;
-    draft.value = { name: 'Contoh sintetis PLC 1:4 → FBT 20:80', direction: 'downstream', wavelength: 1490, tx: 0, receiverMin: -28, receiverMax: -5, margin: 3,
+    draft.value = { name: 'Contoh sintetis PLC 1:4 → FBT 20:80', direction: 'downstream', wavelength: 1490, tx: 0, receiverMin: -28, receiverMax: -5, margin: 3, root: 'root',
         nodes: [root, plc, fbt, a, b, c], links: [
             { key: 1, from: 'root', port: 'out', to: plc.id, loss: 1 }, { key: 2, from: plc.id, port: 'p1', to: fbt.id, loss: 0.3 },
             { key: 3, from: plc.id, port: 'p2', to: b.id, loss: 2 }, { key: 4, from: fbt.id, port: 'p1', to: a.id, loss: 1 },
             { key: 5, from: fbt.id, port: 'p2', to: c.id, loss: 2 },
         ] };
-    nextNode = 3; nextLink = 6; example.value = true; channelNotice.value = false;
+    nextNode = 3; nextLink = 6; example.value = true; channelNotice.value = false; seedName.value = '';
 }
 </script>
 
 <template>
     <section class="optical-workspace" aria-labelledby="optical-heading">
-        <div class="admin-heading"><div><h3 id="optical-heading">Kalkulator optical budget</h3><p>Skenario perencanaan · tidak mengubah topologi jaringan.</p></div><div class="optical-actions"><button type="button" class="secondary-button" :disabled="busy || !canRead" @click="demo">Contoh sintetis</button><button type="button" class="secondary-button" :disabled="busy || !canRead" @click="reset">Skenario baru</button></div></div>
+        <div class="admin-heading"><div><h3 id="optical-heading">Kalkulator optical budget</h3><p>Skenario perencanaan · tidak mengubah topologi jaringan.</p></div><div class="optical-actions"><button v-if="topologySeed" type="button" class="secondary-button" :disabled="busy || !canRead" @click="importTopology">Muat ulang topologi</button><button type="button" class="secondary-button" :disabled="busy || !canRead" @click="demo">Contoh sintetis</button><button type="button" class="secondary-button" :disabled="busy || !canRead" @click="reset">Skenario baru</button></div></div>
         <p v-if="!canRead" role="alert" class="form-error">Akses perencanaan jaringan tidak tersedia untuk akun ini.</p>
         <template v-else>
+            <p v-if="seedName" class="optical-note">Diimpor dari {{ seedName }}. Isi daya, batas penerima, dan loss untuk kanal yang dipilih. Perubahan simulasi tidak disimpan ke topologi.</p>
             <p v-if="example" class="optical-note">Contoh sintetis untuk mencoba perhitungan. Angka loss, daya, dan batas penerima bukan spesifikasi perangkat.</p>
             <form ref="form" class="optical-form" @submit.prevent="calculate(false)">
                 <fieldset :disabled="busy">
@@ -233,7 +260,7 @@ function demo(): void {
                 <p v-if="channelNotice" class="optical-note optical-warning" role="status">Arah atau panjang gelombang berubah. Masukkan kembali daya, batas penerima, loss, dan OPM untuk kanal ini.</p>
                 <fieldset :disabled="busy">
                     <legend>Splitter dan terminal</legend>
-                    <div class="optical-actions"><span>Node pusat: <strong>root</strong> · port out</span><button type="button" class="secondary-button" :disabled="draft.nodes.length >= 256" @click="addNode('splitter')">Tambah splitter</button><button type="button" class="secondary-button" :disabled="draft.nodes.length >= 256" @click="addNode('terminal')">Tambah terminal</button></div>
+                    <div class="optical-actions"><span>Node pusat: <strong>{{ draft.root }}</strong> · port out</span><button type="button" class="secondary-button" :disabled="draft.nodes.length >= 256" @click="addNode('splitter')">Tambah splitter</button><button type="button" class="secondary-button" :disabled="draft.nodes.length >= 256" @click="addNode('terminal')">Tambah terminal</button></div>
                     <article v-for="node in splitters" :key="node.id" class="optical-node">
                         <div class="optical-node-heading"><strong>{{ node.id }}</strong><span v-if="disconnected(node.id)" class="optical-warning">Belum tersambung</span><button type="button" class="secondary-button" :aria-label="'Hapus ' + node.id" @click="removeNode(node.id)">Hapus</button></div>
                         <div class="optical-grid"><label>Jenis pembagi<select v-model="node.splitter" :aria-label="'Jenis pembagi ' + node.id"><option value="plc">PLC · rasio sama 1:N</option><option value="fbt">FBT · rasio bebas</option></select></label><label>Jumlah output<input v-model.number="node.outputCount" :aria-label="'Jumlah output ' + node.id" type="number" min="2" max="128" step="1" required @change="resizeOutputs(node)"></label></div>
