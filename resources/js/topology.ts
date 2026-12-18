@@ -2,7 +2,7 @@ export type Page<T> = { data: T[]; current_page: number; last_page: number; tota
 export type NumericInput = number | '' | null;
 export type EnclosureKind = 'olt' | 'odc' | 'odp' | 'customer' | 'joint';
 export type TopologyEnclosure = { id: string; label: string; kind: EnclosureKind; latitude: number | null; longitude: number | null };
-export type TopologyOutput = { port: string; ratio_percent?: number };
+export type TopologyOutput = { port: string; ratio_percent?: number; state?: 'available' | 'reserved' | 'faulty' };
 export type TopologyNode = {
     id: string; label: string; kind: 'root' | 'splitter' | 'terminal'; enclosure_id: string;
     splitter_type?: 'plc' | 'fbt'; outputs?: TopologyOutput[];
@@ -23,7 +23,7 @@ export type LinkDraft = Omit<TopologyLink, 'physical_length_m' | 'geometry'> & {
 };
 export type TopologyDraft = Omit<TopologyDocument, 'enclosures' | 'links'> & { enclosures: EnclosureDraft[]; links: LinkDraft[] };
 export type Capacity = {
-    total_outputs: number; occupied_outputs: number; free_outputs: number;
+    total_outputs: number; occupied_outputs: number; reserved_outputs: number; faulty_outputs: number; free_outputs: number;
     mapped_services: number; active_services: number;
 };
 export type NodeCapacity = Capacity & { node: string; descendant_terminals: number };
@@ -121,7 +121,8 @@ export function topologyPayload(draft: TopologyDraft): TopologyDocument {
             return {
                 id: node.id, label: node.label.trim(), kind: node.kind, enclosure_id: node.enclosure_id,
                 splitter_type: node.splitter_type,
-                outputs: outputs.map(output => ({ port: output.port.trim(), ...(node.splitter_type === 'fbt' ? { ratio_percent: output.ratio_percent } : {}) })),
+                outputs: outputs.map(output => ({ port: output.port.trim(), ...(output.state && output.state !== 'available' ? { state: output.state } : {}),
+                    ...(node.splitter_type === 'fbt' ? { ratio_percent: output.ratio_percent } : {}) })),
             };
         }),
         links: draft.links.map(link => ({

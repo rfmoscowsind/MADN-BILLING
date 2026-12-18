@@ -27,7 +27,7 @@ An enclosure is a geographic container (`olt`, `odc`, `odp`, `customer`, or `joi
 
 The root is contained in an `olt` enclosure and has one output, `out`. A splitter has its declared outputs and one input. A terminal has one input and no outputs. Other components can be placed in any permitted enclosure kind. Graph objects accept only their documented fields. Arrays are canonicalized so incidental ordering does not define a different network.
 
-This slice supports those three component kinds and linked/free output occupancy. Explicit splice or pass-through components and reserved/faulty port inventory states remain outside the saved model.
+This slice supports those three component kinds and linked/free output occupancy. Explicit splice or pass-through components remain outside the saved model. Splitter outputs now support optional operator-marked reserved/faulty states; these do not represent live telemetry.
 
 Route endpoints are not automatically snapped to enclosure coordinates. Both are operator-supplied records; neither a drawn line nor its endpoint placement establishes a surveyed cable length or physical connection.
 
@@ -39,7 +39,8 @@ Capacity distinguishes output ports from descendant terminals and services:
 
 - `total_outputs` counts physical outputs declared in the document.
 - `occupied_outputs` counts outputs consumed by links.
-- `free_outputs` counts remaining outputs.
+- `reserved_outputs` and `faulty_outputs` separately count operator-marked ports that cannot accept a link.
+- `free_outputs` counts only usable ports (total minus occupied, reserved and faulty); legacy documents without states remain available by default.
 - `descendant_terminals` counts terminals reachable below a component or enclosure's components.
 - `mapped_services` counts explicit terminal-to-subscription mappings.
 - `active_services` counts mapped subscriptions whose **commercial** status is `active`; it is not an online-device count.

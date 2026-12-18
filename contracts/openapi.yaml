@@ -22712,6 +22712,15 @@
           "port": {
             "type": "string",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "available",
+              "reserved",
+              "faulty"
+            ],
+            "description": "Optional operator inventory state; absent or available canonicalizes away. Blocked output cannot source a fiber link. Not live telemetry."
           }
         },
         "required": [
@@ -22730,6 +22739,15 @@
             "type": "number",
             "maximum": 100,
             "minimum": 1e-06
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "available",
+              "reserved",
+              "faulty"
+            ],
+            "description": "Optional operator inventory state; absent or available canonicalizes away. Blocked output cannot source a fiber link. Not live telemetry."
           }
         },
         "required": [
@@ -23181,12 +23199,22 @@
           "active_services": {
             "type": "integer",
             "minimum": 0
+          },
+          "reserved_outputs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "faulty_outputs": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
           "node",
           "total_outputs",
           "occupied_outputs",
+          "faulty_outputs",
+          "reserved_outputs",
           "free_outputs",
           "descendant_terminals",
           "mapped_services",
@@ -23224,12 +23252,22 @@
           "active_services": {
             "type": "integer",
             "minimum": 0
+          },
+          "reserved_outputs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "faulty_outputs": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
           "enclosure",
           "total_outputs",
           "occupied_outputs",
+          "faulty_outputs",
+          "reserved_outputs",
           "free_outputs",
           "descendant_terminals",
           "mapped_services",
@@ -23275,11 +23313,21 @@
             },
             "minItems": 1,
             "maxItems": 128
+          },
+          "reserved_outputs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "faulty_outputs": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
           "total_outputs",
           "occupied_outputs",
+          "faulty_outputs",
+          "reserved_outputs",
           "free_outputs",
           "mapped_services",
           "active_services",
@@ -23287,7 +23335,7 @@
           "enclosures"
         ],
         "additionalProperties": false,
-        "description": "Outputs count actual linked/spare ports, not descendant subscriber count. Enclosure descendants and services are deduplicated. active_services is commercial status active, not observed online state."
+        "description": "Physical linked, reserved and faulty output counts are disjoint; usable free outputs exclude all three. Active subscriptions are commercial state, not observed online."
       },
       "GisService": {
         "type": "object",

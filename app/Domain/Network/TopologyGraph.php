@@ -55,7 +55,7 @@ final class TopologyGraph
             $node = ['id' => $id, 'label' => self::label($entry['label'], "nodes.$i.label"), 'kind' => $kind, 'enclosure_id' => $enclosure];
             $ports[$id] = [];
             if ($kind === 'root') {
-                $ports[$id]['out'] = true;
+                $ports[$id]['out'] = 'available';
                 $portCount++;
             }
             if ($kind === 'splitter') {
@@ -65,13 +65,18 @@ final class TopologyGraph
                 foreach (self::items($entry['outputs'], 2, 128, "nodes.$i.outputs") as $j => $output) {
                     $path = "nodes.$i.outputs.$j";
                     self::object($output, $path);
-                    self::fields($output, $type === 'fbt' ? ['port', 'ratio_percent'] : ['port'], [], $path);
+                    self::fields($output, $type === 'fbt' ? ['port', 'ratio_percent'] : ['port'], ['state'], $path);
                     $port = self::identifier($output['port'], "$path.port");
                     if (isset($ports[$id][$port])) {
                         self::invalid("$path.port", 'must be unique within its component');
                     }
-                    $ports[$id][$port] = true;
+                    $state = array_key_exists('state', $output)
+                        ? self::choice($output['state'], ['available', 'reserved', 'faulty'], "$path.state") : 'available';
+                    $ports[$id][$port] = $state;
                     $normalized = ['port' => $port];
+                    if ($state !== 'available') {
+                        $normalized['state'] = $state;
+                    }
                     if ($type === 'fbt') {
                         $ratio = self::number($output['ratio_percent'], 0.000001, 100, "$path.ratio_percent");
                         $sum += $ratio;
@@ -114,6 +119,9 @@ final class TopologyGraph
             }
             if (! isset($nodes[$from], $nodes[$to], $ports[$from][$port]) || $from === $to || $to === $root) {
                 self::invalid($path, 'must connect a known output to a different non-root component');
+            }
+            if ($ports[$from][$port] !== 'available') {
+                self::invalid("$path.port", 'cannot connect a reserved or faulty output');
             }
             if (isset($parents[$to]) || isset($occupied[$from][$port])) {
                 self::invalid($path, 'cannot reuse an output or give a component multiple inputs');
@@ -239,27 +247,37 @@ final class TopologyGraph
         }
         $enclosures = [];
         foreach ($graph['enclosures'] as $id => $enclosure) {
-            $enclosures[$id] = ['enclosure' => (string) $id, 'total_outputs' => 0, 'occupied_outputs' => 0, 'free_outputs' => 0, 'terminals' => []];
+            $enclosures[$id] = ['enclosure' => (string) $id, 'total_outputs' => 0, 'occupied_outputs' => 0, 'reserved_outputs' => 0, 'faulty_outputs' => 0, 'free_outputs' => 0, 'terminals' => []];
         }
         $nodes = [];
         $total = 0;
         $occupied = 0;
+        $reservedTotal = 0;
+        $faultyTotal = 0;
         foreach ($graph['nodes'] as $id => $node) {
             $outputs = count($graph['ports'][$id]);
             $taken = count($used[$id] ?? []);
+            $reserved = count(array_filter($node['outputs'] ?? [], fn (array $port): bool => ($port['state'] ?? 'available') === 'reserved'));
+            $faulty = count(array_filter($node['outputs'] ?? [], fn (array $port): bool => ($port['state'] ?? 'available') === 'faulty'));
+            $free = $outputs - $taken - $reserved - $faulty;
             $terms = $descendants[$id] ?? [];
             $nodes[] = [
-                'node' => (string) $id, 'total_outputs' => $outputs, 'occupied_outputs' => $taken, 'free_outputs' => $outputs - $taken,
+                'node' => (string) $id, 'total_outputs' => $outputs, 'occupied_outputs' => $taken,
+                'reserved_outputs' => $reserved, 'faulty_outputs' => $faulty, 'free_outputs' => $free,
                 ...self::serviceCounts($terms, $mapped),
             ];
             $container = &$enclosures[$node['enclosure_id']];
             $container['total_outputs'] += $outputs;
             $container['occupied_outputs'] += $taken;
-            $container['free_outputs'] += $outputs - $taken;
+            $container['reserved_outputs'] += $reserved;
+            $container['faulty_outputs'] += $faulty;
+            $container['free_outputs'] += $free;
             $container['terminals'] += $terms;
             unset($container);
             $total += $outputs;
             $occupied += $taken;
+            $reservedTotal += $reserved;
+            $faultyTotal += $faulty;
         }
         foreach ($enclosures as &$enclosure) {
             $enclosure = [...$enclosure, ...self::serviceCounts($enclosure['terminals'], $mapped)];
@@ -268,7 +286,9 @@ final class TopologyGraph
         unset($enclosure);
 
         return [
-            'total_outputs' => $total, 'occupied_outputs' => $occupied, 'free_outputs' => $total - $occupied,
+            'total_outputs' => $total, 'occupied_outputs' => $occupied,
+            'reserved_outputs' => $reservedTotal, 'faulty_outputs' => $faultyTotal,
+            'free_outputs' => $total - $occupied - $reservedTotal - $faultyTotal,
             'mapped_services' => count($services), 'active_services' => count(array_filter($services, fn (array $service): bool => $service['status'] === 'active')),
             'nodes' => $nodes, 'enclosures' => array_values($enclosures),
         ];

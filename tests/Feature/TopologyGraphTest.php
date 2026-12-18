@@ -60,6 +60,45 @@ final class TopologyGraphTest extends TestCase
         $this->assertSame(['p20', 'p80'], $traversal['ports']['fbt']);
     }
 
+    public function test_reserved_or_faulty_outputs_reduce_free_capacity_and_cannot_be_connected(): void
+    {
+        $document = $this->cascade();
+        $document['nodes'][1]['outputs'][2]['state'] = 'reserved';
+        $document['nodes'][1]['outputs'][3]['state'] = 'faulty';
+        $normalized = TopologyGraph::normalize($document);
+        $normalizedNodes = array_column($normalized['nodes'], null, 'id');
+        $this->assertSame('reserved', $normalizedNodes['plc']['outputs'][2]['state']);
+        $this->assertSame('faulty', $normalizedNodes['plc']['outputs'][3]['state']);
+
+        $capacity = TopologyGraph::capacity($document, []);
+        $this->assertSame(7, $capacity['total_outputs']);
+        $this->assertSame(5, $capacity['occupied_outputs']);
+        $this->assertSame(1, $capacity['reserved_outputs']);
+        $this->assertSame(1, $capacity['faulty_outputs']);
+        $this->assertSame(0, $capacity['free_outputs']);
+        $nodes = array_column($capacity['nodes'], null, 'node');
+        $this->assertSame(0, $nodes['plc']['free_outputs']);
+        $this->assertSame(1, $nodes['plc']['reserved_outputs']);
+        $this->assertSame(1, $nodes['plc']['faulty_outputs']);
+        $this->assertSame(1, $capacity['enclosures'][0]['reserved_outputs']);
+        $this->assertSame(1, $capacity['enclosures'][0]['faulty_outputs']);
+
+        foreach (['p3', 'p4'] as $blocked) {
+            $attempt = $document;
+            $attempt['links'][1]['port'] = $blocked;
+            $this->assertInvalid($attempt, 'blocked output '.$blocked.' connected');
+        }
+        foreach (['', 'offline', 'failed', null, 0] as $invalid) {
+            $attempt = $document;
+            $attempt['nodes'][1]['outputs'][2]['state'] = $invalid;
+            $this->assertInvalid($attempt, 'invalid inventory state');
+        }
+        $explicitAvailable = $this->cascade();
+        $explicitAvailable['nodes'][1]['outputs'][2]['state'] = 'available';
+        $this->assertSame(TopologyGraph::normalize($this->cascade()), TopologyGraph::normalize($explicitAvailable));
+        $this->assertArrayNotHasKey('state', array_column(TopologyGraph::normalize($explicitAvailable)['nodes'], null, 'id')['plc']['outputs'][2]);
+    }
+
     public function test_canonicalization_is_order_independent_and_preserves_numeric_looking_ids(): void
     {
         $document = $this->rootOnly();
