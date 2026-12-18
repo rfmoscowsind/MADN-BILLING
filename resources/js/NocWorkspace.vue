@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { request } from './api';
 import CpeSnapshotPanel from './CpeSnapshotPanel.vue';
+import NocTopologyPanel from './NocTopologyPanel.vue';
+import type { TopologyOpenRequest } from './topology';
 import {
     bucketQuality, byteValue, compactBytes, displayTime, exactBytes, relativeWindow,
     type NocBinding, type NocBucket, type NocHealth, type NocHistory, type NocNas,
@@ -9,6 +11,7 @@ import {
 } from './noc';
 
 const props = defineProps<{ organization: { id: number; permissions: string[] }; disabled: boolean }>();
+const emit = defineEmits<{ 'open-topology': [value: TopologyOpenRequest] }>();
 const canRead = computed(() => ['telemetry.read', 'network.read', 'subscriptions.read']
     .every(permission => props.organization.permissions.includes(permission)));
 const base = computed(() => '/organizations/' + props.organization.id + '/noc');
@@ -258,6 +261,7 @@ function duration(value: number | null): string {
                 </div>
             </template>
             <template v-if="selectedBinding">
+                <NocTopologyPanel :organization="organization" :nas-id="nasId" :binding-id="bindingId" :subscription-id="selectedBinding.subscription_id" :source="source" :disabled="disabled" @open-topology="emit('open-topology', $event)" />
                 <CpeSnapshotPanel :organization="organization" :nas-id="nasId" :binding-id="bindingId" :disabled="disabled" />
                 <section class="noc-section" aria-labelledby="noc-traffic-heading" :aria-busy="loading.traffic">
                     <div class="admin-heading"><h4 id="noc-traffic-heading">Pemakaian terukur</h4><label class="admin-select">Rentang<select aria-label="Rentang" v-model.number="trafficHours" :disabled="disabled"><option :value="1">1 jam terakhir</option><option :value="6">6 jam terakhir</option><option :value="24">24 jam terakhir</option></select></label></div>

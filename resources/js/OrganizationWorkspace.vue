@@ -9,6 +9,7 @@ import NetworkWorkspace from './NetworkWorkspace.vue';
 import NocWorkspace from './NocWorkspace.vue';
 import OpticalWorkspace from './OpticalWorkspace.vue';
 import TopologyWorkspace from './TopologyWorkspace.vue';
+import type { TopologyOpenRequest } from './topology';
 
 type Role = { id: number; name: string; permissions: string[] };
 type RoleRef = { id: number; name: string };
@@ -19,6 +20,7 @@ type Tab = 'roles' | 'members' | 'audit-events' | 'customers' | 'products' | 'in
 const props = defineProps<{ organization: { id: number; is_owner: boolean; permissions: string[] }; disabled: boolean }>();
 const tab = ref<Tab>('roles');
 const topologyWorkspace = ref<{ canLeave: () => boolean } | null>(null);
+const topologyRequest = ref<TopologyOpenRequest | null>(null);
 const tabs = computed(() => ([
     { id: 'noc', label: 'NOC', permission: 'telemetry.read' },
     { id: 'network', label: 'Jaringan', permission: 'network.read' },
@@ -120,11 +122,19 @@ async function load(nextPage = 1) {
         if (version === loadVersion) loading.value = false;
     }
 }
-function chooseTab(next: Tab) {
-    if (busy.value) return;
-    if (next !== tab.value && tab.value === 'topology' && !topologyWorkspace.value?.canLeave()) return;
-    closeEditors(); notice.value = ''; tab.value = next; void load();
+function canLeave(): boolean {
+    return !busy.value && (tab.value !== 'topology' || !!topologyWorkspace.value?.canLeave());
 }
+defineExpose({ canLeave });
+function chooseTab(next: Tab, openRequest: TopologyOpenRequest | null = null) {
+    if (busy.value || (next !== tab.value && !canLeave())) return;
+    closeEditors(); notice.value = ''; topologyRequest.value = next === 'topology' ? openRequest : null; tab.value = next; void load();
+}
+function openTopology(openRequest: TopologyOpenRequest): void {
+    if (openRequest.organization_id !== props.organization.id || !tabs.value.some(item => item.id === 'topology')) return;
+    chooseTab('topology', openRequest);
+}
+watch(() => props.organization.id, () => { topologyRequest.value = null; });
 watch(tabs, list => {
     if (!list.some(item => item.id === tab.value)) tab.value = list[0]?.id ?? 'roles';
     closeEditors();
@@ -218,9 +228,9 @@ function displayTime(value: string) {
         <InstallationQueue v-else-if="tab === 'installation-orders'" :organization="organization" :disabled="disabled" />
         <FinanceWorkspace v-else-if="tab === 'finance'" :organization="organization" :disabled="disabled" />
         <NetworkWorkspace v-else-if="tab === 'network'" :organization="organization" :disabled="disabled" />
-        <NocWorkspace v-else-if="tab === 'noc'" :organization="organization" :disabled="disabled" />
+        <NocWorkspace v-else-if="tab === 'noc'" :organization="organization" :disabled="disabled" @open-topology="openTopology" />
         <OpticalWorkspace v-else-if="tab === 'optical'" :organization="organization" :disabled="disabled" />
-        <TopologyWorkspace v-else-if="tab === 'topology'" ref="topologyWorkspace" :organization="organization" :disabled="disabled" />
+        <TopologyWorkspace v-else-if="tab === 'topology'" ref="topologyWorkspace" :organization="organization" :disabled="disabled" :open-request="topologyRequest" @open-handled="topologyRequest = null" />
         <template v-else>
         <p v-if="error" role="alert" class="form-error">{{ error }}</p>
         <p v-if="notice" role="status" class="form-notice">{{ notice }}</p>

@@ -79,6 +79,39 @@ final class NocController
         return $this->serviceQuery($request, $organization, $nas, $binding, 'history');
     }
 
+    public function topology(Request $request, int $organization, string $nas, string $binding): JsonResponse
+    {
+        $this->authorize($request, $organization, true);
+        if ($request->getContent() !== '' || $request->query->all() !== []) {
+            throw ValidationException::withMessages(['query' => 'This lookup accepts no query parameters or request body.']);
+        }
+        $data = DB::transaction(function () use ($request, $organization, $nas, $binding): ?array {
+            DB::table('organizations')->where('id', $organization)->sharedLock()->first();
+            $this->authorize($request, $organization, true);
+            $this->requireNas($organization, $nas);
+            $row = $this->bindingsQuery($organization, $nas)->where('b.id', $binding)->sharedLock()->first(['b.subscription_id']);
+            abort_unless($row, 404);
+            $mapped = DB::table('network_topology_assignments as a')
+                ->join('network_topologies as t', function ($join): void {
+                    $join->on('t.organization_id', '=', 'a.organization_id')->on('t.id', '=', 'a.topology_id');
+                })->join('network_topology_nodes as n', function ($join): void {
+                    $join->on('n.organization_id', '=', 'a.organization_id')->on('n.topology_id', '=', 'a.topology_id')
+                        ->on('n.node_key', '=', 'a.node_key');
+                })->where('a.organization_id', $organization)->where('a.subscription_id', $row->subscription_id)
+                ->whereNull('t.archived_at')->sharedLock()->first([
+                    't.id as topology_id', 't.version', 't.name as topology_name', 'a.node_key as component_id', 'n.enclosure_key as enclosure_id',
+                ]);
+            if ($mapped === null) {
+                return null;
+            }
+
+            return ['topology_id' => $mapped->topology_id, 'version' => (int) $mapped->version,
+                'topology_name' => $mapped->topology_name, 'component_id' => $mapped->component_id, 'enclosure_id' => $mapped->enclosure_id];
+        });
+
+        return response()->json(['data' => $data]);
+    }
+
     private function serviceQuery(Request $request, int $organization, string $nas, string $binding, string $operation): JsonResponse
     {
         $this->authorize($request, $organization, true);

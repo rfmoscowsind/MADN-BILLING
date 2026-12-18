@@ -24,6 +24,7 @@ use App\Http\Controllers\ServiceHoldController;
 use App\Http\Controllers\SubscriptionController;
 use App\Http\Controllers\TopologyController;
 use App\Http\Controllers\TopologyObservationController;
+use App\Http\Controllers\TopologyTelemetryController;
 use App\Http\Controllers\TriPayController;
 use App\Http\Middleware\IdentitySessionValid;
 use App\Http\Middleware\NoStore;
@@ -113,15 +114,16 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::get('/payments', [BillingController::class, 'payments']);
             Route::post('/payments/verify', [BillingController::class, 'verify']);
             Route::get('/finance/summary', [BillingController::class, 'summary']);
-            Route::prefix('noc')->middleware('throttle:60,1')->group(function (): void {
+            Route::prefix('noc')->middleware('throttle:60,1,noc-')->group(function (): void {
                 Route::get('/nas', [NocController::class, 'nas']);
                 Route::get('/nas/{nas}/health', [NocController::class, 'health'])->whereUuid('nas');
                 Route::get('/nas/{nas}/bindings', [NocController::class, 'bindings'])->whereUuid('nas');
                 Route::get('/nas/{nas}/bindings/{binding}/traffic', [NocController::class, 'traffic'])->whereUuid('nas')->whereUuid('binding');
                 Route::get('/nas/{nas}/bindings/{binding}/history', [NocController::class, 'history'])->whereUuid('nas')->whereUuid('binding');
+                Route::get('/nas/{nas}/bindings/{binding}/topology', [NocController::class, 'topology'])->whereUuid('nas')->whereUuid('binding');
                 Route::get('/nas/{nas}/bindings/{binding}/cpe', [CpeController::class, 'show'])->whereUuid('nas')->whereUuid('binding');
             });
-            Route::post('/network/optical/calculate', [OpticalController::class, 'calculate'])->middleware('throttle:30,1');
+            Route::post('/network/optical/calculate', [OpticalController::class, 'calculate'])->middleware('throttle:30,1,optical-');
             Route::prefix('network/topologies')->middleware('throttle:30,1,topology-')->group(function (): void {
                 Route::get('/', [TopologyController::class, 'index']);
                 Route::post('/', [TopologyController::class, 'store']);
@@ -133,6 +135,7 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
                 Route::get('/{topology}/observations', [TopologyObservationController::class, 'index'])->whereUuid('topology');
                 Route::post('/{topology}/observations', [TopologyObservationController::class, 'store'])->whereUuid('topology');
                 Route::get('/{topology}/correlation', [TopologyObservationController::class, 'correlation'])->whereUuid('topology');
+                Route::get('/{topology}/telemetry-correlation', [TopologyTelemetryController::class, 'show'])->whereUuid('topology');
             });
             Route::get('/network/pools/{pool}/availability', [NetworkPlanController::class, 'availability'])->whereUuid('pool');
             Route::get('/network/{resource}', [NetworkPlanController::class, 'index'])->whereIn('resource', ['domains', 'nas', 'pools', 'mappings', 'intents', 'outbox', 'exclusions', 'ipv6-pools', 'ipv6-reservations']);
