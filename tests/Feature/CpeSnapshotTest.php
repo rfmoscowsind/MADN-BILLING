@@ -372,6 +372,121 @@ final class CpeSnapshotTest extends TestCase
         }
     }
 
+    public function test_mixed_nas_profiles_select_only_the_bound_wan_on_each_device(): void
+    {
+        $bindings = [];
+        $rows = [];
+        foreach ([['4.1', 'QA Model A'], ['2.1', 'QA Model B'], ['1.2', 'QA Model C']] as $i => [$wan, $model]) {
+            $binding = $this->binding();
+            $binding->id = sprintf('00000000-0000-4000-8000-000000000%03d', $i + 816);
+            $binding->acs_device_id = 'qa-device-'.$i;
+            $binding->serial = 'qa-serial-'.$i;
+            $binding->pppoe_username = 'qa-user-'.$i;
+            $path = 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.'.str_replace('.', '.WANPPPConnection.', $wan);
+            $paths = $this->paths();
+            foreach (['username' => 'Username', 'wan_mode' => 'ConnectionType', 'wan_status' => 'ConnectionStatus'] as $field => $leaf) {
+                $paths[$field] = $path.'.'.$leaf;
+            }
+            $bindings[$binding->id] = ['wan_scope' => 'single_pppoe', 'expected_model' => $model, 'expected_firmware' => 'qa-1.0', 'paths' => $paths];
+            $row = $this->row();
+            $row['_id'] = $binding->acs_device_id;
+            $row['Device']['Info']['Serial']['_value'] = $binding->serial;
+            $row['Device']['Info']['Model']['_value'] = $model;
+            $param = fn ($value) => ['_value' => $value, '_timestamp' => now()->subSeconds(30)->toISOString()];
+            data_set($row, $path.'.Username', $param($binding->pppoe_username));
+            data_set($row, $path.'.ConnectionType', $param('IP_Routed'));
+            data_set($row, $path.'.ConnectionStatus', $param('Connected'));
+            // A different PPP instance may share a username, but its status is not this binding's evidence.
+            $decoy = 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.9.WANPPPConnection.9';
+            data_set($row, $decoy.'.Username', $param($binding->pppoe_username));
+            data_set($row, $decoy.'.ConnectionType', $param('IP_Routed'));
+            data_set($row, $decoy.'.ConnectionStatus', $param('Disconnected'));
+            $rows[] = [$binding, $row, $path];
+        }
+        config(['cpe.profiles' => [self::NAS => ['bindings' => $bindings]]]);
+        Http::fake(function (Request $request) use ($rows) {
+            parse_str(parse_url($request->url(), PHP_URL_QUERY), $query);
+            $id = json_decode($query['query'], true)['_id'];
+            foreach ($rows as [$binding, $row, $path]) {
+                if ($id !== $binding->acs_device_id) {
+                    continue;
+                }
+                $this->assertSame('GET', $request->method());
+                $this->assertStringContainsString($path.'.Username._value', $query['projection']);
+                $this->assertStringContainsString($path.'.ConnectionStatus._timestamp', $query['projection']);
+                $this->assertStringNotContainsString('Device.WAN.Username', $query['projection']);
+                $this->assertStringNotContainsString('WANConnectionDevice.9.', $query['projection']);
+                $this->assertCount(18, explode(',', $query['projection']));
+
+                return Http::response([$row]);
+            }
+
+            $this->fail('Unexpected ACS device');
+        });
+        foreach ($rows as [$binding, $row, $path]) {
+            $result = (new CpeSnapshot)->read(815, $binding);
+            $this->assertSame('matched', $result['correlation']);
+            $this->assertSame('connected', $result['fields']['wan_status']['value']);
+            $this->assertStringNotContainsString($binding->serial, json_encode($result, JSON_THROW_ON_ERROR));
+        }
+    }
+
+    public static function scopedProfileCases(): array
+    {
+        return array_map(fn ($case) => [$case], [
+            'missing_binding', 'rebound', 'mixed_legacy', 'missing_firmware', 'cross_wan',
+            'model_mismatch', 'firmware_mismatch', 'stale_model', 'stale_firmware', 'missing_model', 'stale_selected_username',
+        ]);
+    }
+
+    #[DataProvider('scopedProfileCases')]
+    public function test_binding_profiles_fail_closed_without_guessing(string $case): void
+    {
+        $binding = $this->binding();
+        $binding->id = '00000000-0000-4000-8000-000000000816';
+        $profile = ['wan_scope' => 'single_pppoe', 'paths' => $this->paths(), 'expected_model' => 'QA Model', 'expected_firmware' => 'qa-1.0'];
+        $row = $this->row();
+        $profiles = ['bindings' => [$binding->id => $profile]];
+        $blocked = true;
+        switch ($case) {
+            case 'missing_binding': unset($binding->id);
+                break;
+            case 'rebound': $binding->id = '00000000-0000-4000-8000-000000000999';
+                break;
+            case 'mixed_legacy': $profiles['wan_scope'] = 'single_pppoe';
+                break;
+            case 'missing_firmware': unset($profiles['bindings'][$binding->id]['expected_firmware']);
+                break;
+            case 'cross_wan': $profiles['bindings'][$binding->id]['paths']['wan_status'] = 'Device.OtherWAN.ConnectionStatus';
+                break;
+            default:
+                $blocked = false;
+                match ($case) {
+                    'model_mismatch' => $row['Device']['Info']['Model']['_value'] = 'QA Other',
+                    'firmware_mismatch' => $row['Device']['Info']['Firmware']['_value'] = 'qa-2.0',
+                    'stale_model' => $row['Device']['Info']['Model']['_timestamp'] = now()->subSeconds(901)->toISOString(),
+                    'stale_firmware' => $row['Device']['Info']['Firmware']['_timestamp'] = now()->subSeconds(901)->toISOString(),
+                    'missing_model' => $row['Device']['Info']['Model'] = null,
+                    'stale_selected_username' => $row['Device']['WAN']['Username']['_timestamp'] = now()->subSeconds(901)->toISOString(),
+                };
+        }
+        config(['cpe.profiles' => [self::NAS => $profiles]]);
+        Http::fake(fn () => Http::response([$row]));
+        if ($blocked) {
+            $this->assertUnavailable(fn () => (new CpeSnapshot)->read(815, $binding));
+            Http::assertNothingSent();
+
+            return;
+        }
+        $result = (new CpeSnapshot)->read(815, $binding);
+        $this->assertSame('unknown', $result['state']);
+        $this->assertSame('unknown', $result['correlation']);
+        foreach ($result['fields'] as $field) {
+            $this->assertNull($field['value']);
+        }
+        Http::assertSentCount(1);
+    }
+
     private function binding(): object
     {
         return (object) ['organization_id' => 815, 'nas_id' => self::NAS, 'acs_device_id' => 'qa%2DDevice',
