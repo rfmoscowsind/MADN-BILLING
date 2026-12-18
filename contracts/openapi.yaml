@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MADN ISP OS API",
-    "version": "0.8.0-alpha.1",
-    "description": "Organization-scoped ISP operations with source-specific NOC telemetry, cached CPE observations, documented geographic network topology, revision-bound manual field evidence and isolated optical scenarios. Implementation does not imply deployment, live hardware validation or production readiness."
+    "version": "0.8.0-alpha.2",
+    "description": "Organization-scoped ISP operations with source-specific NOC telemetry, cached CPE observations, saved geographic network topology, revision-bound manual field evidence, collected-session topology indications and isolated optical scenarios. Implementation does not imply deployment, live hardware validation or production readiness."
   },
   "servers": [
     {
@@ -15465,6 +15465,258 @@
           }
         }
       }
+    },
+    "/organizations/{organization}/network/topologies/{topology}/telemetry-correlation": {
+      "get": {
+        "summary": "Read collected session evidence and topology indications",
+        "description": "Requires network.read, subscriptions.read and telemetry.read. Strict GET with only required source; no body or client-supplied identities/timestamps. Captures saved topology and exact active confirmed binding context, performs one bounded source-specific read, then reauthorizes and revalidates context. Changed context or archive returns409, failed/disabled/malformed query503, never stale success. Uses source sample/Stop age, latest poll quality, ownership and evidence boundaries; missing data is unknown. RADIUS shared-session-end indications require distinct immediate branches within300s and retain observed counterevidence. Max256 mapped services and64 returned candidates; no external device reads or writes.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "topology",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "radius",
+                "routeros"
+              ]
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current-revision source-specific session evidence and bounded indications",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/GisTelemetryCorrelation"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or expired identity session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Required organization permission missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization or scoped topology inaccessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input or cursor under error.fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Topology archived or revision, assignment, subscription or binding identity changed during the read; reload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "NOC disabled or private telemetry query unavailable; no stale fallback",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{organization}/noc/nas/{nas}/bindings/{binding}/topology": {
+      "get": {
+        "summary": "Resolve the saved topology mapped to a confirmed service binding",
+        "description": "Requires telemetry.read, network.read and subscriptions.read. No body or query. Organization/NAS/subscription/current confirmed binding are scoped server-side. Returns the current active saved topology mapping or data:null when unassigned. A released or inaccessible binding returns404; archived topologies are not returned. Does not query telemetry or equipment.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "nas",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "binding",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current mapping or null when this confirmed binding has no active topology assignment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/NocTopologyMapping"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or expired identity session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Required organization permission missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization or scoped binding not accessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid body, query or scenario input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -24418,6 +24670,470 @@
         ],
         "additionalProperties": false,
         "description": "Current-revision indications derived only from fresh, applicable manual fault/LOS status. Missing or stale reports do not prove online/offline state. OPM alone does not create fault candidates. Recording evidence does not poll devices, configure equipment, create tickets or change service entitlement."
+      },
+      "GisTelemetryService": {
+        "type": "object",
+        "properties": {
+          "component_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "subscription_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "binding_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "nas_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "signal": {
+            "type": "string",
+            "enum": [
+              "session_observed",
+              "session_end_reported",
+              "unknown"
+            ]
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "observed",
+              "reported",
+              "unknown",
+              "conflict"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "session_observed",
+              "session_end_reported",
+              "inactive_service",
+              "unbound_service",
+              "missing_poll",
+              "stale_poll",
+              "incomplete_poll",
+              "error_poll",
+              "invalid_poll",
+              "missing_session_evidence",
+              "stale_session_evidence",
+              "invalid_session_evidence",
+              "pre_identity_evidence",
+              "conflicting_session_evidence",
+              "evidence_limit_exceeded"
+            ]
+          },
+          "freshness": {
+            "type": "string",
+            "enum": [
+              "fresh",
+              "stale",
+              "missing",
+              "invalid"
+            ]
+          },
+          "applicability": {
+            "type": "string",
+            "enum": [
+              "current",
+              "unbound",
+              "inactive"
+            ]
+          },
+          "observed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "received_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "evidence_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "terminate_cause": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-z-]{1,40}$"
+          }
+        },
+        "required": [
+          "component_id",
+          "subscription_id",
+          "binding_id",
+          "nas_id",
+          "signal",
+          "quality",
+          "reason",
+          "freshness",
+          "applicability",
+          "observed_at",
+          "received_at",
+          "evidence_id",
+          "terminate_cause"
+        ],
+        "additionalProperties": false,
+        "description": "One current mapped service. Source-specific session evidence, never an online/offline or optical diagnosis. Source timestamps and the stricter poll policy govern freshness. Unknown includes inactive/unbound and insufficient data. No network username or subscriber HMAC is exposed."
+      },
+      "GisTelemetryPoll": {
+        "type": "object",
+        "properties": {
+          "nas_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "complete",
+              "partial",
+              "error"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "",
+              "timeout",
+              "unavailable",
+              "invalid",
+              "incomplete"
+            ]
+          },
+          "freshness": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "fresh",
+              "stale"
+            ]
+          },
+          "observation_status": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "observed"
+            ],
+            "description": "Observed means a complete recent poll; it does not mean NAS or subscriber online."
+          },
+          "observed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "received_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "reported_rows": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Rows in the last poll; not an online-customer count.",
+            "maximum": 10000
+          }
+        },
+        "required": [
+          "nas_id",
+          "state",
+          "reason",
+          "freshness",
+          "observation_status",
+          "observed_at",
+          "received_at",
+          "reported_rows"
+        ],
+        "additionalProperties": false
+      },
+      "GisTelemetryCandidate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "Stable for source, topology, revision, kind and component."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "shared_session_end_indication",
+              "terminal_session_end"
+            ]
+          },
+          "component_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "enclosure_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "evidence_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "maxItems": 256,
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "first_observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "mapped_service_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 256,
+            "uniqueItems": true
+          },
+          "reported_service_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 256,
+            "uniqueItems": true
+          },
+          "conclusion": {
+            "type": "string",
+            "const": "indication"
+          },
+          "observed_service_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 256,
+            "uniqueItems": true
+          },
+          "unknown_service_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 256,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "component_id",
+          "enclosure_id",
+          "evidence_ids",
+          "first_observed_at",
+          "last_observed_at",
+          "mapped_service_ids",
+          "reported_service_ids",
+          "observed_service_ids",
+          "unknown_service_ids",
+          "conclusion"
+        ],
+        "additionalProperties": false,
+        "description": "Indication from source-reported RADIUS session endings only. Shared support requires at least two distinct immediate child branches in the latest viable inclusive 300-second window. Active mapped services partition into reported, observed and unknown; observed sessions remain counterevidence. No guaranteed physical diagnosis or automatic action."
+      },
+      "GisTelemetryCounts": {
+        "type": "object",
+        "properties": {
+          "mapped_services": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 256
+          },
+          "active_services": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 256
+          },
+          "queried_services": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 256
+          },
+          "session_observed_services": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 256
+          },
+          "session_end_reported_services": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 256
+          },
+          "unknown_services": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 256
+          }
+        },
+        "required": [
+          "mapped_services",
+          "active_services",
+          "queried_services",
+          "session_observed_services",
+          "session_end_reported_services",
+          "unknown_services"
+        ],
+        "additionalProperties": false,
+        "description": "Mapped counts include inactive and unbound services as unknown; active and queried counts are separate. Mapped equals observed plus end-reported plus unknown."
+      },
+      "GisTelemetryCorrelation": {
+        "type": "object",
+        "properties": {
+          "topology_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "radius",
+              "routeros"
+            ]
+          },
+          "freshness_seconds": {
+            "type": "integer",
+            "const": 900
+          },
+          "coincidence_seconds": {
+            "type": "integer",
+            "const": 300
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GisTelemetryService"
+            },
+            "maxItems": 256
+          },
+          "polls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GisTelemetryPoll"
+            },
+            "maxItems": 256
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GisTelemetryCandidate"
+            },
+            "maxItems": 64
+          },
+          "candidate_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "candidates_truncated": {
+            "type": "boolean"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/GisTelemetryCounts"
+          }
+        },
+        "required": [
+          "topology_id",
+          "version",
+          "as_of",
+          "source",
+          "freshness_seconds",
+          "coincidence_seconds",
+          "services",
+          "polls",
+          "candidates",
+          "candidate_count",
+          "candidates_truncated",
+          "counts"
+        ],
+        "additionalProperties": false,
+        "description": "Saved current topology revision plus bounded collected-session evidence. One source per request, one common server snapshot and one private read-only query. Unknown or stale data is never offline. No manual observations or business policy are written."
+      },
+      "NocTopologyMapping": {
+        "type": "object",
+        "properties": {
+          "topology_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "topology_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "component_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          },
+          "enclosure_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          }
+        },
+        "required": [
+          "topology_id",
+          "version",
+          "topology_name",
+          "component_id",
+          "enclosure_id"
+        ],
+        "additionalProperties": false,
+        "description": "Current saved active topology assignment for the confirmed binding resolved by the server. Inventory OLT/PON reference strings are not NAS identifiers."
       }
     }
   }

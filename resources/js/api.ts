@@ -4,6 +4,13 @@ export type Envelope<T, M = Record<string, unknown>> = {
     error?: { message: string; fields?: Record<string, string[]> };
 };
 
+export class ApiError extends Error {
+    constructor(public readonly status: number, message: string) {
+        super(message);
+        this.name = 'ApiError';
+    }
+}
+
 let csrf = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? '';
 
 export async function api<T, M = Record<string, unknown>>(path: string, method = 'GET', data?: object): Promise<Envelope<T, M>> {
@@ -17,9 +24,9 @@ export async function api<T, M = Record<string, unknown>>(path: string, method =
     if (payload.meta?.csrf_token) csrf = payload.meta.csrf_token;
     if (response.status === 401 && path === '/me') return { data: null };
     if (!response.ok) {
-        if (response.status === 419) throw new Error('Sesi kedaluwarsa. Muat ulang halaman.');
+        if (response.status === 419) throw new ApiError(response.status, 'Sesi kedaluwarsa. Muat ulang halaman.');
         const fields = Object.values(payload.error?.fields ?? {}).flat();
-        throw new Error(fields[0] ?? payload.error?.message ?? 'Permintaan gagal.');
+        throw new ApiError(response.status, fields[0] ?? payload.error?.message ?? 'Permintaan gagal.');
     }
     return payload;
 }

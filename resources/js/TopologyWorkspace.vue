@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { request } from './api';
+import { ApiError, request } from './api';
 import OpticalWorkspace from './OpticalWorkspace.vue';
 import TopologyMap from './TopologyMap.vue';
 import TopologyEvidence from './TopologyEvidence.vue';
+import TopologyTelemetry from './TopologyTelemetry.vue';
 import {
     displayTopologyTime, emptyTopology, enclosureLabels, nodeLabels, nodePorts, point, topologyPayload,
     type Page, type TopologyDetail, type TopologyDraft, type TopologySummary, type TopologyNode,
-    type TopologyRevision, type ServiceCandidate, type OpticalTopologySeed,
+    type TopologyRevision, type ServiceCandidate, type OpticalTopologySeed, type TelemetrySource, type TopologyOpenRequest,
 } from './topology';
 
-type Section = 'enclosures' | 'nodes' | 'links' | 'assignments' | 'optical' | 'history' | 'evidence';
-const props = defineProps<{ organization: { id: number; permissions: string[] }; disabled: boolean }>();
+type Section = 'enclosures' | 'nodes' | 'links' | 'assignments' | 'optical' | 'history' | 'evidence' | 'telemetry';
+const props = withDefaults(defineProps<{ organization: { id: number; permissions: string[] }; disabled: boolean; openRequest?: TopologyOpenRequest | null }>(), { openRequest: null });
+const emit = defineEmits<{ 'open-handled': [] }>();
 const canRead = computed(() => ['network.read', 'subscriptions.read'].every(permission => props.organization.permissions.includes(permission)));
 const canManage = computed(() => canRead.value && props.organization.permissions.includes('network.manage'));
 const canAudit = computed(() => canRead.value && props.organization.permissions.includes('audit.read'));
@@ -31,6 +33,8 @@ const detailLoading = ref(false);
 const saving = ref(false);
 const evidenceBusy = ref(false);
 const evidenceVisited = ref(false); const opticalVisited = ref(false);
+const telemetryVisited = ref(false); const telemetrySource = ref<TelemetrySource>('radius');
+const telemetryComponentId = ref<string | null>(null);
 const evidenceEditor = ref<{ hasDraftChanges: () => boolean } | null>(null);
 const opticalEditor = ref<{ hasDraftChanges: () => boolean } | null>(null);
 const error = ref(''); const notice = ref('');
@@ -53,6 +57,9 @@ let nextId = 1; let disposed = false;
 const busy = computed(() => props.disabled || detailLoading.value || saving.value || evidenceBusy.value);
 const opened = computed(() => creating.value || detail.value !== null);
 const dirty = computed(() => opened.value && JSON.stringify(draft.value) !== original.value);
+const mapComponentId = computed(() => activeSection.value === 'telemetry' && !dirty.value ? telemetryComponentId.value ?? nodeId.value : nodeId.value);
+const mapEnclosureId = computed(() => activeSection.value === 'telemetry' && !dirty.value
+    ? detail.value?.document.nodes.find(row => row.id === mapComponentId.value)?.enclosure_id ?? enclosureId.value : enclosureId.value);
 const editable = computed(() => canManage.value && (creating.value || detail.value?.state === 'active'));
 const disabledEditor = computed(() => busy.value || !editable.value);
 const enclosures = computed(() => draft.value.enclosures);
@@ -78,6 +85,7 @@ const sections = computed(() => [
     { id: 'assignments', label: 'Layanan', count: draft.value.assignments.length },
     ...(detail.value ? [{ id: 'optical', label: 'Simulasi optik', count: null }] : []),
     ...(detail.value && canObserve.value ? [{ id: 'evidence', label: 'Bukti & indikasi', count: null }] : []),
+    ...(detail.value && canObserve.value ? [{ id: 'telemetry', label: 'Telemetri', count: null }] : []),
     ...(detail.value && canAudit.value ? [{ id: 'history', label: 'Riwayat', count: null }] : []),
 ] as { id: Section; label: string; count: number | null }[]);
 
@@ -98,11 +106,12 @@ function resetDetail(): void {
     candidateError.value = ''; candidateLoading.value = false; candidateNames.value = {}; assignmentTerminal.value = '';
     history.value = null; historyPreview.value = null; historyError.value = ''; historyLoading.value = false;
     detailLoading.value = false; saving.value = false; evidenceBusy.value = false; nextId = 1;
-    evidenceVisited.value = false; opticalVisited.value = false;
+    evidenceVisited.value = false; opticalVisited.value = false; telemetryVisited.value = false; telemetryComponentId.value = null;
 }
 function reset(): void {
     epoch++; listVersion++; resetDetail(); list.value = null; listLoading.value = false; listError.value = '';
     listState.value = 'active';
+    telemetrySource.value = 'radius';
     if (canRead.value) void loadList();
 }
 watch(() => props.organization.id + ':' + [...props.organization.permissions].sort().join(','), reset, { immediate: true });
@@ -131,13 +140,14 @@ function adopt(result: TopologyDetail): void {
     nodeId.value = draft.value.nodes.some(row => row.id === nodeId.value) ? nodeId.value : draft.value.root;
     linkId.value = draft.value.links.some(row => row.id === linkId.value) ? linkId.value : draft.value.links[0]?.id ?? null;
     if (changed || !sections.value.some(section => section.id === activeSection.value)) activeSection.value = 'enclosures';
-    if (changed) { evidenceVisited.value = false; opticalVisited.value = false; }
+    if (changed) { evidenceVisited.value = false; opticalVisited.value = false; telemetryVisited.value = false; }
+    if (changed || !result.document.nodes.some(row => row.id === telemetryComponentId.value)) telemetryComponentId.value = null;
     candidateVersion++; candidateLoading.value = false; candidates.value = null; candidateId.value = '';
     if (changed) { candidateQuery.value = ''; activeCandidateQuery.value = ''; assignmentTerminal.value = ''; }
     if (activeSection.value === 'history') void loadHistory();
     if (activeSection.value === 'assignments' && editable.value) void loadCandidates();
 }
-async function loadDetail(id: string, confirm = true): Promise<void> {
+async function loadDetail(id: string, confirm = true, focus: TopologyOpenRequest | null = null): Promise<void> {
     if (busy.value || !canRead.value || (confirm && !mayDiscard())) return;
     const active = context(); const version = ++detailVersion;
     detailLoading.value = true; error.value = ''; notice.value = '';
@@ -145,8 +155,27 @@ async function loadDetail(id: string, confirm = true): Promise<void> {
         const result = await request<TopologyDetail>(base.value + '/' + encodeURIComponent(id));
         if (!current(active) || version !== detailVersion) return;
         if (!result) throw new Error('Topologi tidak tersedia.');
+        if (focus) {
+            if (!canObserve.value) throw new ApiError(403, 'Akses telemetri topologi tidak tersedia.');
+            if (result.state !== 'active' || result.version !== focus.version
+                || !result.document.assignments.some(row => row.terminal === focus.component_id && row.subscription_id === focus.subscription_id)
+                || !result.document.nodes.some(row => row.id === focus.component_id && row.enclosure_id === focus.enclosure_id)) {
+                throw new ApiError(409, 'Pemetaan atau versi topologi berubah. Kembali ke NOC dan muat ulang pemetaan layanan.');
+            }
+        }
         adopt(result);
-    } catch (failure) { if (current(active) && version === detailVersion) error.value = message(failure); }
+        if (focus) {
+            nodeId.value = focus.component_id; enclosureId.value = focus.enclosure_id;
+            telemetryComponentId.value = focus.component_id;
+            telemetrySource.value = focus.source; telemetryVisited.value = true; activeSection.value = 'telemetry';
+        }
+    } catch (failure) {
+        if (current(active) && version === detailVersion) {
+            if (focus) resetDetail();
+            error.value = focus && failure instanceof ApiError && failure.status === 404
+                ? 'Topologi tidak lagi tersedia. Kembali ke NOC dan muat ulang pemetaan layanan.' : message(failure);
+        }
+    }
     finally { if (current(active) && version === detailVersion) detailLoading.value = false; }
 }
 function chooseTopology(event: Event): void {
@@ -205,6 +234,7 @@ function chooseSection(section: Section): void {
     activeSection.value = section;
     if (section === 'evidence') evidenceVisited.value = true;
     if (section === 'optical') opticalVisited.value = true;
+    if (section === 'telemetry') telemetryVisited.value = true;
     if (section === 'assignments' && editable.value && !candidates.value) void loadCandidates();
     if (section === 'history' && !history.value) void loadHistory();
 }
@@ -223,6 +253,10 @@ function selectConnection(value: string): void {
 function selectEvidenceComponent(value: string): void {
     nodeId.value = value;
     enclosureId.value = detail.value?.document.nodes.find(node => node.id === value)?.enclosure_id ?? enclosureId.value;
+}
+function selectTelemetryComponent(value: string): void {
+    if (busy.value || dirty.value || !detail.value?.document.nodes.some(row => row.id === value)) return;
+    telemetryComponentId.value = value;
 }
 function addEnclosure(): void {
     if (disabledEditor.value || enclosures.value.length >= 128) return;
@@ -362,6 +396,13 @@ async function loadHistory(page = 1): Promise<void> {
     } catch (failure) { if (current(active) && version === historyVersion) { history.value = null; historyError.value = message(failure); } }
     finally { if (current(active) && version === historyVersion) historyLoading.value = false; }
 }
+watch(() => [props.openRequest, busy.value, canObserve.value] as const, ([openRequest, isBusy, allowed]) => {
+    if (!openRequest) return;
+    if (openRequest.organization_id !== props.organization.id) { emit('open-handled'); return; }
+    if (isBusy || !allowed) return;
+    emit('open-handled');
+    void loadDetail(openRequest.topology_id, true, openRequest);
+}, { immediate: true });
 </script>
 
 <template>
@@ -381,7 +422,7 @@ async function loadHistory(page = 1): Promise<void> {
                 <p class="gis-note">Satu topologi mencatat satu pohon PON. Penyimpanan memperbarui dokumentasi jaringan; konfigurasi perangkat dikelola terpisah.</p>
                 <dl v-if="detail" class="gis-metrics"><div><dt>Output tercatat</dt><dd>{{ detail.capacity.total_outputs }}</dd></div><div><dt>Terhubung / kosong</dt><dd>{{ detail.capacity.occupied_outputs }} / {{ detail.capacity.free_outputs }}</dd></div><div><dt>Layanan dipetakan</dt><dd>{{ detail.capacity.mapped_services }}</dd></div><div><dt>Layanan berstatus aktif</dt><dd>{{ detail.capacity.active_services }}</dd></div></dl>
                 <p v-if="detail" class="gis-note">Kapasitas mengikuti versi tersimpan. Status layanan aktif adalah status administrasi, bukan pengamatan online.</p>
-                <TopologyMap :document="draft" :selected="enclosureId" :selected-component="nodeId" :disabled="busy" :preview="dirty || creating" @select="selectEnclosure" @component="selectConnection" />
+                <TopologyMap :document="draft" :selected="mapEnclosureId" :selected-component="mapComponentId" :disabled="busy" :preview="dirty || creating" @select="selectEnclosure" @component="selectConnection" />
                 <nav class="gis-tabs" aria-label="Bagian topologi"><button v-for="section in sections" :key="section.id" type="button" class="secondary-button" :aria-pressed="activeSection === section.id" :disabled="busy" @click="chooseSection(section.id)">{{ section.label }}<span v-if="section.count !== null"> · {{ section.count }}</span></button></nav>
 
                 <section v-if="activeSection === 'enclosures'" class="gis-panel" aria-labelledby="gis-locations-heading">
@@ -427,6 +468,8 @@ async function loadHistory(page = 1): Promise<void> {
                 <section v-if="opticalSeed && opticalVisited" v-show="activeSection === 'optical'" class="gis-panel"><p v-if="dirty" class="gis-warning">Simulasi memakai versi {{ detail?.version }} yang tersimpan. Simpan perubahan topologi untuk mengimpor versi baru.</p><OpticalWorkspace ref="opticalEditor" :organization="organization" :disabled="busy" :topology-seed="opticalSeed" /></section>
 
                 <section v-if="canObserve && detail && evidenceVisited" v-show="activeSection === 'evidence'" class="gis-panel"><TopologyEvidence ref="evidenceEditor" :organization="organization" :detail="detail" :disabled="props.disabled || detailLoading || saving" :draft-dirty="dirty" :selected-component="nodeId" @select="selectEvidenceComponent" @busy="evidenceBusy = $event" /></section>
+
+                <section v-if="canObserve && detail && telemetryVisited" v-show="activeSection === 'telemetry'" class="gis-panel"><TopologyTelemetry v-model:source="telemetrySource" :organization="organization" :detail="detail" :active="activeSection === 'telemetry'" :disabled="busy" :draft-dirty="dirty" :selected-component="telemetryComponentId ?? nodeId" @select="selectTelemetryComponent" /></section>
 
                 <div v-if="editable" class="gis-save"><p v-if="unconnected.length" class="gis-warning">{{ unconnected.length }} komponen belum terhubung: {{ unconnected.map(row => row.label).join(', ') }}.</p><label>Alasan perubahan<textarea v-model="reason" maxlength="500" rows="2" :disabled="busy" placeholder="Jelaskan penambahan, koreksi jalur, atau perubahan pemetaan" aria-label="Alasan perubahan topologi"></textarea></label><div class="gis-actions"><button type="button" :disabled="busy || (!creating && !dirty) || !reason.trim()" @click="save">{{ saving ? 'Menyimpan…' : creating ? 'Simpan topologi baru' : 'Simpan perubahan topologi' }}</button><button v-if="detail" type="button" class="secondary-button" :disabled="busy || dirty || !!detail.document.assignments.length || !reason.trim()" @click="archive">Arsipkan topologi</button></div><p v-if="detail?.document.assignments.length" class="gis-note">Arsip tersedia setelah seluruh pemetaan layanan dilepas dan perubahan disimpan.</p></div>
             </template>

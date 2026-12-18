@@ -135,6 +135,180 @@ PHP;
         });
     }
 
+    public function test_topology_batch_accepts_more_than_the_legacy_envelope_and_matches_rows_by_ref(): void
+    {
+        $request = $this->topologyRequest(64);
+        foreach ($request['bindings'] as $index => &$binding) {
+            if ($index % 2 === 1) {
+                $binding['nas_id'] = '00000000-0000-4000-8000-000000000816';
+            }
+        }
+        unset($binding);
+        $expected = $this->topologyReply($request);
+        $expected['items'] = array_reverse($expected['items']);
+        $expected['polls'] = array_reverse($expected['polls']);
+        foreach (['evidence_limit_exceeded', 'conflicting_session_evidence'] as $index => $reason) {
+            $expected['items'][$index] = ['ref' => $expected['items'][$index]['ref'], 'signal' => 'unknown',
+                'quality' => $index === 0 ? 'unknown' : 'conflict', 'reason' => $reason, 'freshness' => 'invalid',
+                'observed_at' => null, 'received_at' => null, 'evidence_id' => null, 'terminate_cause' => null];
+        }
+        // Go formats whole-second UTC instants without a fractional suffix.
+        $expected['as_of'] = '2026-12-18T00:02:00Z';
+        $body = <<<'PHP'
+$raw = stream_get_contents(STDIN);
+$input = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
+if ($argc !== 1 || strlen($raw) <= 8192 || $input['operation'] !== 'topology' || count($input['bindings']) !== 64) {
+    exit(9);
+}
+PHP;
+        $this->withBridge($body."\n".$this->responseFixture($expected), function () use ($request, $expected): void {
+            $this->assertSame($expected, (new NocClient)->query($request));
+        });
+    }
+
+    public function test_topology_batch_requires_exact_complete_binding_and_nas_sets(): void
+    {
+        $request = $this->topologyRequest();
+        foreach (['missing_item', 'extra_item', 'duplicate_item', 'foreign_ref', 'object_items',
+            'missing_poll', 'duplicate_poll', 'foreign_nas', 'object_polls'] as $change) {
+            $data = $this->topologyReply($request);
+            switch ($change) {
+                case 'missing_item':
+                    array_pop($data['items']);
+                    break;
+                case 'extra_item':
+                    $extra = $data['items'][0];
+                    $extra['ref'] = '00000000-0000-4000-8000-000000999999';
+                    $data['items'][] = $extra;
+                    break;
+                case 'duplicate_item':
+                    $data['items'][1] = $data['items'][0];
+                    break;
+                case 'foreign_ref':
+                    $data['items'][0]['ref'] = '00000000-0000-4000-8000-000000999999';
+                    break;
+                case 'object_items':
+                    $data['items'] = ['private' => $data['items'][0]];
+                    break;
+                case 'missing_poll':
+                    $data['polls'] = [];
+                    break;
+                case 'duplicate_poll':
+                    $data['polls'][] = $data['polls'][0];
+                    break;
+                case 'foreign_nas':
+                    $data['polls'][0]['nas_id'] = '00000000-0000-4000-8000-000000999999';
+                    break;
+                case 'object_polls':
+                    $data['polls'] = ['private' => $data['polls'][0]];
+                    break;
+            }
+            $this->withBridge($this->responseFixture($data), fn () => $this->assertRequestUnavailable($request, $change));
+        }
+    }
+
+    public function test_topology_batch_rejects_unknown_fields_enums_and_invalid_evidence_timestamps(): void
+    {
+        $request = $this->topologyRequest();
+        $changes = [
+            ['as_of', '2026-12-18T00:02:01.000000Z'],
+            ['source', 'radius'],
+            ['items.0.username', 'synthetic-private-username'],
+            ['items.0.signal', 'offline'],
+            ['items.0.quality', 'verified_fault'],
+            ['items.0.reason', 'raw-private-vendor-reason'],
+            ['items.0.freshness', 'live'],
+            ['items.0.evidence_id', 'raw-private-record'],
+            ['items.0.observed_at', '2026-02-30T00:00:00Z'],
+            ['items.0.observed_at', '2026-12-18T00:02:00.000001Z'],
+            ['items.0.received_at', '2026-12-18T00:02:00.000001Z'],
+            ['items.0.received_at', '2026-12-18T00:01:29.999999Z'],
+            ['items.0.terminate_cause', 'unvalidated-private-cause'],
+            ['polls.0.username', 'synthetic-private-username'],
+            ['polls.0.state', 'offline'],
+            ['polls.0.reason', 'raw-private-error'],
+            ['polls.0.reported_rows', -1],
+            ['polls.0.reported_rows', 10001],
+            ['polls.0.observed_at', '2026-12-18T00:02:00.000001Z'],
+        ];
+        foreach ($changes as [$path, $value]) {
+            $data = $this->topologyReply($request);
+            data_set($data, $path, $value);
+            $this->withBridge($this->responseFixture($data), fn () => $this->assertRequestUnavailable($request, $path));
+        }
+        foreach (['as_of', 'polls', 'items'] as $missing) {
+            $data = $this->topologyReply($request);
+            unset($data[$missing]);
+            $this->withBridge($this->responseFixture($data), fn () => $this->assertRequestUnavailable($request, 'missing '.$missing));
+        }
+    }
+
+    public function test_topology_batch_cannot_promote_routeros_to_a_reported_session_end(): void
+    {
+        $request = $this->topologyRequest();
+        $request['source'] = 'routeros';
+        $data = $this->topologyReply($request);
+        $data['items'][0]['signal'] = $data['items'][0]['reason'] = 'session_end_reported';
+        $data['items'][0]['quality'] = 'reported';
+        $data['items'][0]['terminate_cause'] = 'lost-carrier';
+        $this->withBridge($this->responseFixture($data), fn () => $this->assertRequestUnavailable($request));
+    }
+
+    public function test_topology_and_legacy_process_input_limits_remain_bounded(): void
+    {
+        $tooMany = $this->topologyRequest(257);
+        $this->withBridge($this->responseFixture($this->topologyReply($tooMany)), fn () => $this->assertRequestUnavailable($tooMany));
+        $tooLarge = $this->topologyRequest(256);
+        foreach ($tooLarge['bindings'] as &$binding) {
+            $binding['username'] = str_repeat('x', 512);
+        }
+        unset($binding);
+        $this->assertGreaterThan(128 * 1024, strlen(json_encode($tooLarge, JSON_THROW_ON_ERROR)));
+        $this->withBridge($this->responseFixture($this->topologyReply($tooLarge)), fn () => $this->assertRequestUnavailable($tooLarge));
+        $legacy = [...$this->request('traffic'), 'username' => str_repeat('x', 9000)];
+        $this->withBridge($this->responseFixture(['buckets' => [], 'interval_seconds' => 300]), fn () => $this->assertRequestUnavailable($legacy));
+    }
+
+    private function topologyRequest(int $count = 2): array
+    {
+        $bindings = [];
+        for ($i = 1; $i <= $count; $i++) {
+            $bindings[] = ['ref' => sprintf('00000000-0000-4000-8000-%012d', 900 + $i),
+                'nas_id' => '00000000-0000-4000-8000-000000000815', 'username' => 'synthetic-topology-service-'.$i,
+                'ownership_start' => '2026-12-18T00:00:00.000000Z', 'evidence_start' => '2026-12-18T00:00:20.000000Z'];
+        }
+
+        return ['operation' => 'topology', 'organization_id' => 815, 'source' => 'radius',
+            'as_of' => '2026-12-18T00:02:00.000000Z', 'bindings' => $bindings];
+    }
+
+    private function topologyReply(array $request): array
+    {
+        $polls = [];
+        foreach (array_count_values(array_column($request['bindings'], 'nas_id')) as $nas => $count) {
+            $polls[] = ['nas_id' => $nas, 'state' => 'complete', 'reason' => '',
+                'freshness' => 'fresh', 'observation_status' => 'observed',
+                'observed_at' => '2026-12-18T00:01:59.000000Z', 'received_at' => '2026-12-18T00:01:59.000000Z', 'reported_rows' => $count];
+        }
+
+        return ['as_of' => $request['as_of'], 'polls' => $polls, 'items' => array_map(fn (array $binding): array => [
+            'ref' => $binding['ref'], 'signal' => 'session_observed', 'quality' => 'observed', 'reason' => 'session_observed', 'freshness' => 'fresh',
+            'observed_at' => '2026-12-18T00:01:30.000000Z', 'received_at' => '2026-12-18T00:01:31.000000Z',
+            'evidence_id' => hash('sha256', $binding['ref']), 'terminate_cause' => null,
+        ], $request['bindings'])];
+    }
+
+    private function assertRequestUnavailable(array $request, string $case = ''): void
+    {
+        try {
+            (new NocClient)->query($request);
+            $this->fail('Malformed or failed batch must not return data: '.$case);
+        } catch (RuntimeException $exception) {
+            $this->assertSame('NOC query unavailable.', $exception->getMessage(), $case);
+            $this->assertNull($exception->getPrevious());
+        }
+    }
+
     private function assertUnavailable(string $operation = 'health'): void
     {
         try {
