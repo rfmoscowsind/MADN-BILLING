@@ -1,8 +1,30 @@
 # Cumulative completion-run QA — 20 December 2026
 
-> Historical pre-V2 evidence for `aefd3899c1df8b0069f15b5012b0b6f8d82f784e` and its implementation snapshots. These results do not verify the later V2 candidate. See [the V2 acceptance ledger](FULL-COMPLETION-V2.md) and [the V2 QA checkpoint](QA-V2-CHECKPOINT.md) for current status.
+> The V2 section below records the completed staging release. The explicitly historical report that follows remains attached to `aefd3899c1df8b0069f15b5012b0b6f8d82f784e` and its implementation snapshots. See [the V2 acceptance ledger](FULL-COMPLETION-V2.md) and [release record](RELEASE-CANDIDATE-V2.md) for the current scope and remaining live gates.
 
-This report records implementation and isolated synthetic verification for the cumulative M0–M3.1 run. All eight milestones remain **PARTIAL against their complete PRD scope**. The implemented slices below are concrete working behavior; passing their tests does not establish every product requirement, live integration, or production readiness.
+## V2 as-built verification
+
+The deployed **application/artifact SHA is `a57079abf6bb7f2ac59d050a3a987eb74aa49f8a`**. This documentation-only update does not rebuild, redeploy, change application source or repeat broad QA. A later documentation HEAD must not be reported as the installed application SHA.
+
+| Final gate | Observed result |
+| --- | --- |
+| Isolated application and contract | 477 tests / 11,341 assertions; four concurrency suites; 4,853 strict response validations, 172 operations and all 52 V2 success cases. Isolated browser 54 cases and Go race 32 cases passed; locked dependency audits were clean. |
+| Unchanged representative telemetry workload | 181 polls × 5,000 synthetic sessions, 905,000 samples and 181 committed replay checks. Zero missing polls/samples, zero final spool files/bytes; ingest p95 527.520 ms. One cycle overrun and one delayed poll were recorded. Current collector actual database stop/start recovery also passed. |
+| Actual core upgrade | Fresh backup actually restored before migration; 25 → 42 migrations, 53 → 72 tables, 19 new empty tables. Original values/history, owner/users/RBAC, grants and expected sequence state were preserved. Clone upgrade and old-schema restore/rollback rehearsal passed. |
+| Actual AAA upgrade | Fresh backup actually restored before additive 10 → 12 table upgrade. Original schema/data/ACLs and sequence state preserved; new tables empty. Authentication daemon remained inactive. |
+| Actual staging browser | Eight cases passed through the existing owner's real sign-in: pinned HTTPS and exact build assets, secure session/CSRF, six desktop and mobile navigation sections, dark mode, logout and revoked-session rejection. 51 API responses; no page/server/asset errors or business writes. Actual empty states were retained. |
+| Enabled FPM NOC read path | Active global configuration, no per-request overrides; packaged reader used verified TLS and returned missing/unknown state in 34.507 ms. No observation or customer data was fabricated. |
+| Public callback routing | Activation 19 checks, actual rollback 5 checks plus old-path GET 404, reapply 19 checks passed. POST and exactly 16,384-byte POST returned expected disabled-provider 503; GET 405; 16,385-byte POST 413. No Set-Cookie, no-store, and unchanged public root/noncallback API status and body hashes. |
+
+The telemetry workload retained its 301-second context, 10-second drain bound and six-minute Go test timeout, with `fsync`, `synchronous_commit`, `full_page_writes` and JIT enabled. Source, workload and assertions were unchanged. The finite synthetic result does not establish a production subscriber capacity, multi-device fan-out limit or long-running service-level objective.
+
+Earlier failed load trials remain evidence: storage/resource contention exceeded the original bound; a subsequent isolated run reached its quality phase but found a missing JIT library. Correcting the owned runtime dependency and resource placement allowed the same complete workload to pass. Success is not attributed to the WAL-buffer adjustment alone. The first staging-browser attempt used an incorrect same-origin CSRF expectation; the installed Laravel 13 [origin verification and token fallback](https://laravel.com/php/docs/13.x/csrf#origin-verification) justified correcting only the private helper, retaining the required 419 fallback check and preserving the failed result. An auxiliary callback rollback probe also failed an unclassified status assumption; its log was retained, and a subsequent bounded verified-TLS GET established the old 404 response. No failure was silently converted into a pass.
+
+**Open live/production gates:** rotated sandbox credentials and actual provider transactions/callback reconciliation; independent CHR approval and actual PPPoE/RADIUS/IPoE/IPv6 device acceptance; reviewed production mappings, pilot selection and final cutover approval. The callback is deployed with TriPay disabled, so 503 is expected readiness behavior, not a provider transaction success. Private administration and internal services remain private. Detailed receipts, inventories and failed-run artifacts remain outside this repository.
+
+## Historical pre-V2 report
+
+The remainder records implementation and isolated synthetic verification at the earlier cumulative M0–M3.1 checkpoint. At that time, all eight milestones were **PARTIAL against their complete PRD scope**. Those historical limitations are not a replacement for the current V2 ledger above. Passing the earlier slices did not establish every product requirement, live integration or production readiness.
 
 | Publication context | Value |
 | --- | --- |
@@ -257,8 +279,8 @@ psql "$QA_TELEMETRY_RESTORE_DSN" -v ON_ERROR_STOP=1 -c 'SELECT timescaledb_post_
 
 A successful restore command alone is insufficient: compare the expected table fingerprints and money totals, pinned anchor/provenance, AAA disabled state, telemetry schema version/tables/views/counts/hypertable/chunk, applicable owners/object ACLs and the separately copied database grants. Verify Timescale's restoring flag is off after the post-restore hook. Preserve the prior environment until those checks complete. No RPO/RTO, offsite/PITR or live migration acceptance is inferred from this rehearsal.
 
-## Live and production gates retained
+## Historical live and production boundary
 
-No new real-provider, live-device, real-funds or real-customer acceptance is claimed. TriPay sandbox configuration and provider behavior, authorized CHR/hardware access, supported queue/access adapters, actual AAA isolation/failover, retained-data migration plans and production operating policies remain separately controlled. The benchmark and restore work narrow specific synthetic evidence gaps; they do not close the complete capacity, backup/HA or cutover gates.
+The pre-V2 report did not claim real-provider, live-device, real-funds or real-customer acceptance. Its short benchmark and restore work narrowed specific synthetic evidence gaps without closing capacity, backup/HA or cutover gates. The current V2 section records later implementation, finite-load, migration and staging results while retaining the outstanding provider/device and production approvals explicitly.
 
-The verified development slices can be reviewed independently of those gates. Final publication must identify the actual remote commit, preserve the cumulative branch and associate the completed backend, contract and M3 browser results with that exact candidate.
+Both evidence streams remain attached to their own source snapshots on the cumulative branch. The deployed V2 application SHA is fixed above; a documentation-only publication does not change it.

@@ -1,8 +1,20 @@
 # V2 release candidate, migration rehearsal and pilot
 
-This document prepares the authorized isolated staging release. The final candidate SHA, artifact hashes and successful gate results belong in the private release manifest. An unfinished gate prevents promotion; it does not invalidate completed feature evidence or justify resetting the installation. Production cutover and real customer network/payment changes still require the owner's final approval.
+This document records the completed authorized staging release and the remaining live/production gates. The deployed **application and artifact are exactly `a57079abf6bb7f2ac59d050a3a987eb74aa49f8a`**. This later commit updates documentation only: no application change, rebuild, redeployment or broad QA rerun. Complete artifact hashes and receipts remain in the private release manifest. Production cutover and real customer network/payment changes still require the owner's final approval.
 
 Integration base: `a4a260bcc0094a911cbfd2ef1bf43e81384ae819`. The release commit and complete file hashes are recorded in the private artifact manifest and the development publication checkpoint. A concurrent development snapshot was preserved, and its useful changes were reconciled into the published schema and API. Earlier evidence remains attached to its recorded source; the final formatter-stable PHP snapshot separately passed 477 tests with 11,341 assertions and no failures or skips. Its fresh HTTP capture passed all 4,853 response validations, covered all 172 operations, and supplied successful responses for every one of the 52 V2 operations. Browser, collector load, restore and deployment results remain distinct gates below.
+
+## As-built staging release
+
+| Gate | Completed evidence |
+| --- | --- |
+| Artifact and deployment | All 6,431 packaged files verified before the application switch; private HTTPS health ready, exact built assets served and existing owner credentials retained. Old release and verified recovery artifacts preserved. |
+| Core and AAA | Actual core 25 → 42 migrations preserved the original 53 tables' values and owner/RBAC/grants; 72 tables include 19 new empty tables. Actual AAA 10 → 12 upgrade preserved old data/ACLs; authentication daemon inactive. Fresh backups were actually restored before upgrades; clone upgrade/rollback checks passed. |
+| Finite telemetry and recovery | Same 181 × 5,000 workload passed with 905,000 samples, 181 committed replays, zero missing rows and empty final spool; ingest p95 527.520 ms. Original deadlines and full durability retained. Actual collector database-outage recovery passed separately. |
+| Private runtime smoke | Eight real staging browser cases passed. Enabled global FPM NOC reader returned missing/unknown state in 34.507 ms with verified TLS, no configuration overrides and no fabricated observations. |
+| Callback-only ingress | Activation and reapply each passed 19 HTTP checks; actual scoped rollback passed five checks and restored the old callback-path 404. Existing public root and noncallback API remained unchanged. POST 503 is expected while TriPay is disabled pending rotated sandbox credentials. |
+
+These close the recorded staging gates; they do not close provider or CHR/PPPoE/RADIUS/IPoE/IPv6 live acceptance, production mapping review, or final pilot/cutover approval. External write integrations remain disabled. The finite synthetic workload is not a 5,000-production-subscriber capacity claim. Prior load, dependency, harness and auxiliary callback-probe failures remain preserved with their corrections in [the as-built QA record](QA-FULL-COMPLETION-20261220.md#v2-as-built-verification) and private evidence.
 
 ## Candidate boundaries
 
@@ -19,7 +31,9 @@ Track four distinct outcomes in the release manifest:
 
 Per-NAS capability flags, provider credentials and independent device approval remain explicit requirements. A disabled adapter can be packaged and deployed; its operations must continue to explain the missing capability and must not imply live verification.
 
-## Ordered staging gates
+## Ordered staging procedure
+
+The applicable gates below were executed for the application SHA recorded above. Retain this order for a future application candidate; this documentation-only update does not trigger another build or deployment.
 
 1. Freeze a source snapshot after all workstreams have stopped editing. Reconcile the shared tree with the remote branch, record changed files, and review migrations and secrets handling. Record every later fix as a new candidate; rerun the affected gate and then the final integration check.
 2. In isolated PostgreSQL, run the complete Laravel suite with private HTTP response capture. Run the real multiprocess session, billing, payment and network/migration concurrency suites. The new correction paths must preserve receipt caps, idempotency and immutable financial history under competition.
@@ -33,7 +47,7 @@ Per-NAS capability flags, provider credentials and independent device approval r
 
 ## V2 migration map
 
-The published integration base has 40 migration files. The observed older staging baseline has 25. The combined candidate adds forward migrations; filenames and hashes in the frozen manifest define the upgrade. Do not overlay the alternate development snapshot's migrations with conflicting sequence numbers or model names.
+The published integration base has 40 migration files; the deployed candidate has 42. Actual staging advanced from its 25-migration baseline to all 42 with preservation checks. Filenames and hashes in the frozen manifest define the upgrade. Do not overlay the alternate development snapshot's migrations with conflicting sequence numbers or model names.
 
 | Migration | Intended change and preservation requirement |
 | --- | --- |
@@ -85,7 +99,7 @@ Primary tool references: [Composer audit](https://getcomposer.org/doc/03-cli.md#
 
 A fresh owned lab builder prepared the production vendor from the unchanged Composer lock using the verified Composer 2.11.4 PHAR and PHP 8.4.28. Installation ran with development packages, scripts, plugins and network access disabled. Its 74 installed packages exactly matched the production lock selection; vendor content occupied 26,387,463 bytes. All 17 platform requirements and the framework/application autoload smoke check passed. License files and a separate license inventory were retained. The QA vendor's complete file/link fingerprint was unchanged.
 
-The private preparation manifest has SHA-256 `040c1f482d7b079957d9cf63a7d46634414ae4eb45fb2f281568ce4e6467789c`; the production vendor tree fingerprint is `8902fc1db3928b0e0c7ed443f94dd90c2750971e406f066b462c6296d61c1519`. This is dependency preparation evidence. Regenerate the optimized autoloader after copying the final frozen application source, record that final release manifest and verify the staging PHP platform before promotion. The preparation does not supply a final source commit, built release or deployment result.
+The private preparation manifest has SHA-256 `040c1f482d7b079957d9cf63a7d46634414ae4eb45fb2f281568ce4e6467789c`; the production vendor tree fingerprint is `8902fc1db3928b0e0c7ed443f94dd90c2750971e406f066b462c6296d61c1519`. That preparation evidence was subsequently bound to the final frozen application, optimized autoloader, assets and binaries in the verified release artifact. The artifact and actual staging platform checks completed before promotion. The as-built deployment above supplies the final source/deployment result; this earlier vendor-only fingerprint does not replace the complete artifact manifest.
 
 ## Final isolated application evidence
 
@@ -109,9 +123,9 @@ The customer-usage suite also exercised the actual Go/TimescaleDB bridge for hou
 
 The preserved development snapshot completed a focused 73-test/1,168-assertion gate and earlier frontend checks. A later 105-test run had one portal assertion failure; that fix passed a targeted 12-test/144-assertion rerun, and its frontend typecheck/build completed with 99 modules. These are historical evidence, not a complete regression result for the current integration base or final combined candidate.
 
-The staging safety work restored the actual core and AAA backups into separate owned clones and compared all table fingerprints (53 core and 10 AAA tables at that baseline). Keep those backups and cloned results. The final combined migrations still require their own in-place upgrade rehearsal and fresh candidate health checks. The previous staging installation remains the deployment baseline until a new deployment manifest proves otherwise.
+The earlier staging safety work restored actual core and AAA backups into separate owned clones and compared all table fingerprints (53 core and 10 AAA tables at that baseline). The final combined candidate subsequently passed clone upgrade/rollback, fresh actual restores, actual core/AAA upgrades, preservation checks and deployed health/browser verification. Keep those original backups, cloned results and the previous release; the active application is now the exact a57079a artifact recorded above.
 
-The finite 181-sample, 5,000-source telemetry workload has its own evidence stream. A previous attempt exceeded the recovery deadline; preserve that failure. Only the completed final run with its exact source/toolchain/workload hashes can close the load/recovery gate. Do not substitute a shorter workload or a normal unit-test pass.
+The finite 181-poll, 5,000-session telemetry workload has its own evidence stream. Earlier attempts exceeded the original deadline, and the first isolated comparison found a missing runtime JIT library during quality validation; those failures remain preserved. The final complete run passed after runtime/resource corrections with exact source/toolchain/workload hashes, unchanged assertions, deadlines and durability. It closes this bounded load/recovery gate, not production capacity or a long-running service-level objective.
 
 ## Legacy data rehearsal
 
@@ -129,11 +143,11 @@ The first canonical restore comparison exposed equivalent PostgreSQL literal-arr
 
 [LEGACY-REHEARSAL.md](LEGACY-REHEARSAL.md) contains the reusable procedure. Import and restore verification closes this lab gate; reviewed customer/commercial mappings, fresh ownership/binding and final production approval remain independent.
 
-## Callback readiness
+## Callback deployment and remaining provider gate
 
-Keep the dashboard, general API, databases and internal services private. The intended public entry is the exact HTTPS `POST /payment/tripay/callback` path. Confirm current domain/proxy ownership and outstanding legacy transactions before routing that path. Preserve unrelated routes unless a separately reviewed change explicitly replaces them.
+The exact HTTPS `POST /payment/tripay/callback` path is deployed after proxy-ownership and outstanding-transaction checks. Dashboard, general API, databases and internal services remain private; unrelated public routes retain their original responses. Verified upstream TLS, POST-only handling, the 16 KiB body bound, no-store and no Set-Cookie passed actual HTTP acceptance. Scoped routing rollback and reapply also passed; no shared proxy database was replaced wholesale.
 
-Use rotated sandbox credentials through the private secret mechanism. Never reuse exposed credentials merely because they belong to a sandbox. Validate the provider's actual sandbox creation/reconciliation/callback behavior, duplicate delivery, failure, mismatch and reversal handling without real money. Synthetic verification of the handler is recorded separately from provider verification. An unavailable safe secret must not stop independent development, but it leaves this live gate open.
+TriPay remains disabled and the endpoint returns the expected application 503 until rotated sandbox credentials are supplied through the private secret mechanism. Never reuse exposed credentials merely because they belong to a sandbox. Actual provider creation/reconciliation/callback behavior, duplicate delivery, failure, mismatch and reversal handling still require sandbox verification without real money. Handler QA and deployed HTTP controls are distinct from that open provider LIVE VERIFIED gate.
 
 ## Rollback rehearsal procedure
 
