@@ -1,16 +1,16 @@
 <?php
 
+use App\Http\Controllers\TriPayController;
+use App\Http\Middleware\NoStore;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
-use Illuminate\Support\Facades\Route;
-use App\Http\Controllers\TriPayController;
-use App\Http\Middleware\NoStore;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(

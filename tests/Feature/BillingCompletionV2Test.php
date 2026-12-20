@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Domain\Billing\RecurringBilling;
+use App\Domain\Billing\ServiceHolds;
 use App\Domain\Billing\SubscriptionChanges;
 use App\Domain\Identity\OrganizationAccess;
 use App\Models\User;
@@ -333,6 +334,8 @@ final class BillingCompletionV2Test extends TestCase
             'source' => 'manual', 'outage_minutes' => 180, 'kind' => $kind, 'value' => $value, 'starts_on' => '2027-01-15', 'reason' => 'Verified synthetic disruption',
             'expected_count' => 1, 'expected_target_hash' => hash('sha256', json_encode([$f['sub']], JSON_THROW_ON_ERROR)), 'impact_verified' => true, 'cap_to_cycle' => true];
         $first = $this->postJson($f['base'].'/billing/compensations', $body)->assertCreated()->json('data.id');
+        $this->getJson($f['base'].'/billing/compensations')->assertOk()->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.data.0.id', $first)->assertJsonPath('data.data.0.kind', $kind);
         $this->postJson($f['base'].'/billing/compensations', $body)->assertOk()->assertJsonPath('data.id', $first);
         $this->postJson($f['base'].'/billing/compensations', [...$body, 'request_id' => (string) Str::uuid()])->assertConflict();
         $this->assertEquals($before, DB::table('invoices')->where('id', $before->id)->first());
@@ -348,6 +351,7 @@ final class BillingCompletionV2Test extends TestCase
     public function test_automatic_compensation_requires_explicit_verified_policy_and_threshold(): void
     {
         $f = $this->fixture();
+        $this->getJson($f['base'].'/settings/compensation')->assertOk()->assertJsonPath('data', null);
         $body = ['scope' => 'subscriptions', 'subscription_ids' => [$f['sub']], 'request_id' => (string) Str::uuid(), 'incident_reference' => 'synthetic-auto',
             'evidence_reference' => 'synthetic-verified-event', 'source' => 'verified_automatic', 'outage_minutes' => 30, 'kind' => 'nominal', 'value' => 10000,
             'starts_on' => '2027-01-15', 'reason' => 'Verified event', 'expected_count' => 1,
@@ -357,6 +361,8 @@ final class BillingCompletionV2Test extends TestCase
             'detection_verified_reference' => null, 'expected_version' => 0])->assertUnprocessable();
         $this->putJson($f['base'].'/settings/compensation', ['automatic_enabled' => true, 'minimum_minutes' => 60, 'kind' => 'nominal', 'value' => 10000,
             'detection_verified_reference' => 'lab-evidence', 'expected_version' => 0])->assertOk();
+        $this->getJson($f['base'].'/settings/compensation')->assertOk()->assertJsonPath('data.automatic_enabled', true)
+            ->assertJsonPath('data.minimum_minutes', 60)->assertJsonPath('data.value', 10000)->assertJsonPath('data.version', 1);
         $this->postJson($f['base'].'/billing/compensations', $body)->assertConflict();
         $this->postJson($f['base'].'/billing/compensations', [...$body, 'outage_minutes' => 60])->assertCreated();
     }
@@ -534,6 +540,317 @@ final class BillingCompletionV2Test extends TestCase
         $this->getJson($url)->assertOk()->assertJsonPath('data.collection.invoiced_idr', 200000)
             ->assertJsonPath('data.collection.settled_idr', 185000)->assertJsonPath('data.collection.outstanding_idr', 0)
             ->assertJsonPath('data.collection.rate_bps', 9250)->assertJsonPath('data.receipts.net_principal_idr', 185000);
+    }
+
+    public function test_pending_pay_first_change_blocks_old_future_invoice_until_cancelled(): void
+    {
+        $f = $this->fixture();
+        $this->settleCurrent($f);
+        $change = $this->change($f, $this->target($f, 300000));
+        $this->travelTo(CarbonImmutable::parse('2027-01-25 12:00:00', 'Asia/Jakarta'));
+        $this->assertSame(0, (new RecurringBilling)->run($f['org'])['issued']);
+        $this->assertFalse(DB::table('billing_cycles')->where('subscription_id', $f['sub'])->where('period_start', '2027-02-01')->exists());
+        $this->postJson($f['base'].'/subscriptions/'.$f['sub'].'/plan-changes/'.$change['id'].'/cancel', ['reason' => 'Customer retained original plan'])->assertOk();
+        $this->assertSame(1, (new RecurringBilling)->run($f['org'])['issued']);
+        $this->assertSame(200000, DB::table('invoices')->where('subscription_id', $f['sub'])->where('period_start', '2027-02-01')->value('amount_idr'));
+    }
+
+    #[DataProvider('advanceCycleDiscounts')]
+    public function test_upgrade_supplements_an_issued_future_cycle_without_rewriting_its_snapshot(int $discount): void
+    {
+        $f = $this->fixture();
+        $this->settleCurrent($f);
+        if ($discount > 0) {
+            $this->postJson($f['base'].'/subscriptions/'.$f['sub'].'/discounts', ['request_id' => (string) Str::uuid(), 'kind' => 'nominal', 'value' => $discount,
+                'starts_on' => '2027-02-01', 'cycle_limit' => 1, 'reason' => 'Synthetic future-cycle nominal grant'])->assertCreated();
+        }
+        $this->travelTo(CarbonImmutable::parse('2027-01-25 12:00:00', 'Asia/Jakarta'));
+        (new RecurringBilling)->run($f['org']);
+        $cycle = DB::table('billing_cycles')->where('subscription_id', $f['sub'])->where('period_start', '2027-02-01')->first();
+        $this->assertSame(200000 - $discount, $cycle->amount_idr);
+        $target = $this->target($f, 300000);
+        $quote = $this->postJson($f['base'].'/subscriptions/'.$f['sub'].'/plan-changes/preview', $target)->assertOk()
+            ->assertJsonPath('data.current_charge_idr', 22581)->assertJsonPath('data.future_charge_idr', 100000)
+            ->assertJsonPath('data.quoted_charge_idr', 122581)->assertJsonPath('data.future_cycles.0.cycle_id', $cycle->id)
+            ->assertJsonPath('data.future_cycles.0.invoice_id', $cycle->invoice_id)->json('data');
+        $change = $this->change($f, $target);
+        $this->pay($f, $change['invoice_id'], $quote['quoted_charge_idr']);
+        $this->verifyNetwork($f);
+        $this->assertEquals($cycle, DB::table('billing_cycles')->where('id', $cycle->id)->first());
+        $this->assertSame(122581, DB::table('subscription_plan_changes')->where('id', $change['id'])->value('actual_charge_idr'));
+        $this->assertSame(0, DB::table('billing_review_items')->where('organization_id', $f['org'])->count());
+        Http::assertNothingSent();
+    }
+
+    public static function advanceCycleDiscounts(): array
+    {
+        return [[0], [200000]];
+    }
+
+    public function test_already_paid_future_downgrade_requires_audited_refund_and_keeps_original_receipt(): void
+    {
+        $f = $this->fixture();
+        $this->settleCurrent($f);
+        $this->travelTo(CarbonImmutable::parse('2027-01-25 12:00:00', 'Asia/Jakarta'));
+        (new RecurringBilling)->run($f['org']);
+        $cycle = DB::table('billing_cycles')->where('subscription_id', $f['sub'])->where('period_start', '2027-02-01')->first();
+        $payment = $this->pay($f, $cycle->invoice_id, 200000);
+        $this->change($f, $this->target($f, 100000));
+        $this->travelTo(CarbonImmutable::parse('2027-02-01 12:00:00', 'Asia/Jakarta'));
+        SubscriptionChanges::processDue($f['org']);
+        $this->verifyNetwork($f);
+        $review = DB::table('billing_review_items')->where('invoice_id', $cycle->invoice_id)->whereNull('resolved_at')->value('id');
+        $this->assertNotNull($review);
+        $this->getJson($f['base'].'/billing/reviews/'.$review)->assertOk()->assertJsonPath('data.corrected_idr', 100000)
+            ->assertJsonPath('data.delta_idr', 100000)->assertJsonPath('data.kind', 'refund');
+        $resolve = ['expected_delta_idr' => 100000, 'note' => 'Verified refund of prepaid downgrade difference',
+            'reference' => 'synthetic-downgrade-refund', 'returned_on' => '2027-02-01', 'confirmed' => true];
+        $this->postJson($f['base'].'/billing/reviews/'.$review.'/resolve', $resolve)->assertCreated();
+        $this->postJson($f['base'].'/billing/reviews/'.$review.'/resolve', $resolve)->assertOk();
+        $this->assertSame(100000, DB::table('invoices')->where('id', $cycle->invoice_id)->value('net_idr'));
+        $this->assertSame(200000, DB::table('payments')->where('id', $payment)->value('amount_idr'));
+        $this->assertSame(200000, DB::table('payment_allocations')->where('payment_id', $payment)->value('amount_idr'));
+        $this->assertEquals($cycle, DB::table('billing_cycles')->where('id', $cycle->id)->first());
+    }
+
+    public function test_delayed_delivery_refund_uses_one_authoritative_review_and_replay(): void
+    {
+        $f = $this->fixture();
+        $this->settleCurrent($f);
+        $change = $this->change($f, $this->target($f, 300000));
+        $payment = $this->pay($f, $change['invoice_id'], 54839);
+        $this->travelTo(CarbonImmutable::parse('2027-01-16 12:00:00', 'Asia/Jakarta'));
+        $this->verifyNetwork($f);
+        $review = DB::table('billing_review_items')->where('invoice_id', $change['invoice_id'])->whereNull('resolved_at')->value('id');
+        $this->getJson($f['base'].'/billing/reviews/'.$review)->assertOk()->assertJsonPath('data.delta_idr', 3226)
+            ->assertJsonPath('data.calculation.plan_change_id', $change['id'])->assertJsonPath('data.calculation.total_idr', 51613);
+        $this->postJson($f['base'].'/payments/'.$payment.'/corrections', $this->correctionBody($change['invoice_id'],
+            ['kind' => 'refund', 'recovery_due_on' => null, 'items' => [['invoice_id' => $change['invoice_id'], 'amount_idr' => 3226]], 'occurred_on' => '2027-01-16']))->assertConflict();
+        $body = ['expected_delta_idr' => 3226, 'note' => 'Actual external refund of undelivered upgrade day',
+            'reference' => 'synthetic-upgrade-refund', 'returned_on' => '2027-01-16', 'confirmed' => true];
+        $this->postJson($f['base'].'/billing/reviews/'.$review.'/resolve', $body)->assertCreated();
+        $this->postJson($f['base'].'/billing/reviews/'.$review.'/resolve', $body)->assertOk();
+        $this->getJson($f['base'].'/subscriptions/'.$f['sub'].'/plan-changes')->assertOk()->assertJsonPath('data.data.0.refund_outstanding_idr', 0);
+        $this->assertSame(1, DB::table('invoice_adjustments')->where('invoice_id', $change['invoice_id'])->count());
+        $this->assertSame(54839, DB::table('payment_allocations')->where('payment_id', $payment)->value('amount_idr'));
+        Http::assertNothingSent();
+    }
+
+    public function test_deferred_upgrade_obeys_grace_and_payment_releases_only_financial_hold(): void
+    {
+        $f = $this->fixture();
+        $this->settleCurrent($f);
+        $change = $this->change($f, [...$this->target($f, 300000), 'mode' => 'next_bill']);
+        $this->verifyNetwork($f);
+        $deferred = DB::table('subscription_plan_changes')->where('id', $change['id'])->value('invoice_id');
+        $this->travelTo(CarbonImmutable::parse('2027-01-25 12:00:00', 'Asia/Jakarta'));
+        (new RecurringBilling)->run($f['org']);
+        $future = DB::table('invoices')->where('subscription_id', $f['sub'])->where('period_start', '2027-02-01')->first();
+        $this->pay($f, $future->id, 300000);
+        $this->travelTo(CarbonImmutable::parse('2027-02-04 12:00:00', 'Asia/Jakarta'));
+        $this->assertSame(0, (new RecurringBilling)->run($f['org'])['holds_requested']);
+        $this->getJson($f['base'].'/finance/cohorts/grace')->assertOk()->assertJsonPath('data.data.0.id', $deferred);
+        $this->travelTo(CarbonImmutable::parse('2027-02-05 12:00:00', 'Asia/Jakarta'));
+        $this->assertSame(1, (new RecurringBilling)->run($f['org'])['holds_requested']);
+        $this->assertSame($deferred, DB::table('financial_hold_debts')->where('organization_id', $f['org'])->value('invoice_id'));
+        $this->postJson($f['base'].'/subscriptions/'.$f['sub'].'/holds', ['kind' => 'security', 'reason' => 'Separate synthetic security hold'])->assertCreated();
+        $this->pay($f, $deferred, 54839);
+        $this->assertSame(0, ServiceHolds::open($f['org'], $f['sub'])->where('kind', 'financial')->count());
+        $this->assertSame(1, ServiceHolds::open($f['org'], $f['sub'])->where('kind', 'security')->count());
+        $this->assertSame('restricted', DB::table('network_intents')->where('id', $f['intent'])->value('desired_state'));
+    }
+
+    public function test_unresolved_review_prevents_payment_until_immutable_correction_is_resolved(): void
+    {
+        $f = $this->fixture();
+        (new RecurringBilling)->run($f['org']);
+        $invoice = DB::table('invoices')->where('subscription_id', $f['sub'])->first();
+        $review = (string) Str::uuid();
+        DB::table('billing_review_items')->insert(['id' => $review, 'organization_id' => $f['org'], 'subscription_id' => $f['sub'],
+            'invoice_id' => $invoice->id, 'reason' => 'synthetic_reconciliation', 'created_at' => now()]);
+        $this->postJson($f['base'].'/payments/verify', ['request_id' => (string) Str::uuid(), 'invoice_ids' => [$invoice->id], 'method' => 'transfer',
+            'reference' => 'synthetic-blocked-review', 'amount_idr' => 200000, 'confirmed' => true])->assertConflict();
+        $this->assertSame(0, DB::table('payments')->where('organization_id', $f['org'])->count());
+        $this->postJson($f['base'].'/billing/reviews/'.$review.'/resolve', ['expected_delta_idr' => 0, 'note' => 'Verified original charge', 'confirmed' => true])->assertCreated();
+        $this->pay($f, $invoice->id, 200000);
+    }
+
+    public function test_termination_finalizes_earned_postpaid_through_actual_shutdown_once(): void
+    {
+        $f = $this->fixture(['billing_mode' => 'postpaid']);
+        DB::table('billing_pauses')->insert(['id' => (string) Str::uuid(), 'organization_id' => $f['org'], 'subscription_id' => $f['sub'],
+            'start_on' => '2027-01-10', 'end_on' => '2027-01-13', 'created_at' => now()]);
+        $this->travelTo(CarbonImmutable::parse('2027-01-22 12:00:00', 'Asia/Jakarta'));
+        $this->shutdown($f, '2027-01-20');
+        $counts = $this->finalBilling($f, '2027-01-20');
+        $this->assertSame(['issued' => 1, 'reviewed' => 0, 'zero_cycles' => 0], $counts);
+        $invoice = DB::table('invoices')->where('subscription_id', $f['sub'])->first();
+        $this->assertSame(103226, $invoice->amount_idr);
+        $this->assertSame('2027-01-22', $invoice->due_on);
+        $cycle = DB::table('billing_cycles')->where('invoice_id', $invoice->id)->first();
+        $calculation = json_decode($cycle->calculation, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(16, $calculation['chargeable_days']);
+        $this->assertSame('2027-01-20', $calculation['termination_cutoff_on']);
+        $this->assertSame(['issued' => 0, 'reviewed' => 0, 'zero_cycles' => 0], $this->finalBilling($f, '2027-01-20'));
+        DB::table('subscriptions')->where('id', $f['sub'])->update(['status' => 'terminated']);
+        $this->pay($f, $invoice->id, 103226);
+        $this->assertSame('disabled', DB::table('network_intents')->where('id', $f['intent'])->value('desired_state'));
+        $this->assertSame(0, (new RecurringBilling)->run($f['org'])['issued']);
+        Http::assertNothingSent();
+    }
+
+    public function test_termination_preserves_prepaid_snapshots_and_reviews_future_service(): void
+    {
+        $f = $this->fixture();
+        $this->settleCurrent($f);
+        $this->travelTo(CarbonImmutable::parse('2027-01-25 12:00:00', 'Asia/Jakarta'));
+        (new RecurringBilling)->run($f['org']);
+        $cycles = DB::table('billing_cycles')->where('subscription_id', $f['sub'])->orderBy('period_start')->get();
+        $this->travelTo(CarbonImmutable::parse('2027-01-28 12:00:00', 'Asia/Jakarta'));
+        $this->shutdown($f, '2027-01-26');
+        $this->assertSame(['issued' => 0, 'reviewed' => 2, 'zero_cycles' => 0], $this->finalBilling($f, '2027-01-26'));
+        foreach ($cycles as $index => $cycle) {
+            $stored = DB::table('billing_cycles')->where('id', $cycle->id)->first();
+            $this->assertSame($cycle->calculation, $stored->calculation);
+            $this->assertSame($cycle->amount_idr, $stored->amount_idr);
+            $review = DB::table('billing_review_items')->where('invoice_id', $cycle->invoice_id)->whereNull('resolved_at')->value('id');
+            $delta = $index === 0 ? 38710 : 200000;
+            $this->getJson($f['base'].'/billing/reviews/'.$review)->assertOk()->assertJsonPath('data.delta_idr', $delta)
+                ->assertJsonPath('data.kind', $index === 0 ? 'refund' : 'credit');
+            $this->postJson($f['base'].'/billing/reviews/'.$review.'/resolve', ['expected_delta_idr' => $delta, 'note' => 'Verified shutdown settlement', 'confirmed' => true,
+                'reference' => $index === 0 ? 'synthetic-termination-return' : null, 'returned_on' => $index === 0 ? '2027-01-28' : null])->assertCreated();
+        }
+        $this->assertSame(161290, DB::table('invoices')->where('id', $cycles[0]->invoice_id)->value('net_idr'));
+        $this->assertNotNull(DB::table('invoices')->where('id', $cycles[1]->invoice_id)->value('waived_at'));
+    }
+
+    public function test_late_paid_upgrade_rolls_back_only_after_verified_original_mapping_and_refunds_once(): void
+    {
+        $f = $this->fixture();
+        $this->settleCurrent($f);
+        $change = $this->change($f, $this->target($f, 300000));
+        $payment = $this->pay($f, $change['invoice_id'], 54839);
+        $this->travelTo(CarbonImmutable::parse('2027-02-02 12:00:00', 'Asia/Jakarta'));
+        $this->verifyNetwork($f);
+        $this->assertSame('review_required', DB::table('subscription_plan_changes')->where('id', $change['id'])->value('status'));
+        $url = $f['base'].'/subscriptions/'.$f['sub'].'/plan-changes/'.$change['id'].'/rollback';
+        $body = ['request_id' => (string) Str::uuid(), 'expected_intent_version' => 2, 'reason' => 'Verified failed delivery period, restore original plan', 'confirmed' => true];
+        $this->postJson($url, [...$body, 'expected_intent_version' => 1])->assertConflict();
+        $this->postJson($url, $body)->assertCreated()->assertJsonPath('data.status', 'rollback_pending')
+            ->assertJsonPath('data.rollback_mapping_id', $f['mapping'])->assertJsonPath('data.current_intent_version', 3);
+        $this->postJson($url, $body)->assertOk();
+        $this->postJson($url, [...$body, 'reason' => 'Changed reason'])->assertConflict();
+        $this->assertSame($f['product'], DB::table('subscriptions')->where('id', $f['sub'])->value('product_id'));
+        $this->assertSame(0, DB::table('billing_review_items')->where('invoice_id', $change['invoice_id'])->count());
+        SubscriptionChanges::verified(DB::table('network_intents')->where('id', $f['intent'])->first());
+        $this->assertSame('rollback_pending', DB::table('subscription_plan_changes')->where('id', $change['id'])->value('status'));
+        $this->verifyNetwork($f);
+        $this->postJson($url, $body)->assertOk()->assertJsonPath('data.status', 'cancelled')->assertJsonPath('data.refund_outstanding_idr', 54839);
+        $review = DB::table('billing_review_items')->where('invoice_id', $change['invoice_id'])->whereNull('resolved_at')->value('id');
+        $this->getJson($f['base'].'/billing/reviews/'.$review)->assertOk()->assertJsonPath('data.corrected_idr', 0)->assertJsonPath('data.kind', 'refund');
+        $resolve = ['expected_delta_idr' => 54839, 'note' => 'Actual external refund after verified network rollback',
+            'reference' => 'synthetic-rollback-refund', 'returned_on' => '2027-02-02', 'confirmed' => true];
+        $this->postJson($f['base'].'/billing/reviews/'.$review.'/resolve', $resolve)->assertCreated();
+        $this->postJson($f['base'].'/billing/reviews/'.$review.'/resolve', $resolve)->assertOk();
+        $this->assertSame(54839, DB::table('payment_allocations')->where('payment_id', $payment)->value('amount_idr'));
+        $this->assertSame(0, DB::table('invoices')->where('id', $change['invoice_id'])->value('net_idr'));
+        $this->getJson($f['base'].'/subscriptions/'.$f['sub'].'/plan-changes')->assertOk()->assertJsonPath('data.data.0.refund_outstanding_idr', 0);
+        Http::assertNothingSent();
+    }
+
+    public function test_legacy_rollback_requires_explicit_unique_original_mapping(): void
+    {
+        $f = $this->fixture();
+        $this->settleCurrent($f);
+        $change = $this->change($f, [...$this->target($f, 300000), 'mode' => 'next_bill']);
+        $quote = $change['quote'];
+        unset($quote['from_mapping_id']);
+        DB::table('subscription_plan_changes')->where('id', $change['id'])->update(['quote' => json_encode($quote, JSON_THROW_ON_ERROR)]);
+        $url = $f['base'].'/subscriptions/'.$f['sub'].'/plan-changes/'.$change['id'].'/rollback';
+        $body = ['request_id' => (string) Str::uuid(), 'expected_intent_version' => 2, 'reason' => 'Verified unique historical original mapping', 'confirmed' => true];
+        $this->postJson($url, $body)->assertConflict();
+        $this->postJson($url, [...$body, 'original_mapping_id' => $change['mapping_id']])->assertConflict();
+        $this->postJson($url, [...$body, 'original_mapping_id' => $f['mapping']])->assertCreated();
+        $this->verifyNetwork($f);
+        $this->assertSame('cancelled', DB::table('subscription_plan_changes')->where('id', $change['id'])->value('status'));
+        $this->assertSame(0, DB::table('invoices')->where('subscription_id', $f['sub'])->where('kind', 'plan_change')->count());
+    }
+
+    public function test_paid_upgrade_blocked_before_dispatch_can_cancel_with_manual_refund_review(): void
+    {
+        $f = $this->fixture();
+        $this->settleCurrent($f);
+        $change = $this->change($f, $this->target($f, 300000));
+        $this->postJson($f['base'].'/subscriptions/'.$f['sub'].'/holds', ['kind' => 'security', 'reason' => 'Independent hold before plan dispatch'])->assertCreated();
+        $restricted = DB::table('network_intents')->where('id', $f['intent'])->first();
+        DB::table('network_intents')->where('id', $f['intent'])->update(['applied_version' => $restricted->version, 'applied_state' => 'restricted', 'applied_at' => now()]);
+        ServiceHolds::applied(DB::table('network_intents')->where('id', $f['intent'])->first());
+        $this->pay($f, $change['invoice_id'], 54839);
+        $pending = DB::table('subscription_plan_changes')->where('id', $change['id'])->first();
+        $this->assertSame('scheduled', $pending->status);
+        $this->assertNull($pending->intent_version);
+        $version = DB::table('network_intents')->where('id', $f['intent'])->value('version');
+        $this->postJson($f['base'].'/subscriptions/'.$f['sub'].'/plan-changes/'.$change['id'].'/cancel', ['reason' => 'Customer withdrew undelivered upgrade'])
+            ->assertOk()->assertJsonPath('data.status', 'cancelled')->assertJsonPath('data.refund_outstanding_idr', 54839);
+        $this->assertSame($version, DB::table('network_intents')->where('id', $f['intent'])->value('version'));
+        $this->assertSame($f['mapping'], DB::table('network_intents')->where('id', $f['intent'])->value('mapping_id'));
+        $review = DB::table('billing_review_items')->where('invoice_id', $change['invoice_id'])->whereNull('resolved_at')->value('id');
+        $this->getJson($f['base'].'/billing/reviews/'.$review)->assertOk()->assertJsonPath('data.corrected_idr', 0)->assertJsonPath('data.kind', 'refund');
+        $this->postJson($f['base'].'/billing/reviews/'.$review.'/resolve', ['expected_delta_idr' => 54839, 'note' => 'Actual manual return for undispatched upgrade',
+            'reference' => 'synthetic-undispatched-return', 'returned_on' => '2027-01-15', 'confirmed' => true])->assertCreated();
+        $this->assertSame(1, ServiceHolds::open($f['org'], $f['sub'])->where('kind', 'security')->count());
+        Http::assertNothingSent();
+    }
+
+    #[DataProvider('interruptionSettlementCases')]
+    public function test_only_original_financial_arrears_can_settle_during_an_ongoing_interruption_review(bool $financial, bool $finalReview, int $status): void
+    {
+        $f = $this->fixture();
+        (new RecurringBilling)->run($f['org']);
+        $invoice = DB::table('invoices')->where('subscription_id', $f['sub'])->first();
+        $this->travelTo(CarbonImmutable::parse('2027-01-19 12:00:00', 'Asia/Jakarta'));
+        if ($financial) {
+            $this->assertSame(1, (new RecurringBilling)->run($f['org'])['holds_requested']);
+        } else {
+            $this->postJson($f['base'].'/subscriptions/'.$f['sub'].'/holds', ['kind' => 'cuti', 'reason' => 'Independent temporary leave'])->assertCreated();
+        }
+        $intent = DB::table('network_intents')->where('id', $f['intent'])->first();
+        DB::table('network_intents')->where('id', $intent->id)->update(['applied_version' => $intent->version, 'applied_state' => 'restricted', 'applied_at' => now()]);
+        ServiceHolds::applied(DB::table('network_intents')->where('id', $intent->id)->first());
+        if ($finalReview) {
+            DB::table('billing_review_items')->insert(['id' => (string) Str::uuid(), 'organization_id' => $f['org'], 'subscription_id' => $f['sub'],
+                'invoice_id' => $invoice->id, 'reason' => 'plan_change_delivery', 'created_at' => now()]);
+        }
+        $this->postJson($f['base'].'/payments/verify', ['request_id' => (string) Str::uuid(), 'invoice_ids' => [$invoice->id], 'method' => 'cash',
+            'reference' => 'synthetic-paused-arrears', 'amount_idr' => 200000, 'confirmed' => true])->assertStatus($status);
+        $this->assertSame($status === 201 ? 1 : 0, DB::table('payments')->where('organization_id', $f['org'])->count());
+        $this->assertSame(0, DB::table('invoices')->where('id', $invoice->id)->value('credited_idr'));
+        $this->assertTrue(DB::table('billing_review_items')->where('invoice_id', $invoice->id)->whereNull('resolved_at')->exists());
+        $this->assertSame($financial && $status !== 201 ? 1 : 0, ServiceHolds::open($f['org'], $f['sub'])->where('kind', 'financial')->count());
+        Http::assertNothingSent();
+    }
+
+    public static function interruptionSettlementCases(): array
+    {
+        return [[true, false, 201], [false, false, 409], [true, true, 409]];
+    }
+
+    private function shutdown(array $f, string $on): void
+    {
+        DB::table('subscriptions')->where('id', $f['sub'])->update(['status' => 'terminating']);
+        $version = DB::table('network_intents')->where('id', $f['intent'])->value('version') + 1;
+        DB::table('network_intents')->where('id', $f['intent'])->update(['version' => $version, 'applied_version' => $version,
+            'desired_state' => 'disabled', 'applied_state' => 'disabled', 'applied_at' => CarbonImmutable::parse($on.' 08:00:00', 'Asia/Jakarta')]);
+    }
+
+    private function finalBilling(array $f, string $on): array
+    {
+        return DB::transaction(function () use ($f, $on): array {
+            DB::table('organizations')->where('id', $f['org'])->lockForUpdate()->first();
+            $sub = DB::table('subscriptions')->where('organization_id', $f['org'])->where('id', $f['sub'])->lockForUpdate()->first();
+
+            return RecurringBilling::finalizeTermination($f['org'], $sub, $on);
+        });
     }
 
     private function fixture(array $terms = []): array

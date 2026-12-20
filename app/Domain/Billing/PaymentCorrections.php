@@ -105,6 +105,8 @@ final class PaymentCorrections
                 $invoice = DB::table('invoices')->where('organization_id', $organization)->where('id', $item['invoice_id'])->lockForUpdate()->first();
                 $allocated = DB::table('payment_allocations')->where('organization_id', $organization)->where('payment_id', $payment)->where('invoice_id', $item['invoice_id'])->value('amount_idr');
                 abort_unless($invoice && $invoice->paid_at && $allocated, 404);
+                abort_if(DB::table('billing_review_items')->where('organization_id', $organization)->where('invoice_id', $invoice->id)->whereNull('resolved_at')->exists(),
+                    409, 'Resolve the invoice correction before recording a separate return.');
                 abort_unless((int) $item['amount_idr'] <= self::invoiceRemaining($organization, $invoice->id, $allocated), 409, 'Invoice funds were already returned.');
                 $invoices[$invoice->id] = $invoice;
             }

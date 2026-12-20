@@ -9,26 +9,23 @@ use RuntimeException;
 final class RouterOsCircuit extends RouterOsTransport
 {
     private const IN = 'madn-access-in';
+
     private const OUT = 'madn-access-out';
+
     private const ALLOW = 'madn-access-enabled';
+
     private const RESTRICT = 'madn-access-restricted';
+
     private const LIST = 'madn-access-circuits';
 
     public function apply(object $intent, object $mapping): void
     {
         $drops = $this->infrastructure($intent);
         $circuit = $this->config['circuit_access']['circuits'][$intent->circuit_id];
-        $terms = DB::table('product_revisions')->where('organization_id', $intent->organization_id)->where('product_id', $mapping->product_id)
-            ->where('revision', $mapping->product_revision)->first();
-        if (! $terms || $terms->access_type !== ($intent->access_mode === 'ipoe_fixed' ? 'ipoe' : 'static')) {
-            throw new RuntimeException('circuit_mapping_incompatible');
-        }
         if ($intent->desired_state !== 'enabled') {
             $this->writeGuards($intent, $circuit, $drops);
         }
-        $queue = ['name' => 'madn-circuit-'.$intent->id, 'target' => $intent->ip_address.'/32',
-            'max-limit' => ($terms->upload_kbps * 1000).'/'.($terms->download_kbps * 1000), 'parent' => 'none',
-            'disabled' => $intent->desired_state === 'disabled' ? 'true' : 'false', 'comment' => $this->tag($intent, 'queue')];
+        $queue = $this->queueFields($intent, $mapping);
         foreach ($this->rows('/queue/simple', ['.proplist' => 'name,target,disabled,comment']) as $row) {
             if (($row['disabled'] ?? 'false') === 'true') {
                 continue;
@@ -39,9 +36,7 @@ final class RouterOsCircuit extends RouterOsTransport
         }
         $this->owned('/queue/simple', ['name' => $queue['name']], $intent, 'queue', $queue);
         if ($intent->access_mode === 'ipoe_fixed') {
-            $lease = ['server' => $circuit['dhcp_server'], 'address' => $intent->ip_address, 'mac-address' => strtoupper($intent->mac_address),
-                'use-src-mac' => 'true', 'client-id' => '', 'rate-limit' => '', 'disabled' => 'false',
-                'block-access' => $intent->desired_state === 'disabled' ? 'true' : 'false', 'comment' => $this->tag($intent, 'lease')];
+            $lease = $this->leaseFields($intent, $circuit);
             foreach ($this->rows('/ip/dhcp-server/lease', ['address' => $intent->ip_address]) as $row) {
                 if (($row['mac-address'] ?? '') !== $lease['mac-address'] && ! $this->released($intent, $row)) {
                     throw new RuntimeException('circuit_address_conflict');
@@ -60,8 +55,21 @@ final class RouterOsCircuit extends RouterOsTransport
         $this->infrastructure($intent);
         $circuit = $this->config['circuit_access']['circuits'][$intent->circuit_id];
         $this->assertGuards($intent, $circuit);
+        $mapping = DB::table('network_profile_mappings')->where('organization_id', $intent->organization_id)->where('id', $intent->mapping_id)->first();
+        if (! $mapping) {
+            throw new RuntimeException('missing_circuit_mapping');
+        }
+        $queue = $this->queueFields($intent, $mapping);
+        $queues = $this->rows('/queue/simple', ['name' => $queue['name']]);
+        if (count($queues) !== 1) {
+            throw new RuntimeException('circuit_queue_observation_missing');
+        }
+        $this->matchFields($queues[0], $queue);
         if ($intent->access_mode === 'ipoe_fixed') {
             $rows = $this->rows('/ip/dhcp-server/lease', ['server' => $circuit['dhcp_server'], 'mac-address' => strtoupper($intent->mac_address)]);
+            if (count($rows) === 1) {
+                $this->matchFields($rows[0], $this->leaseFields($intent, $circuit));
+            }
 
             return count($rows) === 1 && ($rows[0]['status'] ?? null) === 'bound' && ($rows[0]['active-address'] ?? null) === $intent->ip_address
                 && strtolower($rows[0]['active-mac-address'] ?? '') === $intent->mac_address
@@ -102,12 +110,20 @@ final class RouterOsCircuit extends RouterOsTransport
 
     private function infrastructure(object $intent): array
     {
+        $this->assertDeviceEvidence($this->config['circuit_access']['evidence'] ?? []);
         $circuit = $this->config['circuit_access']['circuits'][$intent->circuit_id];
         $vlan = $this->rows('/interface/vlan', ['name' => $circuit['interface'], '.proplist' => 'name,interface,vlan-id,disabled']);
         if (count($vlan) !== 1 || ($vlan[0]['name'] ?? '') !== $circuit['interface'] || ($vlan[0]['interface'] ?? '') !== $circuit['parent_interface']
             || ($vlan[0]['vlan-id'] ?? '') !== (string) $circuit['vlan_id'] || ($vlan[0]['disabled'] ?? null) !== 'false'
             || $this->rows('/interface/bridge/port', ['interface' => $circuit['interface']]) !== []) {
             throw new RuntimeException('circuit_vlan_contract_changed');
+        }
+        $gateway = $circuit['gateway'].'/'.explode('/', $circuit['network'])[1];
+        $addresses = $this->rows('/ip/address', ['interface' => $circuit['interface'], '.proplist' => 'address,interface,disabled,dynamic,invalid']);
+        if (count($addresses) !== 1 || ($addresses[0]['address'] ?? '') !== $gateway
+            || ($addresses[0]['interface'] ?? '') !== $circuit['interface'] || ($addresses[0]['disabled'] ?? null) !== 'false'
+            || ($addresses[0]['dynamic'] ?? 'false') !== 'false' || ($addresses[0]['invalid'] ?? 'false') !== 'false') {
+            throw new RuntimeException('circuit_gateway_contract_changed');
         }
         $members = $this->rows('/interface/list/member', ['list' => self::LIST, 'interface' => $circuit['interface']]);
         if (count($members) !== 1 || ($members[0]['list'] ?? '') !== self::LIST || ($members[0]['interface'] ?? '') !== $circuit['interface']
@@ -170,6 +186,11 @@ final class RouterOsCircuit extends RouterOsTransport
                 || ! in_array($server[0]['use-radius'] ?? null, ['false', 'no'], true)) {
                 throw new RuntimeException('circuit_dhcp_contract_changed');
             }
+            $networks = $this->rows('/ip/dhcp-server/network', ['address' => $circuit['network'], '.proplist' => 'address,gateway']);
+            if (count($networks) !== 1 || ($networks[0]['address'] ?? '') !== $circuit['network']
+                || ($networks[0]['gateway'] ?? '') !== $circuit['gateway']) {
+                throw new RuntimeException('circuit_dhcp_gateway_changed');
+            }
         }
 
         return $drops;
@@ -178,11 +199,32 @@ final class RouterOsCircuit extends RouterOsTransport
     private function guard(object $intent, array $circuit, string $direction, ?string $state = null): array
     {
         $state ??= $intent->desired_state;
+
         return ['chain' => $direction === 'in' ? self::IN : self::OUT, 'action' => 'jump',
             $direction.'-interface' => $circuit['interface'], ($direction === 'in' ? 'src' : 'dst').'-address' => $intent->ip_address.'/32',
             ...($direction === 'in' ? ['src-mac-address' => strtoupper($intent->mac_address)] : []),
             'jump-target' => $state === 'restricted' ? self::RESTRICT : self::ALLOW,
             'disabled' => $state === 'disabled' ? 'true' : 'false', 'comment' => $this->tag($intent, $direction)];
+    }
+
+    private function queueFields(object $intent, object $mapping): array
+    {
+        $terms = DB::table('product_revisions')->where('organization_id', $intent->organization_id)->where('product_id', $mapping->product_id)
+            ->where('revision', $mapping->product_revision)->first();
+        if (! $terms || $terms->access_type !== ($intent->access_mode === 'ipoe_fixed' ? 'ipoe' : 'static')) {
+            throw new RuntimeException('circuit_mapping_incompatible');
+        }
+
+        return ['name' => 'madn-circuit-'.$intent->id, 'target' => $intent->ip_address.'/32',
+            'max-limit' => ($terms->upload_kbps * 1000).'/'.($terms->download_kbps * 1000), 'parent' => 'none',
+            'disabled' => $intent->desired_state === 'disabled' ? 'true' : 'false', 'comment' => $this->tag($intent, 'queue')];
+    }
+
+    private function leaseFields(object $intent, array $circuit): array
+    {
+        return ['server' => $circuit['dhcp_server'], 'address' => $intent->ip_address, 'mac-address' => strtoupper($intent->mac_address),
+            'use-src-mac' => 'true', 'client-id' => '', 'rate-limit' => '', 'disabled' => 'false',
+            'block-access' => $intent->desired_state === 'disabled' ? 'true' : 'false', 'comment' => $this->tag($intent, 'lease')];
     }
 
     private function writeGuards(object $intent, array $circuit, array $drops): void
@@ -295,7 +337,7 @@ final class RouterOsCircuit extends RouterOsTransport
                 // An interface-wide or unsupported shaper is not proven disjoint.
                 return true;
             }
-            $mask = (int) $bits === 0 ? 0 : (0xffffffff << (32 - (int) $bits));
+            $mask = (int) $bits === 0 ? 0 : (0xFFFFFFFF << (32 - (int) $bits));
             if ((ip2long($address) & $mask) === (ip2long($network) & $mask)) {
                 return true;
             }

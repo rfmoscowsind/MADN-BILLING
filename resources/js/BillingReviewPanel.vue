@@ -8,7 +8,8 @@ type Correction = {
     resolved: false; invoice_id: string; original_idr: number; credited_idr: number;
     current_net_idr: number; corrected_idr: number; delta_idr: number;
     kind: 'credit' | 'refund' | 'no_change';
-    calculation: { period_start: string; period_end_exclusive: string; period_days: number; chargeable_days: number };
+    calculation: { period_start: string; period_end_exclusive: string; period_days: number; chargeable_days: number }
+        | { plan_change_id: string; applied_on: string | null; termination_cutoff_on: string | null; total_idr: number; components: { period_start: string; period_end: string; amount_idr: number }[] };
 };
 const props = defineProps<{ organization: { id: number; permissions: string[] }; disabled: boolean }>();
 const emit = defineEmits<{ changed: [] }>();
@@ -67,13 +68,20 @@ onMounted(() => void load());
         <p v-if="notice" class="form-notice" role="status">{{notice}}</p>
         <p v-if="loading" aria-live="polite">Memuat koreksi…</p>
         <ul v-if="rows" class="admin-records">
-            <li v-for="row in rows.data" :key="row.id"><div><strong>{{row.reason==='postpaid_compensation'?'Kompensasi invoice postpaid':row.reason==='rolling_resume_review'?'Perubahan periode rolling':row.reason==='postpaid_period_interrupted'?'Periode postpaid terputus':'Periode prepaid terputus'}}</strong><p class="account-id">Invoice {{row.invoice_id}}</p><p>{{row.created_at}}</p></div><button type="button" class="secondary-button" :disabled="busy" @click="preview(row)">Periksa</button></li>
+            <li v-for="row in rows.data" :key="row.id"><div><strong>{{row.reason.startsWith('plan_change')?'Penyesuaian perubahan paket':row.reason==='postpaid_compensation'?'Kompensasi invoice postpaid':row.reason==='rolling_resume_review'?'Perubahan periode rolling':row.reason==='postpaid_period_interrupted'?'Periode postpaid terputus':'Periode prepaid terputus'}}</strong><p class="account-id">Invoice {{row.invoice_id}}</p><p>{{row.created_at}}</p></div><button type="button" class="secondary-button" :disabled="busy" @click="preview(row)">Periksa</button></li>
             <li v-if="!rows.data.length">Tidak ada koreksi tertunda.</li>
         </ul>
         <div v-if="rows&&rows.last_page>1" class="admin-pagination"><button type="button" class="secondary-button" :disabled="busy||rows.current_page<=1" @click="clear();load(rows.current_page-1)">Sebelumnya</button><span>{{rows.current_page}} / {{rows.last_page}}</span><button type="button" class="secondary-button" :disabled="busy||rows.current_page>=rows.last_page" @click="clear();load(rows.current_page+1)">Berikutnya</button></div>
         <div v-if="detail" class="admin-editor">
             <div class="admin-heading"><h4>{{detail.kind==='refund'?'Refund koreksi':detail.kind==='credit'?'Pengurangan tagihan':'Tidak ada selisih'}}</h4><button class="secondary-button" type="button" :disabled="busy" @click="clear">Tutup</button></div>
-            <p>{{detail.calculation.period_start}} sampai {{detail.calculation.period_end_exclusive}} (eksklusif) · {{detail.calculation.chargeable_days}} dari {{detail.calculation.period_days}} hari ditagih</p>
+            <template v-if="'plan_change_id' in detail.calculation">
+                <p>Penyesuaian perubahan paket berdasarkan penerapan dan penghentian yang sudah terverifikasi.</p>
+                <p v-if="detail.calculation.applied_on">Paket diterapkan {{ detail.calculation.applied_on }}.</p>
+                <p v-if="detail.calculation.termination_cutoff_on">Batas penghentian {{ detail.calculation.termination_cutoff_on }}.</p>
+                <ul v-if="detail.calculation.components.length"><li v-for="part in detail.calculation.components" :key="part.period_start">{{ part.period_start }} — {{ part.period_end }} · {{ rupiah(part.amount_idr) }}</li></ul>
+                <p v-else>Tidak ada periode perubahan paket yang dapat ditagih pada koreksi ini.</p>
+            </template>
+            <p v-else>{{detail.calculation.period_start}} sampai {{detail.calculation.period_end_exclusive}} (eksklusif) · {{detail.calculation.chargeable_days}} dari {{detail.calculation.period_days}} hari ditagih</p>
             <dl class="finance-totals"><div><dt>Invoice awal</dt><dd>{{rupiah(detail.original_idr)}}</dd></div><div><dt>Nilai saat ini</dt><dd>{{rupiah(detail.current_net_idr)}}</dd></div><div><dt>Hasil koreksi</dt><dd>{{rupiah(detail.corrected_idr)}}</dd></div><div><dt>Selisih</dt><dd>{{rupiah(detail.delta_idr)}}</dd></div></dl>
             <form v-if="manage" class="identity-form" @submit.prevent="resolve">
                 <template v-if="detail.kind==='refund'"><label>Referensi pengembalian aktual<input v-model="reference" maxlength="120" required :disabled="busy"></label><label>Tanggal uang dikembalikan<input v-model="returnedOn" type="date" required :disabled="busy"></label></template>

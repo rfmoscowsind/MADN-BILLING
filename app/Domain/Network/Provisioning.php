@@ -81,44 +81,57 @@ final class Provisioning
                         CircuitAccess::applyMirror($intent);
                         $circuit->apply($intent, $mapping);
                     } else {
-                    $router = self::router($organization, $intent->nas_id);
-                    $ciphertext = DB::table('network_credentials')->where('organization_id', $organization)->where('intent_id', $id)->value('ciphertext');
-                    if (! $ciphertext) {
-                        throw new RuntimeException('missing_network_credential');
-                    }
-                    $password = Crypt::decryptString($ciphertext);
-                    $mapping = DB::table('network_profile_mappings')->where('organization_id', $organization)->where('id', $intent->mapping_id)->first();
-                    $config = config('network.targets')[$intent->nas_id];
-                    if ($intent->auth_authority === 'radius' && ($config['radius_authority_verified'] ?? false) !== true) {
-                        throw new RuntimeException('radius_authority_not_verified');
-                    }
-                    $restricted = $intent->desired_state === 'restricted';
-                    $localProfile = $restricted ? ($config['restricted_local_profile'] ?? null) : $mapping->local_profile;
-                    $radiusGroup = $restricted ? ($config['restricted_radius_group'] ?? null) : $mapping->radius_group;
-                    if (! $localProfile || ! $radiusGroup) {
-                        throw new RuntimeException('missing_restricted_profile');
-                    }
-                    $localDisabled = $intent->desired_state === 'disabled' || $intent->auth_authority !== 'local';
-                    $radiusDisabled = $intent->desired_state === 'disabled' || $intent->auth_authority !== 'radius';
-                    $router->assertAddressAvailable($intent);
-                    $radius = new RadiusProjection;
-                    // Always deny the non-authoritative authenticator first; never enable both.
-                    if ($intent->auth_authority === 'local') {
-                        $radius->apply($intent, $password, $radiusGroup, $radiusDisabled);
-                        $router->apply($intent, $password, $localProfile, $localDisabled);
-                    } else {
-                        $router->apply($intent, $password, $localProfile, $localDisabled);
-                        $radius->apply($intent, $password, $radiusGroup, $radiusDisabled);
-                    }
-                    $planChange = DB::table('subscription_plan_changes')->where('organization_id', $organization)->where('intent_id', $id)
-                        ->where('status', 'network_pending')->where('intent_version', '<=', $version)->exists();
-                    if (($planChange || ! empty($intent->ipv6_pd_prefix)) && $intent->applied_version > 0 && $intent->applied_version < $version) {
-                        $router->disconnectVerified($intent);
-                        DB::table('network_intents')->where('organization_id', $organization)->where('id', $id)->update(['session_not_before' => now()]);
-                    } elseif ($intent->applied_version > 0 && in_array($intent->applied_state, ['enabled', 'restricted'], true)
-                        && $intent->applied_state !== $intent->desired_state) {
-                        $router->disconnect($intent);
-                    }
+                        $router = self::router($organization, $intent->nas_id);
+                        $ciphertext = DB::table('network_credentials')->where('organization_id', $organization)->where('intent_id', $id)->value('ciphertext');
+                        if (! $ciphertext) {
+                            throw new RuntimeException('missing_network_credential');
+                        }
+                        $password = Crypt::decryptString($ciphertext);
+                        $mapping = DB::table('network_profile_mappings')->where('organization_id', $organization)->where('id', $intent->mapping_id)->first();
+                        $config = config('network.targets')[$intent->nas_id];
+                        if ($intent->auth_authority === 'radius' && ($config['radius_authority_verified'] ?? false) !== true) {
+                            throw new RuntimeException('radius_authority_not_verified');
+                        }
+                        $restricted = $intent->desired_state === 'restricted';
+                        $localProfile = $restricted ? ($config['restricted_local_profile'] ?? null) : $mapping->local_profile;
+                        $radiusGroup = $restricted ? ($config['restricted_radius_group'] ?? null) : $mapping->radius_group;
+                        if (! $localProfile || ! $radiusGroup) {
+                            throw new RuntimeException('missing_restricted_profile');
+                        }
+                        $localDisabled = $intent->desired_state === 'disabled' || $intent->auth_authority !== 'local';
+                        $radiusDisabled = $intent->desired_state === 'disabled' || $intent->auth_authority !== 'radius';
+                        $router->assertAddressAvailable($intent);
+                        $radius = new RadiusProjection;
+                        // Always deny the non-authoritative authenticator first; never enable both.
+                        if ($intent->auth_authority === 'local') {
+                            $radius->apply($intent, $password, $radiusGroup, $radiusDisabled);
+                            $router->apply($intent, $password, $localProfile, $localDisabled);
+                        } else {
+                            $router->apply($intent, $password, $localProfile, $localDisabled);
+                            $radius->apply($intent, $password, $radiusGroup, $radiusDisabled);
+                        }
+                        $planChange = DB::table('subscription_plan_changes')->where('organization_id', $organization)->where('intent_id', $id)
+                            ->where(function ($change) use ($intent, $version): void {
+                                $change->where(fn ($forward) => $forward->where('status', 'network_pending')->where('intent_version', '<=', $version))
+                                    ->orWhere(fn ($rollback) => $rollback->where('status', 'rollback_pending')->where('rollback_intent_version', '<=', $version)
+                                        ->where('rollback_mapping_id', $intent->mapping_id));
+                            })->exists();
+                        if (($planChange || ! empty($intent->ipv6_pd_prefix)) && $intent->applied_version > 0 && $intent->applied_version < $version) {
+                            $router->disconnectVerified($intent);
+                            DB::table('network_intents')->where('organization_id', $organization)->where('id', $id)->update(['session_not_before' => now()]);
+                        } elseif ($intent->applied_version > 0 && in_array($intent->applied_state, ['enabled', 'restricted'], true)
+                            && $intent->applied_state !== $intent->desired_state) {
+                            $router->disconnectVerified($intent);
+                        }
+                        if ($intent->desired_state === 'disabled') {
+                            // The receipt timestamp is later used as confirmed service
+                            // shutdown evidence. A write acknowledgement alone is not
+                            // sufficient while an old PPP session remains active.
+                            $router->assertDisabled($intent);
+                            $radius->assertDisabled($intent);
+                        } elseif ($intent->desired_state === 'restricted' && ! empty($intent->ipv6_pd_prefix)) {
+                            $router->assertNoIpv6Delegation($intent);
+                        }
                     }
                     (clone $current)->update(['status' => 'applied', 'reason' => 'readback_verified', 'applied_at' => now(), 'attempts' => DB::raw('attempts + 1')]);
                     DB::table('network_intents')->where('organization_id', $organization)->where('id', $id)
@@ -147,8 +160,14 @@ final class Provisioning
                         ->whereColumn('billing_pauses.subscription_id', 'network_intents.subscription_id')->whereNull('end_on');
                 })->orWhereExists(function ($change): void {
                     $change->selectRaw('1')->from('subscription_plan_changes')->whereColumn('subscription_plan_changes.organization_id', 'network_intents.organization_id')
-                        ->whereColumn('subscription_plan_changes.intent_id', 'network_intents.id')->where('subscription_plan_changes.status', 'network_pending')
-                        ->whereColumn('subscription_plan_changes.intent_version', '<=', 'network_intents.version');
+                        ->whereColumn('subscription_plan_changes.intent_id', 'network_intents.id')
+                        ->where(function ($pending): void {
+                            $pending->where(fn ($forward) => $forward->where('subscription_plan_changes.status', 'network_pending')
+                                ->whereColumn('subscription_plan_changes.intent_version', '<=', 'network_intents.version'))
+                                ->orWhere(fn ($rollback) => $rollback->where('subscription_plan_changes.status', 'rollback_pending')
+                                    ->whereColumn('subscription_plan_changes.rollback_intent_version', '<=', 'network_intents.version')
+                                    ->whereColumn('subscription_plan_changes.rollback_mapping_id', 'network_intents.mapping_id'));
+                        });
                 });
             })->orderBy('id')->limit($limit)->get(['id']);
         foreach ($pending as $record) {

@@ -1,6 +1,10 @@
 # Product requirements — MADN ISP OS
 Baseline: 2026-12-15. Scope freeze. CONFIRMED requirements below; OPEN means not finalized. Selected engineering defaults in architecture are designs, not runtime evidence.
 
+## Approved V2 decisions
+
+The 20 December owner decisions recorded in [FULL-COMPLETION-V2.md](FULL-COMPLETION-V2.md) supersede the corresponding historical OPEN choices below: recovery/delegation, installation cancellation, termination, resume policy, plan changes, compensation, postpaid estimates/early collection, manual refund/reversal and telemetry retention. The current run covers M0–M3.1 plus the approved administration and customer portal integration, while preserving M3.2/M3.3. Later Android/helpdesk/DNS/hotspot/field-operation roadmap modules are separate. Isolated development, testing and staging after its gates are authorized; final production cutover and independent CHR approval remain separate.
+
 ## Goal and users
 Replace legacy billing gradually with integrated ISP OSS/BSS: customer, subscription, collection, service access, field work, monitoring and customer experience. Single ISP initially, organization-aware data and authorization; no commercial multi-tenant SaaS requirement. Owner/admin, finance/cashier, NOC, technician, CS, auditor and customer; customizable roles. Responsive admin/customer/technician web, Android customer/technician experience, public registration/ordering, versioned API. Keep current network operating during migration and app outages.
 

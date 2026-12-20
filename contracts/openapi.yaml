@@ -16452,7 +16452,8 @@
             }
           }
         },
-        "description": "Requires an explicit active verified customer binding and organization MFA policy. Data is limited to the bound customer; no internal provider reference or staff metadata is returned. Gateway availability remains explicitly configured. This endpoint never executes a refund."
+        "description": "Requires an explicit active verified customer binding and organization MFA policy. Data is limited to the bound customer; no internal provider reference or staff metadata is returned. Gateway availability remains explicitly configured. This endpoint never executes a refund.",
+        "x-completion-run": "v2"
       },
       "post": {
         "summary": "Create a bound-customer whole-invoice virtual account checkout",
@@ -16601,7 +16602,8 @@
             }
           }
         },
-        "description": "Requires an explicit active verified customer binding and organization MFA policy. Data is limited to the bound customer; no internal provider reference or staff metadata is returned. Gateway availability remains explicitly configured. This endpoint never executes a refund."
+        "description": "Requires an explicit active verified customer binding and organization MFA policy. Data is limited to the bound customer; no internal provider reference or staff metadata is returned. Gateway availability remains explicitly configured. This endpoint never executes a refund.",
+        "x-completion-run": "v2"
       }
     },
     "/me/portal/{binding}/checkouts/{checkout}/refresh": {
@@ -16744,7 +16746,8 @@
             }
           }
         },
-        "description": "Customer and active binding are checked before and after provider I/O. Caller-supplied provider references are forbidden."
+        "description": "Customer and active binding are checked before and after provider I/O. Caller-supplied provider references are forbidden.",
+        "x-completion-run": "v2"
       }
     },
     "/payment/tripay/callback": {
@@ -16867,7 +16870,8 @@
             "url": "/"
           }
         ],
-        "description": "Exact stateless alias of /api/v1/payments/tripay/callback. Verify raw-body signature, reconcile provider details and settle idempotently. Deployment must expose only this exact path while administration and internal APIs stay private."
+        "description": "Exact stateless alias of /api/v1/payments/tripay/callback. Verify raw-body signature, reconcile provider details and settle idempotently. Deployment must expose only this exact path while administration and internal APIs stay private.",
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/subscriptions/{subscription}/plan-change-options": {
@@ -17034,7 +17038,8 @@
           "subscriptions.read",
           "catalog.read",
           "network.read"
-        ]
+        ],
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/subscriptions/{subscription}/plan-changes": {
@@ -17192,7 +17197,8 @@
           "subscriptions.read",
           "catalog.read",
           "network.read"
-        ]
+        ],
+        "x-completion-run": "v2"
       },
       "post": {
         "summary": "Record a reviewed plan change",
@@ -17339,7 +17345,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/subscriptions/{subscription}/plan-changes/preview": {
@@ -17467,7 +17474,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/subscriptions/{subscription}/plan-changes/{change}/cancel": {
@@ -17606,7 +17614,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/billing/compensations": {
@@ -17753,7 +17762,8 @@
         "x-required-permissions": [
           "billing.read",
           "subscriptions.read"
-        ]
+        ],
+        "x-completion-run": "v2"
       },
       "post": {
         "summary": "Approve one auditable compensation grant per service and incident",
@@ -17887,7 +17897,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/billing/compensations/preview": {
@@ -18004,7 +18015,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/settings/compensation": {
@@ -18116,7 +18128,8 @@
         },
         "x-required-permissions": [
           "billing.read"
-        ]
+        ],
+        "x-completion-run": "v2"
       },
       "put": {
         "summary": "Version the verified compensation automation policy",
@@ -18231,7 +18244,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/payments/{payment}/corrections": {
@@ -18355,7 +18369,8 @@
         },
         "x-required-permissions": [
           "payments.read"
-        ]
+        ],
+        "x-completion-run": "v2"
       },
       "post": {
         "summary": "Record verified manual refund or partial/combined reversal",
@@ -18500,7 +18515,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/finance/report": {
@@ -18657,7 +18673,8 @@
           "billing.read",
           "payments.read",
           "subscriptions.read"
-        ]
+        ],
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/finance/cohorts/{cohort}": {
@@ -18870,7 +18887,8 @@
           "billing.read",
           "payments.read",
           "subscriptions.read"
-        ]
+        ],
+        "x-completion-run": "v2"
       }
     },
     "/auth/recover-account": {
@@ -18975,7 +18993,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/identity-recovery/assist": {
@@ -19088,7 +19107,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/me/portal": {
@@ -19180,7 +19200,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/me/portal/{binding}/services": {
@@ -19322,7 +19343,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/me/portal/{binding}/invoices": {
@@ -19464,7 +19486,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/me/portal/{binding}/payments": {
@@ -19606,13 +19629,14 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/me/portal/{binding}/services/{subscription}/usage": {
       "get": {
         "summary": "Read own bounded service traffic",
-        "description": "Binding and subscription must match. One source per request; interval <=24 hours, clipped to the current observed binding ownership start. Ownership is rechecked after the NOC read. No caller-supplied username or NAS is accepted.",
+        "description": "The default raw view is bounded to24 hours. An explicit retained resolution60/3600/86400 reads at most500 complete UTC buckets. The window is clipped to the later of current network ownership and reviewed portal verification. Current session, binding and exact network ownership are rechecked after the read; missing observations remain unknown.",
         "security": [
           {
             "cookieSession": []
@@ -19667,6 +19691,19 @@
               "format": "date-time",
               "maxLength": 40
             }
+          },
+          {
+            "name": "resolution_seconds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "enum": [
+                60,
+                3600,
+                86400
+              ]
+            }
           }
         ],
         "responses": {
@@ -19678,7 +19715,14 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "$ref": "#/components/schemas/NocTraffic"
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/NocTraffic"
+                        },
+                        {
+                          "$ref": "#/components/schemas/PortalRetainedTraffic"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -19758,7 +19802,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/access-scopes": {
@@ -19932,7 +19977,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       },
       "post": {
         "summary": "Create area or POP",
@@ -20053,7 +20099,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/subscriptions/{subscription}/assignment-options": {
@@ -20213,7 +20260,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/subscriptions/{subscription}/assignment": {
@@ -20345,7 +20393,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/customers/{customer}/portal-bindings": {
@@ -20496,7 +20545,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       },
       "post": {
         "summary": "Bind verified login to a customer",
@@ -20644,7 +20694,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/customers/{customer}/portal-bindings/{binding}/release": {
@@ -20785,7 +20836,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/installation-orders/{order}/cancellation": {
@@ -20903,7 +20955,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/installation-orders/{order}/cancel-approved": {
@@ -21053,7 +21106,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/installation-cancellations/{cancellation}/refunds": {
@@ -21203,7 +21257,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/installation-cancellations/{cancellation}/release-network": {
@@ -21335,7 +21390,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/subscriptions/{subscription}/termination": {
@@ -21483,7 +21539,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       },
       "post": {
         "summary": "Approve service termination",
@@ -21631,7 +21688,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/subscriptions/{subscription}/termination/complete": {
@@ -21763,7 +21821,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/subscriptions/{subscription}/termination/ont-return": {
@@ -21895,7 +21954,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/telemetry/retention": {
@@ -22017,7 +22077,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       },
       "put": {
         "summary": "Select an approved telemetry retention preset",
@@ -22148,7 +22209,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/noc/nas/{nas}/bindings/{binding}/traffic/rollups": {
@@ -22314,7 +22376,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/network/nas/{nas}/capabilities": {
@@ -22445,7 +22508,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/network/intents/{intent}/ipv6": {
@@ -22587,7 +22651,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/network/profile-operations": {
@@ -22750,7 +22815,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/network/mappings/{mapping}/profile-preview": {
@@ -22892,7 +22958,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/network/profile-operations/{operation}/confirm": {
@@ -23034,7 +23101,8 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
       }
     },
     "/organizations/{organization}/migration/imports/billingnew/review": {
@@ -23157,7 +23225,442 @@
               }
             }
           }
-        }
+        },
+        "x-completion-run": "v2"
+      }
+    },
+    "/organizations/{organization}/network/nas/{nas}/inventory": {
+      "get": {
+        "summary": "Read the last bounded NAS inventory snapshot",
+        "description": "Requires network.read and network.manage in unrestricted organization scope. Device reads do not grant provisioning approval. Raw scripts, comments and secrets are never returned.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "nas",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission or organization scope denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version, ownership, capability, or lifecycle conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "419": {
+            "description": "CSRF invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Configured adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Latest snapshot, or null before the first successful discovery.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/NasInventorySnapshot"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-completion-run": "v2",
+        "operationId": "nasInventoryShow"
+      }
+    },
+    "/organizations/{organization}/network/nas/{nas}/discovery": {
+      "post": {
+        "summary": "Read actual NAS inventory and store a scoped snapshot",
+        "description": "Requires network.read and network.manage in unrestricted organization scope. Device reads do not grant provisioning approval. Raw scripts, comments and secrets are never returned.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "nas",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission or organization scope denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version, ownership, capability, or lifecycle conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "419": {
+            "description": "CSRF invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Configured adapter unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Fresh read-only inventory snapshot.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/NasInventorySnapshot"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-completion-run": "v2",
+        "operationId": "nasInventoryDiscover"
+      }
+    },
+    "/organizations/{organization}/subscriptions/{subscription}/plan-changes/{change}/rollback": {
+      "post": {
+        "summary": "Queue a reviewed return to the original package",
+        "description": "Requires scoped read permissions plus subscriptions.manage, billing.adjust and network.provision. A new intent version returns the reviewed original mapping. Cancellation and manual refund review wait for a fresh verified original session; no funds are transferred. Historical quotes without from_mapping_id require an explicit unique original_mapping_id.",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "subscription",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "change",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": [],
+            "csrfToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PlanChange"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission or unrestricted-scope requirement denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped object not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Concurrent change, stale quote or ledger conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Rollback intent queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PlanChange"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": [
+          "billing.read",
+          "subscriptions.read",
+          "catalog.read",
+          "network.read",
+          "subscriptions.manage",
+          "billing.adjust"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanChangeRollbackInput"
+              }
+            }
+          }
+        },
+        "x-completion-run": "v2",
+        "operationId": "planChangeRollback"
       }
     }
   },
@@ -28130,7 +28633,14 @@
             ]
           },
           "calculation": {
-            "$ref": "#/components/schemas/BillingPreview"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BillingPreview"
+              },
+              {
+                "$ref": "#/components/schemas/PlanChangeCorrectionCalculation"
+              }
+            ]
           },
           "issuance_basis": {
             "type": "string",
@@ -33314,6 +33824,84 @@
           },
           "network_verified": {
             "const": false
+          },
+          "from_mapping_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "billing_mode": {
+            "type": "string",
+            "enum": [
+              "prepaid",
+              "postpaid"
+            ]
+          },
+          "current_charge_idr": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000000
+          },
+          "future_charge_idr": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000000
+          },
+          "future_cycles": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "cycle_id",
+                "invoice_id",
+                "period_start",
+                "period_end",
+                "original_amount_idr",
+                "target_amount_idr",
+                "supplement_idr"
+              ],
+              "properties": {
+                "cycle_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "invoice_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "period_start": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "period_end": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "original_amount_idr": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000000000
+                },
+                "target_amount_idr": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000000000
+                },
+                "supplement_idr": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000000000
+                }
+              }
+            }
           }
         },
         "required": [
@@ -33341,7 +33929,12 @@
           "quoted_charge_idr",
           "payment_required_before_network",
           "anchor_day",
-          "network_verified"
+          "network_verified",
+          "from_mapping_id",
+          "billing_mode",
+          "current_charge_idr",
+          "future_charge_idr",
+          "future_cycles"
         ]
       },
       "PlanChangeInput": {
@@ -33475,7 +34068,8 @@
               "network_pending",
               "applied",
               "cancelled",
-              "review_required"
+              "review_required",
+              "rollback_pending"
             ]
           },
           "actual_charge_idr": {
@@ -33530,7 +34124,7 @@
             ]
           },
           "quote": {
-            "$ref": "#/components/schemas/PlanChangeQuote"
+            "$ref": "#/components/schemas/StoredPlanChangeQuote"
           },
           "reason": {
             "type": "string",
@@ -33566,6 +34160,83 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 1000000000000
+          },
+          "current_intent_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rollback_request_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rollback_intent_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rollback_mapping_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rollback_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rollback_requested_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rollback_verified_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -33600,7 +34271,14 @@
           "updated_at",
           "cancellation_reason",
           "network_verified",
-          "refund_outstanding_idr"
+          "refund_outstanding_idr",
+          "current_intent_version",
+          "rollback_request_id",
+          "rollback_intent_version",
+          "rollback_mapping_id",
+          "rollback_reason",
+          "rollback_requested_at",
+          "rollback_verified_at"
         ]
       },
       "PlanChangeOption": {
@@ -37680,6 +38358,625 @@
           "services",
           "invoice_issues",
           "enrichment_required"
+        ]
+      },
+      "NasInventoryProfile": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "remote_id",
+          "name",
+          "rate_limit",
+          "local_address",
+          "parent_queue",
+          "has_scripts",
+          "ownership_tag",
+          "local_references",
+          "fingerprint"
+        ],
+        "properties": {
+          "remote_id": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^\\*[0-9a-fA-F]+$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "rate_limit": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "local_address": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "parent_queue": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "has_scripts": {
+            "type": "boolean"
+          },
+          "ownership_tag": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "local_references": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      },
+      "NasInventoryCapabilities": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "routeros_version",
+          "board_name",
+          "architecture",
+          "ppp_profiles",
+          "local_reference_counts",
+          "radius",
+          "dhcp",
+          "ipv6"
+        ],
+        "properties": {
+          "routeros_version": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "board_name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "architecture": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "ppp_profiles": {
+            "const": "observed"
+          },
+          "local_reference_counts": {
+            "type": "string",
+            "enum": [
+              "observed",
+              "unavailable"
+            ]
+          },
+          "radius": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "use_radius"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "observed",
+                  "unavailable"
+                ]
+              },
+              "use_radius": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "dhcp": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "servers"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "observed",
+                  "unavailable"
+                ]
+              },
+              "servers": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "ipv6": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "disabled"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "observed",
+                  "unavailable"
+                ]
+              },
+              "disabled": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "NasInventorySnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "nas_id",
+          "observed_at",
+          "expires_at",
+          "stale",
+          "digest",
+          "capabilities",
+          "profiles"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nas_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/NasInventoryCapabilities"
+          },
+          "profiles": {
+            "type": "array",
+            "maxItems": 512,
+            "items": {
+              "$ref": "#/components/schemas/NasInventoryProfile"
+            }
+          }
+        }
+      },
+      "StoredPlanChangeQuote": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "intent_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "intent_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483646
+          },
+          "from_product_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "from_product_revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483646
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "product_revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483646
+          },
+          "mapping_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "pay_first",
+              "next_bill",
+              "next_period"
+            ]
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "upgrade",
+              "downgrade",
+              "lateral"
+            ]
+          },
+          "quoted_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "period_start": {
+            "type": "string",
+            "format": "date"
+          },
+          "period_end": {
+            "type": "string",
+            "format": "date"
+          },
+          "scheduled_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "recurring_effective_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "old_monthly_idr": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000000
+          },
+          "new_monthly_idr": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000000
+          },
+          "monthly_difference_idr": {
+            "type": "integer",
+            "minimum": -1000000000000,
+            "maximum": 1000000000000
+          },
+          "period_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 31
+          },
+          "remaining_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 31
+          },
+          "rounding": {
+            "type": "string",
+            "enum": [
+              "floor",
+              "half_up"
+            ]
+          },
+          "quoted_charge_idr": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000000
+          },
+          "payment_required_before_network": {
+            "type": "boolean"
+          },
+          "anchor_day": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 31
+          },
+          "network_verified": {
+            "const": false
+          },
+          "from_mapping_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "billing_mode": {
+            "type": "string",
+            "enum": [
+              "prepaid",
+              "postpaid"
+            ]
+          },
+          "current_charge_idr": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000000
+          },
+          "future_charge_idr": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000000
+          },
+          "future_cycles": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "cycle_id",
+                "invoice_id",
+                "period_start",
+                "period_end",
+                "original_amount_idr",
+                "target_amount_idr",
+                "supplement_idr"
+              ],
+              "properties": {
+                "cycle_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "invoice_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "period_start": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "period_end": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "original_amount_idr": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000000000
+                },
+                "target_amount_idr": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000000000
+                },
+                "supplement_idr": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000000000
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "subscription_id",
+          "intent_id",
+          "intent_version",
+          "from_product_id",
+          "from_product_revision",
+          "product_id",
+          "product_revision",
+          "mapping_id",
+          "mode",
+          "direction",
+          "quoted_on",
+          "period_start",
+          "period_end",
+          "scheduled_on",
+          "recurring_effective_on",
+          "old_monthly_idr",
+          "new_monthly_idr",
+          "monthly_difference_idr",
+          "period_days",
+          "remaining_days",
+          "rounding",
+          "quoted_charge_idr",
+          "payment_required_before_network",
+          "anchor_day",
+          "network_verified"
+        ]
+      },
+      "PlanChangeCorrectionCalculation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "plan_change_id",
+          "applied_on",
+          "termination_cutoff_on",
+          "components",
+          "total_idr"
+        ],
+        "properties": {
+          "plan_change_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "applied_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "termination_cutoff_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "components": {
+            "type": "array",
+            "maxItems": 13,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "period_start",
+                "period_end",
+                "amount_idr"
+              ],
+              "properties": {
+                "period_start": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "period_end": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "amount_idr": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000000000
+                }
+              }
+            }
+          },
+          "total_idr": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000000
+          }
+        }
+      },
+      "PlanChangeRollbackInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "expected_intent_version",
+          "reason",
+          "confirmed"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expected_intent_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483646
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "confirmed": {
+            "const": true
+          },
+          "original_mapping_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PortalRetainedTraffic": {
+        "type": "object",
+        "properties": {
+          "buckets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NocTrafficBucket"
+            },
+            "maxItems": 500
+          },
+          "interval_seconds": {
+            "type": "integer",
+            "enum": [
+              60,
+              3600,
+              86400
+            ]
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ownership_start": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "buckets",
+          "interval_seconds",
+          "from",
+          "until",
+          "ownership_start"
         ]
       }
     }

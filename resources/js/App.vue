@@ -65,9 +65,9 @@ onUnmounted(() => {
                     <h2 aria-live="polite">
                         <span class="indicator" :class="status" aria-hidden="true"></span>{{ label }}
                     </h2>
-                    <p v-if="status === 'ready'">Aplikasi dan penyimpanan data dapat diakses.</p>
-                    <p v-else-if="status === 'unavailable'">Periksa konfigurasi database atau ulangi pemeriksaan.</p>
-                    <p v-else>Mengecek ketersediaan schema core.</p>
+                    <p v-if="status === 'ready'">Layanan aplikasi dapat dihubungi.</p>
+                    <p v-else-if="status === 'unavailable'">Layanan sedang tidak tersedia. Coba periksa kembali.</p>
+                    <p v-else>Memeriksa koneksi aplikasi.</p>
                 </div>
                 <button type="button" :disabled="status === 'checking'" @click="checkHealth">Periksa ulang</button>
             </div>

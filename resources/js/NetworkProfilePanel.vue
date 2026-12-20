@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { request } from './api';
 import type { Page } from './catalog';
 type Operation = { id: string; mapping_id: string; mode: string; status: string; version: number; preview_sha256: string; expires_at: string; desired: Record<string, string>; preview: unknown; last_error: string | null; applied_at: string | null };
+type Mapping = { id: string; local_profile: string; radius_group: string; nas_id: string; product_revision: number };
 const props = defineProps<{ organization: { id: number; permissions: string[]; access_scope?: { all: boolean } }; disabled: boolean }>();
 const rows = ref<Page<Operation> | null>(null);
 const selected = ref<Operation | null>(null);
@@ -10,9 +11,20 @@ const mapping = ref('');
 const mode = ref('create');
 const reason = ref('');
 const loading = ref(false);
+const mappings = ref<Page<Mapping> | null>(null);
+const mappingLoading = ref(false);
+const mappingError = ref('');
+const busy = computed(() => props.disabled || loading.value || mappingLoading.value);
 const error = ref('');
 const notice = ref('');
 const canManage = computed(() => props.organization.access_scope?.all !== false && ['network.manage', 'network.review'].every(p => props.organization.permissions.includes(p)));
+async function loadMappings(page = 1) {
+    mappingLoading.value = true; mappingError.value = '';
+    try { mappings.value = await request<Page<Mapping>>(`/organizations/${props.organization.id}/network/mappings?page=${page}`); }
+    catch (e) { mappingError.value = e instanceof Error ? e.message : 'Mapping profil belum dapat dimuat.'; }
+    finally { mappingLoading.value = false; }
+}
+watch([mapping, mode, reason], () => { selected.value = null; notice.value = ''; });
 async function load(page = 1) {
     loading.value = true; error.value = '';
     try { rows.value = await request<Page<Operation>>(`/organizations/${props.organization.id}/network/profile-operations?page=${page}`); }
@@ -41,7 +53,7 @@ async function confirm() {
     } catch (e) { error.value = e instanceof Error ? e.message : 'Konfirmasi gagal. Buat preview baru jika kondisi profil berubah.'; }
     finally { loading.value = false; }
 }
-onMounted(() => void load());
+onMounted(() => { void load(); if (canManage.value) void loadMappings(); });
 </script>
 <template>
     <section class="admin-panel" aria-labelledby="managed-profile-title" :aria-busy="loading">
@@ -49,7 +61,10 @@ onMounted(() => void load());
         <p>Profil mengikuti kecepatan revisi produk pada mapping. Adopsi memerlukan profil yang cocok; rekonsiliasi hanya mengubah profil yang sudah dimiliki aplikasi dan dikonfirmasi operator.</p>
         <p v-if="error" class="error" role="alert">{{ error }}</p><p v-if="notice" class="notice" role="status">{{ notice }}</p>
         <form v-if="canManage" class="admin-form" @submit.prevent="preview">
-            <label>Mapping ID<input v-model="mapping" required maxlength="36" :disabled="disabled || loading" /></label>
+            <p v-if="mappingError" class="form-error" role="alert">{{ mappingError }} <button type="button" class="secondary-button" :disabled="busy" @click="loadMappings()">Coba lagi</button></p>
+            <label>Mapping profil<select v-model="mapping" required :disabled="busy"><option value="">Pilih profil yang sudah dipetakan</option><option v-for="row in mappings?.data" :key="row.id" :value="row.id">{{ row.local_profile }} · {{ row.radius_group }} · revisi {{ row.product_revision }} · NAS {{ row.nas_id.slice(0,8) }}</option></select></label>
+            <p v-if="mappings && !mappings.data.length" class="empty-state">Belum ada mapping profil. Tambahkan mapping pada inventaris jaringan terlebih dahulu.</p>
+            <div v-if="mappings && mappings.last_page > 1" class="admin-pagination"><button type="button" class="secondary-button" :disabled="busy || mappings.current_page <= 1" @click="loadMappings(mappings.current_page-1)">Mapping sebelumnya</button><span>{{ mappings.current_page }} / {{ mappings.last_page }}</span><button type="button" class="secondary-button" :disabled="busy || mappings.current_page >= mappings.last_page" @click="loadMappings(mappings.current_page+1)">Mapping berikutnya</button></div>
             <label>Operasi<select v-model="mode" :disabled="disabled || loading"><option value="create">Buat profil baru</option><option value="adopt">Adopsi profil yang cocok</option><option value="reconcile">Perbaiki profil terkelola</option></select></label>
             <label>Alasan<textarea v-model="reason" required maxlength="500" rows="2" :disabled="disabled || loading" /></label>
             <button type="submit" :disabled="disabled || loading || !mapping.trim() || !reason.trim()">Baca preview aktual</button>

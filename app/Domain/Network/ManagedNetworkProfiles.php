@@ -3,6 +3,7 @@
 namespace App\Domain\Network;
 
 use App\Domain\Identity\Audit;
+use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -87,15 +88,22 @@ final class ManagedNetworkProfiles
             }
             if ($mode === 'adopt' && ($snapshot['local'] === null || $snapshot['radius'] === [] || $snapshot['radius_owner'] !== null
                 || $snapshot['local']['rate-limit'] !== $rate || $snapshot['local']['local-address'] !== $gateway
-                || $snapshot['radius'][0]['value'] !== $rate || str_starts_with($snapshot['local']['comment'], 'madn-profile:'))) {
+                || $snapshot['radius'][0]['value'] !== $rate || str_contains($snapshot['local']['comment'], 'madn-profile:'))) {
                 throw new RuntimeException('external_profile_not_compatible');
             }
-            if ($mode === 'reconcile' && ($snapshot['local'] === null || $snapshot['local']['comment'] !== self::tag($mappingId, $owned->version)
+            if ($mode === 'reconcile' && ($snapshot['local'] === null || self::ownerTag($snapshot['local']['comment']) !== self::tag($mappingId, $owned->version)
                 || ($snapshot['radius_owner']['mapping_id'] ?? null) !== $mappingId || ($snapshot['radius_owner']['organization_id'] ?? null) !== $organization
                 || ($snapshot['radius_owner']['version'] ?? null) !== $owned->version)) {
                 throw new RuntimeException('profile_ownership_drift');
             }
-            $desired = ['name' => $mapping->local_profile, 'rate-limit' => $rate, 'local-address' => $gateway, 'comment' => self::tag($mappingId, $version)];
+            $comment = self::tag($mappingId, $version);
+            if ($mode === 'adopt' && $snapshot['local']['comment'] !== '') {
+                $comment = $snapshot['local']['comment']."\n".$comment;
+            } elseif ($mode === 'reconcile') {
+                $previous = self::tag($mappingId, $owned->version);
+                $comment = substr($snapshot['local']['comment'], 0, -strlen($previous)).$comment;
+            }
+            $desired = ['name' => $mapping->local_profile, 'rate-limit' => $rate, 'local-address' => $gateway, 'comment' => $comment];
             $id = (string) Str::uuid();
             DB::table('network_profile_operations')->insert(['id' => $id, 'organization_id' => $organization, 'mapping_id' => $mappingId,
                 'nas_id' => $mapping->nas_id, 'request_id' => $requestId, 'mode' => $mode, 'version' => $version,
@@ -229,6 +237,12 @@ final class ManagedNetworkProfiles
         return 'madn-profile:'.$mapping.':v'.$version;
     }
 
+    public static function ownerTag(string $comment): ?string
+    {
+        return preg_match('/(?:^|\n)(madn-profile:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:v[1-9][0-9]{0,8})$/D', $comment, $parts)
+            ? $parts[1] : null;
+    }
+
     public static function digest(array $snapshot): string
     {
         $canonical = function (array $data) use (&$canonical): array {
@@ -258,7 +272,7 @@ final class ManagedNetworkProfiles
         return $mapping;
     }
 
-    private static function aaa(): \Illuminate\Database\Connection
+    private static function aaa(): Connection
     {
         $aaa = DB::connection('aaa');
         if ($aaa->getDatabaseName() === DB::connection()->getDatabaseName()) {

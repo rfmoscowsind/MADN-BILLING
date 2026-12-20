@@ -47,7 +47,7 @@ return new class extends Migration
             $table->foreign(['organization_id', 'nas_id', 'mapping_id'], 'profile_operation_mapping_fk')->references(['organization_id', 'nas_id', 'id'])->on('network_profile_mappings')->restrictOnDelete();
             $table->index(['organization_id', 'status', 'available_at']);
         });
-        DB::statement("ALTER TABLE managed_network_profiles ADD CONSTRAINT managed_profile_versions CHECK (version>0 AND applied_version>=0 AND applied_version<=version)");
+        DB::statement('ALTER TABLE managed_network_profiles ADD CONSTRAINT managed_profile_versions CHECK (version>0 AND applied_version>=0 AND applied_version<=version)');
         DB::statement("ALTER TABLE network_profile_operations ADD CONSTRAINT profile_operation_valid CHECK (version>0 AND attempts>=0 AND mode IN ('create','adopt','reconcile') AND status IN ('preview','queued','applied','failed') AND (status='preview' OR confirmed_at IS NOT NULL))");
         DB::statement("CREATE UNIQUE INDEX profile_operation_current ON network_profile_operations(organization_id,mapping_id) WHERE status IN ('queued','failed')");
     }

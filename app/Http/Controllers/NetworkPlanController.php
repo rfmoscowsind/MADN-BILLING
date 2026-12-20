@@ -235,7 +235,7 @@ final class NetworkPlanController
                     $intent = $this->table($organization, 'network_intents')->where('id', $data['intent_id'])->first();
                     abort_unless($intent, 404);
                     abort_unless($intent->domain_id === $pool->domain_id && $intent->released_at === null, 409);
-                    abort_if($this->table($organization, 'subscriptions')->where('id', $intent->subscription_id)->whereIn('status', ['cancelled','terminating','terminated'])->exists(), 409);
+                    abort_if($this->table($organization, 'subscriptions')->where('id', $intent->subscription_id)->whereIn('status', ['cancelled', 'terminating', 'terminated'])->exists(), 409);
                     abort_if($this->table($organization, 'ipv6_reservations')->where('intent_id', $intent->id)->exists(), 409);
                 }
                 abort_if($this->table($organization, 'ipv6_reservations')->whereNull('released_at')->where('domain_id', $pool->domain_id)

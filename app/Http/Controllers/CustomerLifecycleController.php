@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Domain\Billing\RecurringBilling;
 use App\Domain\Identity\Audit;
+use App\Domain\Identity\IdentitySession;
 use App\Domain\Identity\MembershipScope;
 use App\Domain\Identity\OrganizationAccess as Access;
 use App\Domain\Network\NetworkRelease;
@@ -172,12 +174,20 @@ final class CustomerLifecycleController
             MembershipScope::requireResource($request->user(), $organization, 'subscription', $row->subscription_id);
             DB::table('subscriptions')->where('organization_id', $organization)->where('id', $row->subscription_id)->lockForUpdate()->first();
 
-            Access::requirePermission($request->user(), $organization, 'network.provision');
+            $actor = IdentitySession::current($request);
+            Access::requirePermission($actor, $organization, 'orders.cancel_approved');
+            Access::requirePermission($actor, $organization, 'network.provision');
             try {
-                return NetworkRelease::confirmAndRelease($organization, $row->subscription_id, (int) $data['expected_intent_version'], $row->id, $request->user()->id);
+                $result = NetworkRelease::confirmAndRelease($organization, $row->subscription_id, (int) $data['expected_intent_version'], $row->id, $actor->id);
             } catch (\RuntimeException) {
                 abort(409);
             }
+            $actor = IdentitySession::current($request);
+            Access::requirePermission($actor, $organization, 'orders.cancel_approved');
+            Access::requirePermission($actor, $organization, 'network.provision');
+            MembershipScope::requireResource($actor, $organization, 'subscription', $row->subscription_id);
+
+            return ['status' => $result['status'], 'release_id' => $result['release_id']];
         });
 
         return response()->json(['data' => $result]);
@@ -244,7 +254,7 @@ final class CustomerLifecycleController
         $row = DB::transaction(function () use ($request, $organization, $subscription): object {
             $this->lockOrganization($organization);
             $this->authorizeSubscription($request, $organization, $subscription, true);
-            DB::table('subscriptions')->where('organization_id', $organization)->where('id', $subscription)->lockForUpdate()->first();
+            $sub = DB::table('subscriptions')->where('organization_id', $organization)->where('id', $subscription)->lockForUpdate()->first();
             $query = DB::table('service_terminations')->where('organization_id', $organization)->where('subscription_id', $subscription);
             $row = (clone $query)->lockForUpdate()->first();
             abort_unless($row, 404);
@@ -253,13 +263,29 @@ final class CustomerLifecycleController
             }
             Access::requirePermission($request->user(), $organization, 'network.provision');
             try {
-                NetworkRelease::confirmAndRelease($organization, $subscription, (int) ($row->expected_intent_version ?? 0), $row->id, $request->user()->id);
+                $release = NetworkRelease::confirmAndRelease($organization, $subscription, (int) ($row->expected_intent_version ?? 0), $row->id, $request->user()->id);
             } catch (\RuntimeException) {
                 abort(409);
             }
-            $query->update(['status' => 'terminated', 'terminated_at' => now(), 'completed_by' => $request->user()->id]);
+            $this->authorizeSubscription($request, $organization, $subscription, true);
+            Access::requirePermission(IdentitySession::current($request), $organization, 'network.provision');
+            $disabledAt = isset($release['disabled_applied_at']) ? CarbonImmutable::parse($release['disabled_applied_at'])->utc() : null;
+            if ($disabledAt === null) {
+                // A never-active reservation has no earned-service shutdown instant.
+                // An enrolled or previously active service must supply real evidence.
+                abort_if($sub->activated_at !== null || DB::table('billing_accounts')->where('organization_id', $organization)
+                    ->where('subscription_id', $subscription)->exists(), 409);
+                $effectiveAt = CarbonImmutable::parse($row->approved_at)->utc();
+            } else {
+                abort_if($disabledAt->greaterThan(CarbonImmutable::now())
+                    || $disabledAt->lessThan(CarbonImmutable::parse($row->approved_at)), 409);
+                $effectiveAt = $disabledAt;
+            }
+            $billing = RecurringBilling::finalizeTermination($organization, $sub, $effectiveAt->setTimezone('Asia/Jakarta')->toDateString());
+            $query->update(['status' => 'terminated', 'terminated_at' => $effectiveAt, 'completed_by' => $request->user()->id]);
             DB::table('subscriptions')->where('id', $subscription)->update(['status' => 'terminated', 'updated_at' => now()]);
-            Audit::record('subscription.terminated', $request->user()->id, $organization, $subscription, ['termination_id' => $row->id]);
+            Audit::record('subscription.terminated', $request->user()->id, $organization, $subscription,
+                ['termination_id' => $row->id, 'disabled_applied_at' => $disabledAt?->toISOString(), 'billing' => $billing]);
 
             return $query->first();
         });
@@ -297,11 +323,12 @@ final class CustomerLifecycleController
 
     private function authorizeSubscription(Request $request, int $organization, string $subscription, bool $write = false): void
     {
-        Access::requirePermission($request->user(), $organization, 'subscriptions.read');
+        $actor = IdentitySession::current($request);
+        Access::requirePermission($actor, $organization, 'subscriptions.read');
         if ($write) {
-            Access::requirePermission($request->user(), $organization, 'subscriptions.terminate');
+            Access::requirePermission($actor, $organization, 'subscriptions.terminate');
         }
-        MembershipScope::requireResource($request->user(), $organization, 'subscription', $subscription);
+        MembershipScope::requireResource($actor, $organization, 'subscription', $subscription);
     }
 
     private function lockOrganization(int $organization): void
@@ -313,9 +340,15 @@ final class CustomerLifecycleController
     {
         $query = DB::table('network_intents')->where('organization_id', $organization)->where('subscription_id', $subscription);
         $intent = (clone $query)->lockForUpdate()->first();
-        if ($intent === null || $intent->desired_state === 'disabled') {
+        if ($intent === null) {
             return $intent;
         }
+        abort_if($intent->released_at !== null, 409);
+        if (NetworkRelease::neverProjected($intent)) {
+            return $intent;
+        }
+        // Even an already disabled service needs this approval's own version and
+        // verified completion time; an older cuti/security receipt is not its cutoff.
         $query->update(['desired_state' => 'disabled', 'version' => (int) $intent->version + 1]);
         $intent = $query->first();
         Provisioning::queue($intent);

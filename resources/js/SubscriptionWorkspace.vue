@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { request } from './api';
+import { pendingWrites, request } from './api';
 import { rupiah, type Product, type Page, type Subscription } from './catalog';
 import InstallationOrderPanel from './InstallationOrderPanel.vue';
 import BillingPreviewPanel from './BillingPreviewPanel.vue';
@@ -36,7 +36,7 @@ const query = ref('');
 const loading = ref(false);
 const error = ref('');
 const notice = ref('');
-const busy = computed(() => props.disabled || loading.value);
+const busy = computed(() => props.disabled || loading.value || pendingWrites.value > 0);
 function fail(e: unknown) { error.value = e instanceof Error ? e.message : 'Permintaan gagal.'; }
 async function load(next = 1, keepOrder = false) {
     loading.value = true; error.value = ''; rows.value = null;

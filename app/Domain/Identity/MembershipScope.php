@@ -43,6 +43,9 @@ final class MembershipScope
         if ($parent['all']) {
             return true;
         }
+        if (! self::hasRestrictions($parent)) {
+            return false;
+        }
         if ($child['all']) {
             return false;
         }
@@ -185,6 +188,9 @@ final class MembershipScope
         if ($scope['all']) {
             return $query;
         }
+        if (! self::hasRestrictions($scope)) {
+            return $query->whereRaw('false');
+        }
         $query->where($alias.'.is_owner', false)->whereRaw("($alias.access_scope->>'all')::boolean = false");
         foreach (self::DIMENSIONS as $key) {
             if ($scope[$key] !== []) {
@@ -198,6 +204,7 @@ final class MembershipScope
     public static function assertLocationInput(User $user, int $organization, array $input, bool $existing = false): void
     {
         $scope = self::forUser($user, $organization);
+        abort_if(! $scope['all'] && ! self::hasRestrictions($scope), 403);
         foreach (['area_scope_id' => ['area', 'area_ids'], 'pop_scope_id' => ['pop', 'pop_ids']] as $field => [$kind, $key]) {
             $id = $input[$field] ?? null;
             if ($id !== null) {
@@ -213,9 +220,11 @@ final class MembershipScope
 
     public static function guardRoute(object $membership): void
     {
-        if (self::of($membership)['all']) {
+        $scope = self::of($membership);
+        if ($scope['all']) {
             return;
         }
+        abort_unless(self::hasRestrictions($scope), 403);
         /** @var Request $request */
         $request = request();
         $action = $request->route()?->getActionName();
@@ -248,5 +257,16 @@ final class MembershipScope
                 $query->whereIn($alias.'.'.$column, $scope[$key]);
             }
         }
+    }
+
+    private static function hasRestrictions(array $scope): bool
+    {
+        foreach (self::DIMENSIONS as $dimension) {
+            if ($scope[$dimension] !== []) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

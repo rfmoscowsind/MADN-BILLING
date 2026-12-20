@@ -75,6 +75,7 @@ const missingInRouter = [...declared].filter(key => !actual.has(key));
 const failures = [];
 const coverage = new Set();
 const responseCoverage = new Set();
+const successCoverage = new Set();
 const errorValidator = ajv.compile({ $ref: `${rootId}#/components/schemas/Error` });
 let rejectedUnknownRoutes = 0;
 let checked = 0;
@@ -104,20 +105,30 @@ for (const line of (await readFile(capturePath, 'utf8')).split('\n')) {
     const validator = validators.get(`${operationKey} ${documentedStatus} ${mediaType}`);
     if (!validator) {
         if (sample.body !== null && sample.body !== '') failures.push({ sample: checked, operation: operationKey, status, media_type: mediaType, kind: 'undocumented_response_body' });
-        else passed++;
+        else {
+            passed++;
+            if (sample.status >= 200 && sample.status < 300) successCoverage.add(operationKey);
+        }
         continue;
     }
-    if (validator(sample.body)) passed++;
+    if (validator(sample.body)) {
+        passed++;
+        if (sample.status >= 200 && sample.status < 300) successCoverage.add(operationKey);
+    }
     else failures.push({ sample: checked, operation: operationKey, status, kind: 'schema_mismatch', errors: validator.errors.map(error => ({ keyword: error.keyword, instancePath: error.instancePath, schemaPath: error.schemaPath, message: error.message, params: error.params })) });
 }
+const newOperations = operations.filter(entry => entry.operation['x-completion-run'] === 'v2').map(entry => `${entry.method} ${entry.path}`);
+const unverifiedNewOperations = newOperations.filter(key => !successCoverage.has(key));
 const report = {
-    ok: checked > 0 && failures.length === 0 && missingInContract.length === 0 && missingInRouter.length === 0,
+    ok: checked > 0 && failures.length === 0 && missingInContract.length === 0 && missingInRouter.length === 0 && unverifiedNewOperations.length === 0,
     scope: 'OpenAPI 3.1 response schemas from synthetic Laravel HTTP tests; route inventory and local references; CSV columns separately asserted by feature tests',
     contract_version: contract.info.version, declared_operations: declared.size, actual_operations: actual.size,
     compiled_schemas: compiledSchemas, checked_references: referenceCount,
     responses_checked: checked, responses_passed: passed, responses_failed: failures.length,
     covered_operations: coverage.size, covered_operation_status_pairs: responseCoverage.size,
     negative_route_errors_validated: rejectedUnknownRoutes,
+    new_operations_requiring_success: newOperations.length,
+    unverified_new_operations: unverifiedNewOperations,
     unobserved_operations: [...declared].filter(key => !coverage.has(key)),
     missing_in_contract: missingInContract, missing_in_router: missingInRouter, failures,
 };

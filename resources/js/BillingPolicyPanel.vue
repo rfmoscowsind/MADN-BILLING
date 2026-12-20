@@ -30,6 +30,7 @@ async function load() {
     try {
         if (props.customerId) {
             const result = await request<{ global: Policy | null; override: Override | null; effective: Policy | null; can_configure:boolean }>(path);
+            if (!result) throw new Error('Kebijakan billing pelanggan belum tersedia. Muat ulang pengaturan.');
             customerCanConfigure.value = result.can_configure;
             global.value = result?.global ?? null;
             effective.value = result?.effective ?? null;

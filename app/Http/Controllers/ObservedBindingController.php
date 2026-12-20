@@ -51,7 +51,7 @@ final class ObservedBindingController
             $capturedAt = CarbonImmutable::parse($observed['observed_at']);
             abort_if($capturedAt->isFuture() || $capturedAt->lt(now()->subSeconds(900)), 409, 'Observation expired before binding; read fresh evidence again.');
             $sub = DB::table('subscriptions')->where('organization_id', $organization)->where('id', $extra['subscription_id'])->lockForUpdate()->first();
-            abort_unless($sub && ! in_array($sub->status, ['cancelled','terminating','terminated'], true), 404);
+            abort_unless($sub && ! in_array($sub->status, ['cancelled', 'terminating', 'terminated'], true), 404);
             abort_unless(DB::table('product_revisions')->where('organization_id', $organization)->where('product_id', $sub->product_id)->where('revision', $sub->product_revision)->where('access_type', 'pppoe')->exists(), 409);
             $intent = DB::table('network_intents')->where('organization_id', $organization)->where('subscription_id', $sub->id)->first();
             abort_if($intent && ($intent->nas_id !== $data['nas_id'] || $intent->pppoe_username !== $observed['username'] || ! AddressMode::matches($intent, $observed['ip_address'])), 409);

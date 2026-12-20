@@ -120,6 +120,20 @@ function section(page, heading) {
     return page.getByRole('heading', { name: heading, exact: true }).locator('xpath=ancestor::section[1]');
 }
 
+async function formSelect(panel, label) {
+    // A wrapping label includes its option text in getByLabel's text matcher.
+    // Keep the exact visible label assertion separate from native selection.
+    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const select = panel.locator('label').filter({ hasText: new RegExp('^\\s*' + escaped) }).locator(':scope > select');
+    await select.waitFor({ state: 'attached' });
+    assert.equal(await select.count(), 1, 'The named field must identify exactly one native select.');
+    const actualLabel = await select.locator('xpath=parent::label').evaluate(element =>
+        [...element.childNodes].filter(node => node.nodeType === Node.TEXT_NODE)
+            .map(node => node.textContent).join('').replace(/\s+/g, ' ').trim());
+    assert.equal(actualLabel, label, 'The native select must retain its exact visible field label.');
+    return select;
+}
+
 function invoiceSnapshot(row) {
     assert.ok(row, 'Expected synthetic invoice to exist.');
     return Object.fromEntries(['id', 'subscription_id', 'kind', 'amount_idr', 'net_idr', 'credited_idr', 'paid_at', 'waived_at']
@@ -240,7 +254,7 @@ try {
         await amount.waitFor();
         assert.equal(await amount.count(), 1, 'The selected receipt has exactly one real allocation.');
         assert.equal(await amount.getAttribute('max'), '100000');
-        await panel.getByLabel('Jenis koreksi', { exact: true }).selectOption('reversal');
+        await (await formSelect(panel, 'Jenis koreksi')).selectOption('reversal');
         await amount.fill('40000');
         await panel.getByLabel('Jatuh tempo invoice pengganti', { exact: true }).fill(today);
         await panel.getByLabel(/^Referensi bukti eksternal/).fill('synthetic-browser-reversal-' + runId);
@@ -292,8 +306,8 @@ try {
         await panel.getByText('Ajukan perubahan paket', { exact: true }).click();
         await panel.getByRole('button', { name: 'Muat pilihan paket', exact: true }).click();
         await panel.getByRole('option', { name: /Synthetic browser upgrade/ }).waitFor({ state: 'attached' });
-        await panel.getByLabel('Paket tujuan', { exact: true }).selectOption(targetMapping);
-        await panel.getByLabel('Waktu perubahan', { exact: true }).selectOption('pay_first');
+        await (await formSelect(panel, 'Paket tujuan')).selectOption(targetMapping);
+        await (await formSelect(panel, 'Waktu perubahan')).selectOption('pay_first');
         const preview = await submitted(page, planPath + '/preview', () => panel.getByRole('button', { name: 'Hitung penawaran', exact: true }).click());
         assert.equal(preview.status, 200);
         assert.equal(preview.payload.data.product_id, targetProduct);
@@ -334,13 +348,13 @@ try {
     await run(3, async () => {
         await menu.getByRole('button', { name: 'Kompensasi', exact: true }).click();
         const content = page.locator('.workspace-content');
-        await content.getByLabel('Sasaran', { exact: true }).selectOption('subscriptions');
+        await (await formSelect(content, 'Sasaran')).selectOption('subscriptions');
         await content.getByLabel('Cari pelanggan', { exact: true }).fill('Synthetic browser account');
         await content.getByRole('button', { name: 'Cari pelanggan', exact: true }).click();
         await content.getByRole('option', { name: 'Synthetic browser account', exact: true }).waitFor({ state: 'attached' });
-        await content.getByLabel('Pelanggan', { exact: true }).selectOption(customerId);
+        await (await formSelect(content, 'Pelanggan')).selectOption(customerId);
         await content.getByRole('checkbox', { name: /Synthetic browser postpaid/ }).check();
-        await content.getByLabel('Penerapan', { exact: true }).selectOption('postpaid_reconciliation');
+        await (await formSelect(content, 'Penerapan')).selectOption('postpaid_reconciliation');
         await content.getByLabel('Tanggal rekonsiliasi', { exact: true }).fill(today);
         const preview = await submitted(page, prefix + '/billing/compensations/preview',
             () => content.getByRole('button', { name: 'Pratinjau layanan terdampak', exact: true }).click());

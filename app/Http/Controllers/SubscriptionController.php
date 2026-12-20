@@ -93,6 +93,6 @@ final class SubscriptionController
     private function columns(): array
     {
         return ['s.*', 'r.name as product_name', 'r.billing_mode', 'r.access_type', 'r.monthly_price_idr', 'r.download_kbps',
-            'r.upload_kbps', 'r.installation_fee_idr', 'r.installation_timing'];
+            'r.upload_kbps', 'r.installation_fee_idr', 'r.installation_timing', 'r.postpaid_issuance', 'r.upgrade_mode'];
     }
 }

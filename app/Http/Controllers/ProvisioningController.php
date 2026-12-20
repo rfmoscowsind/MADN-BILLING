@@ -6,10 +6,10 @@ use App\Domain\Billing\TriPay;
 use App\Domain\Identity\Audit;
 use App\Domain\Identity\MembershipScope;
 use App\Domain\Identity\OrganizationAccess as Access;
-use App\Domain\Network\Provisioning;
 use App\Domain\Network\CircuitAccess;
 use App\Domain\Network\Ipv6Delegation;
 use App\Domain\Network\NetworkScope;
+use App\Domain\Network\Provisioning;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
@@ -29,8 +29,8 @@ final class ProvisioningController
         return response()->json(['data' => ['execution_enabled' => $enabled,
             'managed_profiles_configured' => $enabled && ($target['profile_management_verified'] ?? false) === true,
             'radius_authority_configured' => $enabled && ($target['radius_authority_verified'] ?? false) === true,
-            'circuit_access_configured' => $enabled && ($target['circuit_access']['verified'] ?? false) === true,
-            'ipv6_pd_configured' => $enabled && ($target['ipv6_pd_verified'] ?? false) === true && ($target['radius_authority_verified'] ?? false) === true,
+            'circuit_access_configured' => $enabled && CircuitAccess::capability($target),
+            'ipv6_pd_configured' => $enabled && Ipv6Delegation::capability($target),
             'supported_modes' => ['pppoe_fixed', 'pppoe_dynamic', 'ipoe_fixed', 'static_fixed'],
             'circuit_authority' => 'local', 'ipv6_pd_authority' => 'radius', 'live_state_verified' => false,
         ]]);

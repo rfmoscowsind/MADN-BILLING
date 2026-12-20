@@ -13,7 +13,7 @@ const names = [
     'owner dashboard displays the real scoped report and cohort drilldown',
     'theme preference persists through reload',
     'area creation persists through the actual scoped API',
-    'custom role exposes granular permissions and is saved',
+    'custom role saves through the actual API while parent navigation remains blocked',
     'compensation preview pins actual services and saves reviewed compensation',
     'customer signs into a self-scoped portal without staff navigation',
     'customer invoice and payment history match actual ledger records',
@@ -69,7 +69,7 @@ try{
     await run(2,async()=>{
         await menu.getByRole('button',{name:'Area & POP',exact:true}).click();
         const content=owner.page.locator('.workspace-content');await content.getByRole('heading',{name:'Area & POP',exact:true}).waitFor();
-        await content.getByLabel('Jenis',{exact:true}).selectOption('pop');await content.getByLabel('Nama',{exact:true}).fill(popName);
+        await content.getByRole('combobox',{name:/^Jenis/}).selectOption('pop');await content.getByLabel('Nama',{exact:true}).fill(popName);
         const created=await submitted(owner.page,prefix+'/access-scopes','POST',()=>content.getByRole('button',{name:'Tambah cakupan',exact:true}).click());assert.equal(created.status,201);
         await content.getByRole('cell',{name:popName,exact:true}).waitFor();
         const rows=await api(owner.page,prefix+'/access-scopes');assert.equal(rows.status,200);assert.ok(rows.payload.data.data.some(row=>row.name===popName&&row.kind==='pop'));
@@ -78,7 +78,24 @@ try{
         await menu.getByRole('button',{name:'Role',exact:true}).click();await owner.page.getByRole('button',{name:'Tambah role',exact:true}).click();
         await owner.page.getByLabel('Nama role',{exact:true}).fill(roleName);
         await owner.page.getByLabel('customers.read',{exact:true}).check();await owner.page.getByLabel('customers.edit',{exact:true}).check();
-        const created=await submitted(owner.page,prefix+'/roles','POST',()=>owner.page.getByRole('button',{name:'Simpan role',exact:true}).click());assert.equal(created.status,201);assert.deepEqual([...created.payload.data.permissions].sort(),['customers.edit','customers.read']);
+        // Delay forwarding the real request only; never replace its response.
+        // This exercises a slow save without allowing the parent workspace to
+        // unmount the active editor or log out before its outcome is known.
+        let release;
+        const held=new Promise(resolve=>{release=resolve;});
+        const roleUrl=base.origin+'/api/v1'+prefix+'/roles';
+        const holdWrite=async route=>{if(route.request().method()==='POST')await held;await route.continue();};
+        await owner.page.route(roleUrl,holdWrite);
+        let created;
+        try{
+            const saving=submitted(owner.page,prefix+'/roles','POST',()=>owner.page.getByRole('button',{name:'Simpan role',exact:true}).click());
+            await menu.locator('button:disabled').first().waitFor();
+            assert.equal(await menu.locator('button:not(:disabled)').count(),0);
+            assert.equal(await owner.page.getByRole('button',{name:'Keluar',exact:true}).isDisabled(),true);
+            release();
+            created=await saving;
+        }finally{release();await owner.page.unroute(roleUrl,holdWrite);}
+        assert.equal(created.status,201);assert.deepEqual([...created.payload.data.permissions].sort(),['customers.edit','customers.read']);
         await owner.page.getByText(roleName,{exact:true}).waitFor();
     });
     await run(4,async()=>{
@@ -86,7 +103,7 @@ try{
         await menu.getByRole('button',{name:'Kompensasi',exact:true}).click();const content=owner.page.locator('.workspace-content');
         await content.getByLabel('Cari pelanggan',{exact:true}).fill('Synthetic browser account');await content.getByRole('button',{name:'Cari pelanggan',exact:true}).click();
         await content.getByRole('option',{name:'Synthetic browser account',exact:true}).waitFor({state:'attached'});
-        await content.getByLabel('Pelanggan',{exact:true}).selectOption(required('QA_CUSTOMER_ID'));
+        await content.getByRole('combobox',{name:/^Pelanggan/}).selectOption(required('QA_CUSTOMER_ID'));
         const preview=await submitted(owner.page,prefix+'/billing/compensations/preview','POST',()=>content.getByRole('button',{name:'Pratinjau layanan terdampak',exact:true}).click());assert.equal(preview.status,200);assert.equal(preview.payload.data.count,3);assert.match(preview.payload.data.target_hash,/^[a-f0-9]{64}$/);
         await content.getByLabel('Referensi insiden',{exact:true}).fill(incident);await content.getByLabel('Referensi bukti gangguan',{exact:true}).fill('synthetic-browser-v2-evidence');await content.getByLabel('Durasi gangguan (menit)',{exact:true}).fill('60');await content.getByLabel('Nominal rupiah',{exact:true}).fill('1000');await content.getByLabel('Alasan',{exact:true}).fill('Synthetic isolated browser acceptance; no production outage.');
         await content.getByRole('checkbox',{name:/Dampak gangguan/}).check();
@@ -109,8 +126,17 @@ try{
         const payments=await api(customer.page,'/me/portal/'+binding+'/payments');assert.equal(payments.status,200);assert.equal(payments.payload.data.total,2);assert.equal(payments.payload.data.data.reduce((sum,row)=>sum+row.amount_idr,0),175000);
     });
     await run(7,async()=>{
-        await customer.page.getByRole('navigation',{name:'Navigasi pelanggan'}).getByRole('button',{name:'Layanan',exact:true}).click();await customer.page.getByRole('button',{name:'Lihat pemakaian',exact:true}).first().click();
-        await customer.page.getByText(/Data pemakaian belum tersedia untuk rentang dan sumber ini/).waitFor();assert.equal(await customer.page.locator('.actual-chart').count(),0);
+        await customer.page.getByRole('navigation',{name:'Navigasi pelanggan'}).getByRole('button',{name:'Layanan',exact:true}).click();
+        // These verified synthetic services deliberately have no collector rows.
+        // The actual Go/PostgreSQL bridge returns an empty sample set; an empty
+        // measurement must remain unknown, including both displayed totals.
+        const [response]=await Promise.all([
+            customer.page.waitForResponse(r=>new URL(r.url()).pathname.startsWith('/api/v1/me/portal/'+binding+'/services/')&&new URL(r.url()).pathname.endsWith('/usage')),
+            customer.page.getByRole('button',{name:'Lihat pemakaian',exact:true}).first().click(),
+        ]);
+        assert.equal(response.status(),200);const payload=await response.json();assert.deepEqual(payload.data.buckets,[]);assert.equal(payload.data.interval_seconds,300);
+        await customer.page.getByText('Belum ada interval yang dapat ditampilkan.',{exact:true}).waitFor();assert.equal(await customer.page.locator('.actual-chart').count(),0);
+        assert.deepEqual(await customer.page.getByRole('region',{name:'Grafik pemakaian terukur',exact:true}).locator('.finance-totals dd').allTextContents(),['—','—']);
     });
     await run(8,async()=>{
         await customer.page.setViewportSize({width:390,height:844});await customer.page.getByRole('navigation',{name:'Navigasi pelanggan'}).getByRole('button',{name:'Tagihan',exact:true}).click();await customer.page.locator('.portal-invoice').first().waitFor();

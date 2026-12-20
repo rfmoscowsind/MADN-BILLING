@@ -35,10 +35,10 @@ return new class extends Migration
             $table->foreignUuid('confirmed_by')->constrained('users')->restrictOnDelete();
             $table->jsonb('released_resources');
             $table->timestampTz('verified_at');
-            $table->foreign(['organization_id','subscription_id'])->references(['organization_id','id'])->on('subscriptions')->restrictOnDelete();
-            $table->foreign(['organization_id','intent_id'])->references(['organization_id','id'])->on('network_intents')->restrictOnDelete();
-            $table->unique(['organization_id','intent_id']);
-            $table->unique(['organization_id','termination_id']);
+            $table->foreign(['organization_id', 'subscription_id'])->references(['organization_id', 'id'])->on('subscriptions')->restrictOnDelete();
+            $table->foreign(['organization_id', 'intent_id'])->references(['organization_id', 'id'])->on('network_intents')->restrictOnDelete();
+            $table->unique(['organization_id', 'intent_id']);
+            $table->unique(['organization_id', 'termination_id']);
         });
     }
 
@@ -49,16 +49,16 @@ return new class extends Migration
         }
         Schema::dropIfExists('network_release_events');
         DB::statement('ALTER TABLE ipv6_reservations DROP CONSTRAINT ipv6_release_valid');
-        Schema::table('ipv6_reservations', fn (Blueprint $table) => $table->dropColumn(['released_at','release_reference']));
+        Schema::table('ipv6_reservations', fn (Blueprint $table) => $table->dropColumn(['released_at', 'release_reference']));
         DB::statement('ALTER TABLE network_intents DROP CONSTRAINT released_intent_disabled');
-        foreach (['network_intent_reserved_ip_unique','network_intent_mac_unique','network_intent_circuit_unique'] as $index) {
+        foreach (['network_intent_reserved_ip_unique', 'network_intent_mac_unique', 'network_intent_circuit_unique'] as $index) {
             DB::statement('DROP INDEX '.$index);
         }
         Schema::table('network_intents', function (Blueprint $table): void {
-            $table->dropColumn(['released_at','release_reference']);
-            $table->unique(['organization_id','domain_id','ip_address'],'network_intent_reserved_ip_unique');
-            $table->unique(['organization_id','domain_id','mac_address'],'network_intent_mac_unique');
-            $table->unique(['organization_id','nas_id','circuit_id'],'network_intent_circuit_unique');
+            $table->dropColumn(['released_at', 'release_reference']);
+            $table->unique(['organization_id', 'domain_id', 'ip_address'], 'network_intent_reserved_ip_unique');
+            $table->unique(['organization_id', 'domain_id', 'mac_address'], 'network_intent_mac_unique');
+            $table->unique(['organization_id', 'nas_id', 'circuit_id'], 'network_intent_circuit_unique');
         });
     }
 };

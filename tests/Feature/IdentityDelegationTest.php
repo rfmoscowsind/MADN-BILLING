@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Domain\Identity\MembershipScope;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Tests\Feature\Concerns\IdentityCustomerFixtures;
@@ -138,6 +139,55 @@ final class IdentityDelegationTest extends TestCase
         $this->getJson($path.'?q=not-present')->assertOk()->assertJsonCount(0, 'data.data');
         $this->getJson($path.'?page=0')->assertUnprocessable();
         $this->postJson($path, ['kind' => 'area', 'name' => 'Not authorized'])->assertForbidden();
+    }
+
+    public function test_missing_scope_metadata_cannot_delegate_or_create_resources(): void
+    {
+        $owner = $this->identityUser();
+        $org = $this->identityOrg($owner);
+        $this->identitySignIn($owner);
+        $area = $this->areaFixture($org);
+        $delegate = $this->identityUser();
+        [$membership, $role] = $this->memberFixture($org, $delegate,
+            ['roles.read', 'roles.manage', 'members.read', 'members.manage', 'customers.read', 'customers.manage']);
+        $target = $this->identityUser();
+        DB::table('organization_memberships')->where('id', $membership)->update(['access_scope' => '{}']);
+        $deny = MembershipScope::of(DB::table('organization_memberships')->where('id', $membership)->first());
+        $narrow = ['all' => false, 'area_ids' => [$area], 'pop_ids' => [], 'nas_ids' => [], 'assignee_ids' => []];
+        $this->assertFalse(MembershipScope::contains($deny, $narrow));
+        $this->identitySignIn($delegate);
+        $base = "/api/v1/organizations/$org";
+        $this->getJson("$base/members")->assertForbidden();
+        $this->postJson("$base/roles", ['name' => 'Denied missing scope', 'permissions' => ['customers.read']])->assertForbidden();
+        $this->postJson("$base/members", ['user_id' => $target->id, 'role_ids' => [$role], 'access_scope' => $narrow])->assertForbidden();
+        $this->postJson("$base/customers", ['name' => 'Denied missing scope', 'segment' => 'residential', 'phone' => null, 'email' => null,
+            'initial_location' => ['label' => 'Synthetic site', 'address' => 'Synthetic road', 'area_scope_id' => $area]])->assertForbidden();
+        $this->assertDatabaseMissing('organization_memberships', ['organization_id' => $org, 'user_id' => $target->id]);
+        $this->assertDatabaseMissing('customer_accounts', ['organization_id' => $org, 'name' => 'Denied missing scope']);
+        $this->assertDatabaseMissing('organization_roles', ['organization_id' => $org, 'name' => 'Denied missing scope']);
+    }
+
+    public function test_multiple_role_actions_keep_one_membership_scope_for_reads_and_writes(): void
+    {
+        $owner = $this->identityUser();
+        $org = $this->identityOrg($owner);
+        $this->identitySignIn($owner);
+        $a = $this->areaFixture($org);
+        $b = $this->areaFixture($org);
+        [$owned] = $this->customerFixture($org, $a);
+        [$other] = $this->customerFixture($org, $b);
+        $staff = $this->identityUser();
+        [$membership, $readRole] = $this->memberFixture($org, $staff, ['customers.read'], ['all' => false, 'area_ids' => [$a]]);
+        $base = "/api/v1/organizations/$org";
+        $editRole = $this->postJson("$base/roles", ['name' => 'Scoped editing action', 'permissions' => ['customers.edit']])->assertCreated()->json('data.id');
+        $this->putJson("$base/members/$membership/roles", ['role_ids' => [$readRole, $editRole], 'expected_version' => 1])->assertOk();
+        $this->identitySignIn($staff);
+        $this->getJson("$base/customers")->assertOk()->assertJsonCount(1, 'data.data')->assertJsonPath('data.data.0.id', $owned);
+        $this->getJson("$base/customers/$other")->assertNotFound();
+        $input = ['name' => 'Scoped update', 'segment' => 'residential', 'phone' => null, 'email' => null, 'expected_version' => 1];
+        $this->patchJson("$base/customers/$other", $input)->assertNotFound();
+        $this->patchJson("$base/customers/$owned", $input)->assertOk()->assertJsonPath('data.name', 'Scoped update');
+        $this->assertDatabaseHas('customer_accounts', ['id' => $other, 'name' => 'Synthetic customer', 'version' => 1]);
     }
 
     public function test_assignment_selector_and_update_obey_assignee_scope_and_version(): void

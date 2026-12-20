@@ -1004,6 +1004,7 @@ final class TriPayTest extends TestCase
             if (str_ends_with($request->url(), '/transaction/create')) {
                 $checkoutId = $request['merchant_ref'];
             }
+
             return Http::response(['success' => true, 'data' => $this->providerData($checkoutId, $status)]);
         });
         $this->signIn($portal);
@@ -1048,6 +1049,7 @@ final class TriPayTest extends TestCase
         $binding = $this->portalBindingFixture($org, $invoice, $portal);
         Http::fake(function ($request) use ($binding, $owner) {
             DB::table('customer_portal_bindings')->where('id', $binding)->update(['released_at' => now(), 'released_by' => $owner->id, 'release_reason' => 'Synthetic concurrent reviewed unlink']);
+
             return Http::response(['success' => true, 'data' => $this->providerData($request['merchant_ref'], 'UNPAID')]);
         });
         $this->signIn($portal);
@@ -1063,7 +1065,10 @@ final class TriPayTest extends TestCase
         $checkoutId = null;
         $status = 'UNPAID';
         Http::fake(function ($request) use (&$checkoutId, &$status) {
-            if (str_ends_with($request->url(), '/transaction/create')) $checkoutId = $request['merchant_ref'];
+            if (str_ends_with($request->url(), '/transaction/create')) {
+                $checkoutId = $request['merchant_ref'];
+            }
+
             return Http::response(['success' => true, 'data' => $this->providerData($checkoutId, $status)]);
         });
         $id = $this->postJson("$base/payments/tripay", $input)->assertCreated()->json('data.id');
@@ -1094,7 +1099,10 @@ final class TriPayTest extends TestCase
         DB::table('service_locations')->where('id', $location)->update(['area_scope_id' => $area]);
         $checkoutId = null;
         Http::fake(function ($request) use (&$checkoutId) {
-            if (str_ends_with($request->url(), '/transaction/create')) $checkoutId = $request['merchant_ref'];
+            if (str_ends_with($request->url(), '/transaction/create')) {
+                $checkoutId = $request['merchant_ref'];
+            }
+
             return Http::response(['success' => true, 'data' => $this->providerData($checkoutId, 'UNPAID')]);
         });
         $id = $this->postJson("$base/payments/tripay", $input)->assertCreated()->json('data.id');
@@ -1116,6 +1124,7 @@ final class TriPayTest extends TestCase
     {
         $sub = DB::table('invoices')->where('id', $invoice)->value('subscription_id');
         $customer = DB::table('subscriptions')->where('id', $sub)->value('customer_id');
+
         return $this->postJson("/api/v1/organizations/$org/customers/$customer/portal-bindings", [
             'request_id' => (string) Str::uuid(), 'user_id' => $user->id, 'expected_customer_version' => 1,
             'verification_reference' => 'synthetic-portal-payment', 'identity_and_ownership_verified' => true,

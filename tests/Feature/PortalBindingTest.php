@@ -2,12 +2,15 @@
 
 namespace Tests\Feature;
 
+use App\Domain\Identity\IdentitySession;
 use App\Domain\Network\NocClient;
+use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Mockery\MockInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\Concerns\IdentityCustomerFixtures;
 use Tests\TestCase;
 
@@ -35,10 +38,13 @@ final class PortalBindingTest extends TestCase
         $this->getJson("/api/v1/organizations/$org/customers")->assertNotFound();
         $this->identitySignIn($owner);
         $base = "/api/v1/organizations/$org/customers/{$service['customer']}/portal-bindings";
+        $this->getJson($base)->assertOk()->assertJsonPath('data.total', 0);
         $input = ['request_id' => (string) Str::uuid(), 'user_id' => $portal->id, 'expected_customer_version' => 1,
             'verification_reference' => 'case-synthetic-1', 'identity_and_ownership_verified' => true];
         $this->postJson($base, [...$input, 'identity_and_ownership_verified' => false])->assertUnprocessable();
         $binding = $this->postJson($base, $input)->assertCreated()->json('data.id');
+        $this->getJson($base)->assertOk()->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.data.0.id', $binding)->assertJsonPath('data.data.0.released_at', null);
         $this->postJson($base, $input)->assertOk()->assertJsonPath('data.id', $binding);
         $this->postJson($base, [...$input, 'request_id' => (string) Str::uuid()])->assertConflict();
         $this->assertDatabaseMissing('organization_memberships', ['user_id' => $portal->id]);
@@ -51,6 +57,8 @@ final class PortalBindingTest extends TestCase
             ->assertJsonMissingPath('data.data.0.verified_by');
         $this->identitySignIn($owner);
         $this->postJson("$base/$binding/release", ['reason' => 'Verified access removal', 'confirmed' => true])->assertOk();
+        $this->getJson($base)->assertOk()->assertJsonPath('data.total', 1)
+            ->assertJsonPath('data.data.0.id', $binding)->assertJsonPath('data.data.0.release_reason', 'Verified access removal');
         $this->identitySignIn($portal);
         $this->getJson("/api/v1/me/portal/$binding/services")->assertNotFound();
         $this->getJson('/api/v1/me/portal')->assertOk()->assertJsonPath('data.accounts', []);
@@ -200,6 +208,106 @@ final class PortalBindingTest extends TestCase
             ->assertNotFound()->assertJsonMissingPath('data.buckets');
     }
 
+    #[DataProvider('retainedRanges')]
+    public function test_retained_usage_returns_only_complete_buckets_after_both_ownership_boundaries(
+        int $resolution, string $from, string $verifiedAt, string $expectedFrom, string $expectedUntil
+    ): void {
+        $this->travelTo(CarbonImmutable::parse('2026-12-20T12:34:00Z'));
+        [$org, $binding, $sub, $intent] = $this->managedPortalFixture('2026-12-10T00:00:00Z', $verifiedAt);
+        $bucket = ['bucket_utc' => $expectedFrom, 'samples' => 2, 'valid_intervals' => 1, 'repeated' => 0,
+            'first' => 1, 'gap' => 0, 'reset' => 0, 'unknown' => 0, 'boundary_excluded' => 0,
+            'download_bytes' => '1200', 'upload_bytes' => '200'];
+        $received = null;
+        $this->mock(NocClient::class, function (MockInterface $mock) use (&$received, $resolution, $bucket): void {
+            $mock->shouldReceive('query')->once()->andReturnUsing(function (array $input) use (&$received, $resolution, $bucket): array {
+                $received = $input;
+
+                return ['buckets' => [$bucket], 'interval_seconds' => $resolution];
+            });
+        });
+        $query = http_build_query(['source' => 'radius', 'from' => $from, 'until' => '2026-12-20T12:34:00Z', 'resolution_seconds' => $resolution]);
+        $this->getJson("/api/v1/me/portal/$binding/services/$sub/usage?$query")->assertOk()
+            ->assertJsonPath('data.interval_seconds', $resolution)->assertJsonPath('data.buckets.0.download_bytes', '1200')
+            ->assertJsonPath('data.from', $expectedFrom)->assertJsonPath('data.until', $expectedUntil)
+            ->assertJsonMissingPath('data.username')->assertJsonMissingPath('data.nas_id');
+        $this->assertSame('rollups', $received['operation']);
+        $this->assertSame($resolution, $received['resolution_seconds']);
+        $this->assertSame($org, $received['organization_id']);
+        $this->assertSame($intent->nas_id, $received['nas_id']);
+        $this->assertSame($intent->pppoe_username, $received['username']);
+        $this->assertSame(CarbonImmutable::parse($verifiedAt)->toISOString(), $received['ownership_start']);
+        $this->assertSame($expectedFrom, $received['from']);
+        $this->assertSame($expectedUntil, $received['until']);
+    }
+
+    public static function retainedRanges(): array
+    {
+        return [
+            'seven days hourly' => [3600, '2026-12-13T12:34:00Z', '2026-12-15T09:17:00Z', '2026-12-15T10:00:00.000000Z', '2026-12-20T12:00:00.000000Z'],
+            'thirty days daily' => [86400, '2026-11-20T12:34:00Z', '2026-12-15T09:17:00Z', '2026-12-16T00:00:00.000000Z', '2026-12-20T00:00:00.000000Z'],
+            'minute fractional boundary' => [60, '2026-12-20T11:17:00.500000Z', '2026-12-20T11:17:00Z', '2026-12-20T11:18:00.000000Z', '2026-12-20T12:34:00.000000Z'],
+        ];
+    }
+
+    public function test_retained_ranges_reject_unbounded_invalid_and_partial_ownership_windows_before_querying(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-20T12:34:00Z'));
+        [, $binding, $sub] = $this->managedPortalFixture();
+        $this->mock(NocClient::class, fn (MockInterface $mock) => $mock->shouldNotReceive('query'));
+        $path = "/api/v1/me/portal/$binding/services/$sub/usage";
+        $query = ['source' => 'radius', 'from' => '2026-12-01T00:00:00Z', 'until' => '2026-12-20T12:00:00Z'];
+        $this->getJson($path.'?'.http_build_query($query))->assertUnprocessable();
+        $this->getJson($path.'?'.http_build_query([...$query, 'resolution_seconds' => 60]))->assertUnprocessable();
+        $this->getJson($path.'?'.http_build_query([...$query, 'resolution_seconds' => 300]))->assertUnprocessable();
+        $this->getJson($path.'?'.http_build_query([...$query, 'from' => '2026-11-01T00:00:00Z', 'resolution_seconds' => 3600]))->assertUnprocessable();
+        $this->getJson($path.'?'.http_build_query([...$query, 'until' => '2026-12-21T00:00:00Z', 'resolution_seconds' => 86400]))->assertUnprocessable();
+        $this->getJson($path.'?'.http_build_query([...$query, 'from' => '2026-12-20T09:00:00Z', 'until' => '2026-12-20T09:45:00Z', 'resolution_seconds' => 3600]))->assertUnprocessable();
+        $this->getJson($path.'?'.http_build_query([...$query, 'resolution_seconds' => 3600, 'username' => 'untrusted-selector']))->assertUnprocessable();
+    }
+
+    #[DataProvider('changedPortalAuthority')]
+    public function test_usage_discards_data_when_account_or_session_authority_changes_during_the_read(string $change, int $status): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-20T12:00:00Z'));
+        [, $binding, $sub] = $this->managedPortalFixture();
+        $this->mock(NocClient::class, function (MockInterface $mock) use ($change): void {
+            $mock->shouldReceive('query')->once()->andReturnUsing(function () use ($change): array {
+                $user = request()->user();
+                match ($change) {
+                    'account' => DB::table('users')->where('id', $user->id)->increment('auth_version'),
+                    'phone' => DB::table('users')->where('id', $user->id)->update(['phone_verified_at' => null]),
+                    'factor' => User::findOrFail($user->id)->forceFill(['mfa_secret' => 'JBSWY3DPEHPK3PXP'])->save(),
+                    'session' => IdentitySession::revoke($user, request()->session()->getId()),
+                };
+
+                return ['buckets' => [], 'interval_seconds' => 300];
+            });
+        });
+        $this->getJson("/api/v1/me/portal/$binding/services/$sub/usage?source=radius&from=2026-12-20T09:00:00Z&until=2026-12-20T10:30:00Z")
+            ->assertStatus($status)->assertJsonMissingPath('data.buckets');
+    }
+
+    public static function changedPortalAuthority(): array
+    {
+        return ['account reset' => ['account', 401], 'phone unverified' => ['phone', 403],
+            'factor changed' => ['factor', 401], 'single session revoked' => ['session', 401]];
+    }
+
+    public function test_retained_usage_rechecks_verified_portal_ownership_after_the_read(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-20T12:00:00Z'));
+        [, $binding, $sub] = $this->managedPortalFixture('2026-12-10T00:00:00Z', '2026-12-11T00:00:00Z');
+        $this->mock(NocClient::class, function (MockInterface $mock) use ($binding): void {
+            $mock->shouldReceive('query')->once()->andReturnUsing(function () use ($binding): array {
+                DB::table('customer_portal_bindings')->where('id', $binding)->update(['verified_at' => '2026-12-20 11:00:00+00']);
+
+                return ['buckets' => [], 'interval_seconds' => 3600];
+            });
+        });
+        $this->getJson("/api/v1/me/portal/$binding/services/$sub/usage?source=radius&from=2026-12-13T00:00:00Z&until=2026-12-20T12:00:00Z&resolution_seconds=3600")
+            ->assertNotFound()->assertJsonMissingPath('data.buckets');
+    }
+
     public function test_confirmed_observed_binding_keeps_its_own_history_boundary_when_an_intent_also_exists(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-12-20T12:00:00Z'));
@@ -248,8 +356,10 @@ final class PortalBindingTest extends TestCase
         $this->getJson($url)->assertNotFound();
     }
 
-    private function managedPortalFixture(): array
+    private function managedPortalFixture(string $activationAt = '2026-12-20T09:30:00Z', string $verifiedAt = '2026-12-20T09:00:00Z'): array
     {
+        $clock = CarbonImmutable::now();
+        $this->travelTo(CarbonImmutable::parse($activationAt)->min(CarbonImmutable::parse($verifiedAt))->subMinute());
         $owner = $this->identityUser();
         $org = $this->identityOrg($owner);
         $this->identitySignIn($owner);
@@ -262,12 +372,14 @@ final class PortalBindingTest extends TestCase
             'local_profile' => 'synthetic-portal', 'radius_group' => 'synthetic-portal'])->assertCreated()->json('data.id');
         $id = $this->postJson("$base/subscriptions/{$service['sub']}/network-intent", ['nas_id' => $nas, 'pool_id' => $pool, 'mapping_id' => $mapping,
             'ip_address' => '192.0.2.10', 'pppoe_username' => 'synthetic-portal'])->assertCreated()->json('data.id');
-        DB::table('network_intents')->where('id', $id)->update(['activation_verified_at' => '2026-12-20 09:30:00+00',
-            'desired_state' => 'enabled', 'applied_version' => 1, 'applied_state' => 'enabled', 'applied_at' => '2026-12-20 09:30:00+00']);
-        DB::table('subscriptions')->where('id', $service['sub'])->update(['status' => 'active', 'activated_at' => '2026-12-20 09:30:00+00', 'activation_intent_id' => $id]);
+        DB::table('network_intents')->where('id', $id)->update(['activation_verified_at' => $activationAt,
+            'desired_state' => 'enabled', 'applied_version' => 1, 'applied_state' => 'enabled', 'applied_at' => $activationAt]);
+        DB::table('subscriptions')->where('id', $service['sub'])->update(['status' => 'active', 'activated_at' => $activationAt, 'activation_intent_id' => $id]);
+        $this->travelTo(CarbonImmutable::parse($verifiedAt));
         $portal = $this->identityUser();
         $binding = $this->bind($org, $service['customer'], $portal->id);
         $this->identitySignIn($portal);
+        $this->travelTo($clock);
 
         return [$org, $binding, $service['sub'], DB::table('network_intents')->where('id', $id)->first()];
     }

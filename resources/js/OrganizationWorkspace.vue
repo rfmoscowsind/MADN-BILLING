@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { api, request } from './api';
+import { api, pendingWrites, request } from './api';
 import CustomerWorkspace from './CustomerWorkspace.vue';
 import CatalogWorkspace from './CatalogWorkspace.vue';
 import InstallationQueue from './InstallationQueue.vue';
@@ -64,7 +64,7 @@ const loading = ref(false);
 const saving = ref(false);
 const error = ref('');
 const notice = ref('');
-const busy = computed(() => props.disabled || loading.value || saving.value);
+const busy = computed(() => props.disabled || loading.value || saving.value || pendingWrites.value > 0);
 const roleEditor = ref(false);
 const editingRole = ref<number | null>(null);
 const roleName = ref('');

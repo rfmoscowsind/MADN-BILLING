@@ -4,8 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Domain\Identity\Audit;
 use App\Domain\Identity\OrganizationAccess as Access;
-use App\Domain\Network\TelemetryRetention;
 use App\Domain\Network\NetworkScope;
+use App\Domain\Network\TelemetryRetention;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;

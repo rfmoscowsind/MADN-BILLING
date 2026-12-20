@@ -10,6 +10,9 @@ final class PortalAccess
 {
     public static function bindings(User $user): Builder
     {
+        $current = IdentitySession::current(request());
+        abort_unless($current->id === $user->id, 401);
+        $user = $current;
         abort_unless($user->phone_verified_at !== null, 403);
         $query = DB::table('customer_portal_bindings as portal')
             ->join('organizations as org', 'org.id', '=', 'portal.organization_id')

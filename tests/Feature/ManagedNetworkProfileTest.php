@@ -23,10 +23,15 @@ final class ManagedNetworkProfileTest extends TestCase
         $remote = [];
         $writes = 0;
         $this->router($remote, $writes);
-        $op = ManagedNetworkProfiles::preview($org, $mapping, 'create', (string) Str::uuid(), 'Synthetic managed profile', $owner->id);
+        $base = "/api/v1/organizations/$org";
+        $op = (object) $this->postJson("$base/network/mappings/$mapping/profile-preview", [
+            'request_id' => (string) Str::uuid(), 'mode' => 'create', 'reason' => 'Synthetic managed profile',
+        ])->assertCreated()->json('data');
         $this->assertSame('preview', $op->status);
         $this->assertSame(0, $writes);
-        ManagedNetworkProfiles::confirm($org, $op->id, $op->preview_sha256, $owner->id);
+        $this->postJson("$base/network/profile-operations/$op->id/confirm", ['expected_preview_sha256' => $op->preview_sha256, 'confirmed' => true])
+            ->assertOk()->assertJsonPath('data.status', 'queued');
+        $this->getJson("$base/network/profile-operations")->assertOk()->assertJsonCount(1, 'data.data');
         $this->assertSame(['applied' => 1, 'failed' => 0], ManagedNetworkProfiles::sync($org, 5));
         $this->assertSame(1, $writes);
         $this->assertSame(['applied' => 0, 'failed' => 0], ManagedNetworkProfiles::sync($org, 5));
@@ -67,8 +72,26 @@ final class ManagedNetworkProfileTest extends TestCase
         $this->assertSame(['applied' => 1, 'failed' => 0], ManagedNetworkProfiles::sync($org, 5));
         $this->assertSame('192.0.2.53', $remote[0]['dns-server']);
         $this->assertSame('5M/10M', $remote[0]['rate-limit']);
+        $this->assertSame("Existing external profile\n".ManagedNetworkProfiles::tag($mapping, 1), $remote[0]['comment']);
         $this->assertDatabaseHas('radgroupreply', ['groupname' => 'synthetic-profile', 'value' => '5M/10M'], 'aaa');
         $this->assertSame(1, $writes);
+    }
+
+    public function test_profile_scripts_require_separate_review_before_any_adoption(): void
+    {
+        [$owner, $org, , $mapping] = $this->fixture();
+        $remote = [['.id' => '*1', 'name' => 'synthetic-profile', 'rate-limit' => '5M/10M', 'local-address' => '192.0.2.1',
+            'comment' => 'External note', 'on-up' => ':log info "synthetic profile script"']];
+        $writes = 0;
+        $this->router($remote, $writes);
+        try {
+            ManagedNetworkProfiles::preview($org, $mapping, 'adopt', (string) Str::uuid(), 'Synthetic external profile', $owner->id);
+            $this->fail('Script-bearing profile requires a separate adapter contract.');
+        } catch (RuntimeException $error) {
+            $this->assertSame('router_profile_requires_separate_review', $error->getMessage());
+        }
+        $this->assertSame(0, $writes);
+        $this->assertDatabaseCount('network_profile_operations', 0);
     }
 
     public function test_capability_gate_keeps_operation_durable_without_device_writes(): void

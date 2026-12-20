@@ -30,7 +30,7 @@ const total = (key: 'download_bytes' | 'upload_bytes') => {
         </svg>
         <div v-else class="empty-state">Belum ada interval yang dapat ditampilkan.</div>
         <div class="chart-legend"><span><i></i>Download</span><span><i class="secondary"></i>Upload</span></div>
-        <p class="timestamp">Hanya volume interval valid yang dijumlahkan. Data yang belum tersedia tetap ditampilkan sebagai celah.</p>
+        <p class="timestamp">Interval {{ traffic.interval_seconds === 86400 ? 'harian' : traffic.interval_seconds === 3600 ? 'per jam' : traffic.interval_seconds === 60 ? 'per menit' : 'lima menit' }}. Hanya volume interval valid yang dijumlahkan. Data yang belum tersedia tetap ditampilkan sebagai celah.</p>
         <details class="section-gap"><summary>Rincian interval dan kualitas data</summary><div class="table-scroll"><table class="compact-table"><thead><tr><th>Waktu WIB</th><th>Download</th><th>Upload</th><th>Kualitas</th></tr></thead><tbody><tr v-for="row in rows" :key="row.bucket_utc"><td>{{ displayTime(row.bucket_utc) }}</td><td>{{ compactBytes(row.download_bytes) }}</td><td>{{ compactBytes(row.upload_bytes) }}</td><td>{{ bucketQuality(row) }}</td></tr></tbody></table></div></details>
     </section>
 </template>

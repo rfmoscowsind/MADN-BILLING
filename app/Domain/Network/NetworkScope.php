@@ -22,6 +22,7 @@ final class NetworkScope
         if ($scope['area_ids'] === [] && $scope['pop_ids'] === [] && $scope['assignee_ids'] === []) {
             return $scope['nas_ids'] === [] ? $query->whereRaw('false') : $query;
         }
+
         // Area, POP and assignment remain conjunctive. A NAS shared with an allowed
         // service does not expose the other services attached to that NAS.
         return $query->where(function (Builder $visible) use ($user, $organization): void {

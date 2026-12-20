@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import OrganizationAdmin from './OrganizationAdmin.vue';
 import PortalWorkspace from './PortalWorkspace.vue';
 import RecoveryAssistancePanel from './RecoveryAssistancePanel.vue';
-import { request } from './api';
+import { pendingWrites, request } from './api';
 import type { AccessScope } from './access';
 
 type Organization = { id: number; name: string; slug: string; is_owner: boolean; mfa_required: boolean; permissions: string[]; access_scope?: AccessScope };
@@ -36,6 +36,17 @@ const portalLoading = ref(false);
 const portalError = ref('');
 const portalMfaRequired = ref(false);
 const workspaceMode = ref<'admin' | 'customer'>('admin');
+const adminWorkspace = ref<{ canLeave: () => boolean } | null>(null);
+const customerWorkspace = ref<{ canLeave: () => boolean } | null>(null);
+const navigationBusy = computed(() => loading.value || pendingWrites.value > 0);
+function canLeaveWorkspace(): boolean {
+    if (navigationBusy.value) return false;
+    const current = workspaceMode.value === 'admin' && hasAdmin.value ? adminWorkspace.value : customerWorkspace.value;
+    return current?.canLeave() ?? true;
+}
+function chooseWorkspace(next: typeof workspaceMode.value): void {
+    if (next !== workspaceMode.value && canLeaveWorkspace()) workspaceMode.value = next;
+}
 const hasAdmin = computed(() => !!user.value?.organizations.some(org => org.permissions.length > 0));
 const sessions = ref<Session[] | null>(null);
 let portalGeneration = 0;
@@ -183,6 +194,7 @@ async function submitSecurity() {
 }
 
 async function logout() {
+    if (!canLeaveWorkspace()) return;
     loading.value = true;
     error.value = '';
     try {
@@ -208,7 +220,7 @@ onMounted(load);
                     <h2 id="identity-heading">Halo, {{ user.name }}</h2>
                     <p>{{ user.phone }} · {{ user.phone_verified ? 'Terverifikasi' : 'Belum terverifikasi' }}</p>
                 </div>
-                <button type="button" :disabled="loading" @click="logout">Keluar</button>
+                <button type="button" :disabled="navigationBusy" @click="logout">Keluar</button>
             </div>
             <details class="account-info">
                 <summary>Akun & akses</summary>
@@ -226,14 +238,14 @@ onMounted(load);
                 <RecoveryAssistancePanel v-if="user.recovery_operator && user.mfa_enabled" :disabled="loading" />
             </details>
             <div v-if="hasAdmin && portalAccounts.length" class="workspace-mode" role="group" aria-label="Tampilan akun">
-                <button type="button" class="secondary-button" :aria-pressed="workspaceMode === 'admin'" :disabled="loading" @click="workspaceMode = 'admin'">Administrasi</button>
-                <button type="button" class="secondary-button" :aria-pressed="workspaceMode === 'customer'" :disabled="loading" @click="workspaceMode = 'customer'">Layanan saya</button>
+                <button type="button" class="secondary-button" :aria-pressed="workspaceMode === 'admin'" :disabled="navigationBusy" @click="chooseWorkspace('admin')">Administrasi</button>
+                <button type="button" class="secondary-button" :aria-pressed="workspaceMode === 'customer'" :disabled="navigationBusy" @click="chooseWorkspace('customer')">Layanan saya</button>
             </div>
             <p v-if="portalLoading && !hasAdmin" role="status">Memuat layanan Anda…</p>
             <p v-if="portalError" class="form-error" role="alert">{{ portalError }} <button type="button" class="secondary-button" :disabled="portalLoading" @click="loadPortal">Coba lagi</button></p>
             <p v-if="portalMfaRequired" role="status">Aktifkan MFA untuk membuka layanan yang mewajibkan verifikasi dua langkah.</p>
-            <OrganizationAdmin v-if="hasAdmin && workspaceMode === 'admin'" :organizations="user.organizations" :account-id="user.id" :disabled="loading" />
-            <PortalWorkspace v-else-if="portalAccounts.length" :key="user.id" :accounts="portalAccounts" :disabled="loading" />
+            <OrganizationAdmin v-if="hasAdmin && workspaceMode === 'admin'" ref="adminWorkspace" :organizations="user.organizations" :account-id="user.id" :disabled="loading" />
+            <PortalWorkspace v-else-if="portalAccounts.length" ref="customerWorkspace" :key="user.id" :accounts="portalAccounts" :disabled="loading" />
             <div v-else-if="!hasAdmin && !portalLoading && !portalError" class="empty-state"><strong>Layanan belum dihubungkan</strong>Hubungi admin untuk menghubungkan akun dengan layanan Anda.</div>
             <details class="security-section account-info" :open="securityMode !== 'none' || !!recoveryCodes.length || !user.phone_verified || (!user.mfa_enabled && (user.mfa_required || portalMfaRequired))">
                 <summary>Keamanan akun</summary>

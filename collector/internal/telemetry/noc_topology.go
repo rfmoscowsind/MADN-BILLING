@@ -120,6 +120,12 @@ const nocTopologySQL = `
 		SELECT array_agg(DISTINCT nas_id) AS nas_ids,
 			jsonb_object_agg(nas_id::text||':'||subscriber_key,ref) AS ref_by_identity
 		FROM requested
+	), scoped_history AS MATERIALIZED (
+		SELECT e.nas_id,e.record_key,e.started_at,e.stopped_at,e.received_at,
+			e.subscriber_key,e.terminate_cause,e.session_key,
+			scope.ref_by_identity->>(e.nas_id::text||':'||e.subscriber_key) AS requested_ref
+		FROM history_scope scope CROSS JOIN telemetry.closed_session_evidence e
+		WHERE $2='radius' AND e.organization_id=$1 AND e.nas_id=ANY(scope.nas_ids) AND e.received_at<=$3
 	), record_heads AS MATERIALIZED (
 		SELECT e.nas_id,e.record_key,count(*)::bigint AS versions,
 			min(e.started_at) AS started_at,max(e.stopped_at) AS stopped_at,max(e.received_at) AS received_at,
@@ -127,11 +133,7 @@ const nocTopologySQL = `
 			CASE WHEN count(*)=1 THEN min(e.terminate_cause) END AS cause,
 			CASE WHEN count(*)=1 THEN min(e.session_key) END AS session_key,
 			array_agg(DISTINCT e.requested_ref) FILTER (WHERE e.requested_ref IS NOT NULL) AS refs
-		FROM history_scope scope CROSS JOIN LATERAL (
-			SELECT e.*,scope.ref_by_identity->>(e.nas_id::text||':'||e.subscriber_key) AS requested_ref
-			FROM telemetry.closed_session_evidence e
-			WHERE $2='radius' AND e.organization_id=$1 AND e.nas_id=ANY(scope.nas_ids) AND e.received_at<=$3
-		) e
+		FROM scoped_history e
 		GROUP BY e.nas_id,e.record_key
 		HAVING count(e.requested_ref)>0
 	), ranked_records AS (
@@ -189,6 +191,9 @@ const nocTopologySQL = `
 // One NAS-scoped history scan uses a bounded identity dictionary, counts every
 // version and then expands matched refs. No statistics-dependent record join
 // can repeat that history scan once per retained record or requested binding.
+// Materialize the projected reference before aggregation: a cold planner may
+// sort the history rows, and must not carry the whole identity dictionary in
+// each sorted row. All record versions still participate in conflict checks.
 // History is never truncated; expensive reads fail under the query deadline.
 func (q *NOCQuery) Topology(ctx context.Context, organization int64, source string, asOf time.Time, targets []NOCTopologyTarget) (NOCTopologyResponse, error) {
 	if organization <= 0 || (source != "radius" && source != "routeros") || asOf.Year() < 2000 ||

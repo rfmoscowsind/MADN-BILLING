@@ -20,18 +20,18 @@ const MaxNOCResponseBytes = 256 << 10
 // binding before constructing it. Raw identities travel over stdin only.
 type NOCBridgeRequest struct {
 	ResolutionSeconds int                         `json:"resolution_seconds,omitempty"`
-	Operation      string                      `json:"operation"`
-	OrganizationID int64                       `json:"organization_id"`
-	NASID          string                      `json:"nas_id,omitempty"`
-	Source         string                      `json:"source"`
-	Username       string                      `json:"username,omitempty"`
-	OwnershipStart *time.Time                  `json:"ownership_start,omitempty"`
-	From           *time.Time                  `json:"from,omitempty"`
-	Until          *time.Time                  `json:"until,omitempty"`
-	Limit          int                         `json:"limit,omitempty"`
-	Cursor         *NOCHistoryCursor           `json:"cursor,omitempty"`
-	AsOf           *time.Time                  `json:"as_of,omitempty"`
-	Bindings       []NOCTopologyBindingRequest `json:"bindings,omitempty"`
+	Operation         string                      `json:"operation"`
+	OrganizationID    int64                       `json:"organization_id"`
+	NASID             string                      `json:"nas_id,omitempty"`
+	Source            string                      `json:"source"`
+	Username          string                      `json:"username,omitempty"`
+	OwnershipStart    *time.Time                  `json:"ownership_start,omitempty"`
+	From              *time.Time                  `json:"from,omitempty"`
+	Until             *time.Time                  `json:"until,omitempty"`
+	Limit             int                         `json:"limit,omitempty"`
+	Cursor            *NOCHistoryCursor           `json:"cursor,omitempty"`
+	AsOf              *time.Time                  `json:"as_of,omitempty"`
+	Bindings          []NOCTopologyBindingRequest `json:"bindings,omitempty"`
 }
 
 func (r NOCBridgeRequest) scope() NOCScope {
@@ -72,7 +72,9 @@ func DecodeNOCBridgeRequest(in io.Reader) (NOCBridgeRequest, error) {
 		return NOCBridgeRequest{}, ErrNOCScope
 	}
 	if r.Operation != "rollups" {
-		if _, ok := fields["resolution_seconds"]; ok { return NOCBridgeRequest{}, ErrNOCScope }
+		if _, ok := fields["resolution_seconds"]; ok {
+			return NOCBridgeRequest{}, ErrNOCScope
+		}
 	}
 	if r.Operation == "health" {
 		if r.Username != "" || r.OwnershipStart != nil || r.From != nil ||
@@ -91,8 +93,10 @@ func DecodeNOCBridgeRequest(in io.Reader) (NOCBridgeRequest, error) {
 	}
 	maximum := 24 * time.Hour
 	if r.Operation == "rollups" {
-		if !rollupResolution(r.ResolutionSeconds) { return NOCBridgeRequest{}, ErrNOCScope }
-		maximum=time.Duration(r.ResolutionSeconds)*500*time.Second
+		if !rollupResolution(r.ResolutionSeconds) {
+			return NOCBridgeRequest{}, ErrNOCScope
+		}
+		maximum = time.Duration(r.ResolutionSeconds) * 500 * time.Second
 	}
 	if r.Operation == "history" {
 		maximum = 7 * 24 * time.Hour
@@ -204,8 +208,8 @@ func RunNOCBridge(ctx context.Context, in io.Reader, out io.Writer, dsn, encoded
 		data = nocTrafficResponse{Buckets: buckets, IntervalSeconds: 300}
 	case "rollups":
 		var buckets []NOCTrafficBucket
-		buckets,err=query.TrafficRollups(ctx,r.scope(),subscriber,*r.OwnershipStart,*r.From,*r.Until,r.ResolutionSeconds)
-		data=nocTrafficResponse{Buckets:buckets,IntervalSeconds:r.ResolutionSeconds}
+		buckets, err = query.TrafficRollups(ctx, r.scope(), subscriber, *r.OwnershipStart, *r.From, *r.Until, r.ResolutionSeconds)
+		data = nocTrafficResponse{Buckets: buckets, IntervalSeconds: r.ResolutionSeconds}
 	case "history":
 		var page NOCHistoryPage
 		page, err = query.ClosedSessionsOwned(ctx, r.scope(), subscriber,

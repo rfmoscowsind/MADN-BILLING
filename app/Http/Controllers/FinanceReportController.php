@@ -192,7 +192,17 @@ final class FinanceReportController
         return match ($cohort) {
             'due_today' => $query->where('i.due_on', $today),
             'due_soon' => $query->where('i.due_on', '>', $today)->where('i.due_on', '<=', now('Asia/Jakarta')->addDays($soonDays)->toDateString()),
-            'grace' => $query->where('i.due_on', '<', $today)->where('i.isolation_eligible_on', '>', $today),
+            'grace' => $query->where('i.due_on', '<', $today)->where(function ($grace) use ($today): void {
+                $grace->where('i.isolation_eligible_on', '>', $today)->orWhere(function ($plan) use ($today): void {
+                    $plan->where('i.kind', 'plan_change')->whereExists(function ($account) use ($today): void {
+                        $account->selectRaw('1')->from('billing_accounts as ba')->join('subscription_plan_changes as pc', function ($join): void {
+                            $join->on('pc.organization_id', '=', 'ba.organization_id')->on('pc.subscription_id', '=', 'ba.subscription_id');
+                        })->whereColumn('ba.organization_id', 'i.organization_id')->whereColumn('ba.subscription_id', 'i.subscription_id')
+                            ->whereColumn('pc.invoice_id', 'i.id')->where('pc.status', 'applied')
+                            ->whereRaw('i.due_on + ba.grace_days + 1 > CAST(? AS date)', [$today]);
+                    });
+                });
+            }),
             'overdue' => $query->where('i.due_on', '<', $today),
             'isolation' => $query->whereExists(function ($holds): void {
                 $holds->selectRaw('1')->from('service_holds as h')->whereColumn('h.organization_id', 'i.organization_id')

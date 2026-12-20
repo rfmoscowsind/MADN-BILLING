@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { ApiError, request } from './api';
+import { ApiError, pendingWrites, request } from './api';
 import { downloadCsv } from './download';
 import { rupiah, type Page } from './catalog';
 import type { AccessScope } from './access';
@@ -43,7 +43,7 @@ const excessReason = ref('');
 const excess = computed(() => received.value - amount.value);
 const confirmed = ref(false);
 const requestId = ref('');
-const busy = computed(() => props.disabled || loading.value);
+const busy = computed(() => props.disabled || loading.value || pendingWrites.value > 0);
 function fail(e: unknown) { error.value = e instanceof Error ? e.message : 'Permintaan gagal.'; }
 function listQuery(page: number | null, filters: Record<string, string>) {
     const query = new URLSearchParams();

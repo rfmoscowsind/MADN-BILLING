@@ -72,6 +72,9 @@ final class RadiusProjection
             }
             $replies = [['username' => $name, 'attribute' => $dynamic ? 'Framed-Pool' : 'Framed-IP-Address', 'op' => ':=', 'value' => $dynamic ? $intent->dynamic_pool : $intent->ip_address]];
             if (! empty($intent->ipv6_pd_prefix)) {
+                // Prefixes can overlap at different lengths, so a username lock
+                // alone does not serialize concurrent reservations in AAA.
+                $db->select('SELECT pg_advisory_xact_lock(hashtext(?))', ['madn-ipv6-prefix']);
                 $aaaPrefixes = $db->table('radreply')->where('attribute', 'Delegated-IPv6-Prefix')->where('username', '<>', $name)
                     ->get(['username', 'value']);
                 foreach ($aaaPrefixes as $prefix) {
@@ -88,7 +91,7 @@ final class RadiusProjection
                     }
                     $this->assertDisabled($released);
                 }
-                if ($db->table('radgroupreply')->where('groupname', $group)->whereIn('attribute', ['Delegated-IPv6-Prefix', 'Mikrotik-Delegated-IPv6-Pool', 'Mikrotik-Group'])->exists()) {
+                if ($db->table('radgroupreply')->where('groupname', $group)->whereIn('attribute', ['Delegated-IPv6-Prefix', 'Framed-IPv6-Prefix', 'Framed-IPv6-Pool', 'Mikrotik-Delegated-IPv6-Pool', 'Mikrotik-Group'])->exists()) {
                     throw new RuntimeException('radius_group_ipv6_override');
                 }
                 $mapping = DB::table('network_profile_mappings')->where('organization_id', $intent->organization_id)->where('id', $intent->mapping_id)->first();
@@ -96,7 +99,9 @@ final class RadiusProjection
                 if ($profile === '') {
                     throw new RuntimeException('ipv6_profile_not_mapped');
                 }
-                $replies[] = ['username' => $name, 'attribute' => 'Delegated-IPv6-Prefix', 'op' => ':=', 'value' => $intent->ipv6_pd_prefix];
+                if (! $disabled && $intent->desired_state === 'enabled') {
+                    $replies[] = ['username' => $name, 'attribute' => 'Delegated-IPv6-Prefix', 'op' => ':=', 'value' => $intent->ipv6_pd_prefix];
+                }
                 $replies[] = ['username' => $name, 'attribute' => 'Mikrotik-Group', 'op' => ':=', 'value' => $profile];
             }
             $groups = [['username' => $name, 'groupname' => $group, 'priority' => 1]];

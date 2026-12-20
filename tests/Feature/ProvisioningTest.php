@@ -136,6 +136,11 @@ final class ProvisioningTest extends TestCase
             'request_id' => (string) Str::uuid(), 'invoice_ids' => [$invoice->id], 'method' => 'cash',
             'reference' => 'QA-RECURRING', 'amount_idr' => $invoice->amount_idr, 'confirmed' => true,
         ])->assertCreated();
+        // This is the original financial-hold debt. Its own ongoing pause must
+        // not deadlock collection/restoration; the unchanged amount is collected
+        // and the interruption review remains for the verified final refund.
+        $this->assertDatabaseHas('invoices', ['id' => $invoice->id, 'amount_idr' => 125806, 'credited_idr' => 0]);
+        $this->assertDatabaseHas('billing_review_items', ['invoice_id' => $invoice->id, 'reason' => 'prepaid_period_interrupted', 'resolved_at' => null]);
         $this->assertSame(1, DB::table('service_holds')->where('subscription_id', $sub)->whereNull('released_at')->count());
         $this->assertDatabaseHas('service_holds', ['id' => $cuti, 'released_at' => null]);
         $this->assertDatabaseHas('network_intents', ['id' => $id, 'desired_state' => 'restricted']);

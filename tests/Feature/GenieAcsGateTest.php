@@ -9,11 +9,12 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Feature\Concerns\IdentityCustomerFixtures;
 use Tests\TestCase;
 
 final class GenieAcsGateTest extends TestCase
 {
-    use DatabaseTransactions;
+    use DatabaseTransactions, IdentityCustomerFixtures;
 
     protected function setUp(): void
     {
@@ -82,6 +83,9 @@ final class GenieAcsGateTest extends TestCase
         $org = DB::table('organizations')->insertGetId(['name' => 'Synthetic gate organization', 'slug' => 'gate-'.Str::uuid()]);
         DB::table('organization_memberships')->insert(['organization_id' => $org, 'user_id' => $user->id, 'is_owner' => true]);
         $this->actingAs($user)->withSession(['auth_version' => $user->auth_version, 'mfa_authenticated' => false]);
+        // A bind first validates the caller's real service scope. An absent
+        // subscription correctly returns 404 before any integration gate.
+        [, , $subscription] = $this->serviceFixture($org);
         $domain = (string) Str::uuid();
         $nas = (string) Str::uuid();
         DB::table('routing_domains')->insert(['id' => $domain, 'organization_id' => $org, 'name' => 'Synthetic gate domain', 'created_at' => now()]);
@@ -93,7 +97,7 @@ final class GenieAcsGateTest extends TestCase
         ]);
 
         return ["/api/v1/organizations/$org/network/bindings", [
-            'nas_id' => $nas, 'kind' => 'serial', 'value' => 'QA-GATE-SERIAL', 'subscription_id' => (string) Str::uuid(),
+            'nas_id' => $nas, 'kind' => 'serial', 'value' => 'QA-GATE-SERIAL', 'subscription_id' => $subscription,
             'note' => 'Synthetic gate evidence', 'confirmed' => true,
             'expected_serial' => 'QA-GATE-SERIAL', 'expected_username' => 'qa-gate-user', 'expected_ip' => '192.0.2.33',
         ]];

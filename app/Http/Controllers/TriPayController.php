@@ -5,8 +5,8 @@ namespace App\Http\Controllers;
 use App\Domain\Billing\InvoiceSettlement;
 use App\Domain\Billing\TriPay;
 use App\Domain\Identity\Audit;
-use App\Domain\Identity\OrganizationAccess as Access;
 use App\Domain\Identity\MembershipScope;
+use App\Domain\Identity\OrganizationAccess as Access;
 use App\Domain\Identity\PortalAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -35,9 +35,9 @@ final class TriPayController
         }
 
         return response()->json(['data' => $query->orderByDesc('created_at')->orderBy('id')->paginate(50), 'meta' => [
-                'enabled' => config('tripay.enabled') && (int) config('tripay.organization_id') === $organization,
-                'sandbox' => (bool) config('tripay.sandbox'), 'channels' => array_values(config('tripay.channels')),
-            ]]);
+            'enabled' => config('tripay.enabled') && (int) config('tripay.organization_id') === $organization,
+            'sandbox' => (bool) config('tripay.sandbox'), 'channels' => array_values(config('tripay.channels')),
+        ]]);
     }
 
     public function store(Request $request, int $organization): JsonResponse

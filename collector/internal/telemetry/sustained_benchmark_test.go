@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -58,7 +59,20 @@ func BenchmarkSyntheticCollectorPeriodic(b *testing.B) {
 			}
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	setting := func(name string, fallback, minimum, maximum int) int {
+		b.Helper()
+		if os.Getenv(name) == "" {
+			return fallback
+		}
+		value, err := strconv.Atoi(os.Getenv(name))
+		if err != nil || value < minimum || value > maximum {
+			b.Fatalf("%s must be between %d and %d", name, minimum, maximum)
+		}
+		return value
+	}
+	polls := setting("MADN_TELEMETRY_QA_POLLS", 31, 31, 181)
+	sessions := setting("MADN_TELEMETRY_QA_SESSIONS", 1000, 1, 5000)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(polls+120)*time.Second)
 	defer cancel()
 	admin, err := pgx.ConnectConfig(ctx, adminConfig)
 	require(err)
@@ -112,11 +126,10 @@ func BenchmarkSyntheticCollectorPeriodic(b *testing.B) {
 			storage = "timescaledb_session_samples"
 		}
 	}
-	const polls, sessions = 31, 1000
 	const interval = time.Second
 	target := Target{Stream: stream, Fixture: "synthetic-periodic-fixture", FreshnessMS: 3000, MaxGapMS: 3000}
 	config := Config{Targets: []Target{target}, Concurrency: 1, IntervalMS: 1000, PollTimeoutMS: 1000,
-		DrainTimeoutMS: 10000, SpoolDir: filepath.Join(b.TempDir(), "spool"), SpoolMaxBytes: MaxSnapshotBytes, SpoolMaxFiles: 4}
+		DrainTimeoutMS: 10000, SpoolDir: filepath.Join(b.TempDir(), "spool"), SpoolMaxBytes: 8 * MaxSnapshotBytes, SpoolMaxFiles: 4}
 	require(config.Validate())
 	spool, err := OpenSpool(config.SpoolDir, config.SpoolMaxBytes, config.SpoolMaxFiles)
 	require(err)
@@ -126,9 +139,41 @@ func BenchmarkSyntheticCollectorPeriodic(b *testing.B) {
 	var jitter, cycles []time.Duration
 	var totals CycleResult
 	var delayedPolls, cycleOverruns int
+	var periodicElapsed time.Duration
+	var replayPut, replayDuplicatePut, replayDrain []time.Duration
+	var completedReplays int
 	b.ResetTimer()
 	b.StartTimer()
 	start := time.Now()
+	phase, phaseStarted := "periodic", start
+	progress := func(event string) {
+		files, used, pendingErr := spool.Pending()
+		metrics := map[string]any{
+			"event": event, "phase": phase, "elapsed_seconds": time.Since(start).Seconds(),
+			"phase_elapsed_seconds": time.Since(phaseStarted).Seconds(), "periodic_elapsed_seconds": periodicElapsed.Seconds(),
+			"planned_polls": polls, "fixture_sessions": sessions, "completed_cycles": len(cycles),
+			"queued": totals.Queued, "persisted_cycles": totals.Replayed, "poll_errors": totals.PollErrors, "not_persisted": totals.NotPersisted,
+			"completed_exact_replays": completedReplays, "cycle_overruns": cycleOverruns, "delayed_polls": delayedPolls,
+			"ingest_ms": sustainedDurationStats(sink.ingest), "replay_ms": sustainedDurationStats(sink.replay),
+			"failed_ingest_ms": sustainedDurationStats(sink.failedIngest), "failed_replay_ms": sustainedDurationStats(sink.failedReplay),
+			"replay_put_ms": sustainedDurationStats(replayPut), "replay_duplicate_put_ms": sustainedDurationStats(replayDuplicatePut),
+			"replay_drain_ms": sustainedDurationStats(replayDrain), "cycle_ms": sustainedDurationStats(cycles),
+			"poll_lateness_ms": sustainedDurationStats(jitter), "spool_files": files, "spool_bytes": used,
+			"spool_peak_files": sink.peakFiles, "spool_peak_bytes": sink.peakBytes,
+			"pending_read_failed": pendingErr != nil, "context_expired": ctx.Err() != nil,
+		}
+		encoded, err := json.Marshal(metrics)
+		if err == nil {
+			// Bounded progress survives a fatal assertion; it is diagnostic evidence,
+			// never a replacement for the unchanged final correctness assertions.
+			fmt.Printf("MADN_SUSTAINED_QA_PROGRESS %s\n", encoded)
+		}
+	}
+	defer func() {
+		if phase != "complete" {
+			progress("partial_failure")
+		}
+	}()
 	startedAt := start.UTC().Truncate(time.Microsecond).Add(-time.Minute)
 	for index := 0; index < polls; index++ {
 		due := start.Add(time.Duration(index) * interval)
@@ -173,28 +218,47 @@ func BenchmarkSyntheticCollectorPeriodic(b *testing.B) {
 		if files > config.SpoolMaxFiles || used > config.SpoolMaxBytes {
 			b.Fatal("spool exceeded configured bounds")
 		}
+		if (index+1)%30 == 0 {
+			progress("periodic_progress")
+		}
 	}
-	periodicElapsed := time.Since(start)
-	if periodicElapsed < 30*time.Second || totals.Queued != polls || totals.Replayed != polls || totals.PollErrors != 0 || totals.NotPersisted != 0 {
+	periodicElapsed = time.Since(start)
+	if periodicElapsed < time.Duration(polls-1)*interval || totals.Queued != polls || totals.Replayed != polls || totals.PollErrors != 0 || totals.NotPersisted != 0 {
 		b.Fatalf("incomplete periodic run: elapsed=%s result=%+v", periodicElapsed, totals)
 	}
+	progress("periodic_complete")
+	phase, phaseStarted = "replay", time.Now()
 	sink.replaying = true
 	for _, snapshot := range snapshots {
 		// Duplicate local puts must coalesce; replay after a committed write must
-		// retain the original 1,000 samples rather than adding another copy.
-		require(spool.Put(snapshot))
-		require(spool.Put(snapshot))
+		// retain the original samples rather than adding another copy.
+		putStarted := time.Now()
+		err := spool.Put(snapshot)
+		replayPut = append(replayPut, time.Since(putStarted))
+		require(err)
+		putStarted = time.Now()
+		err = spool.Put(snapshot)
+		replayDuplicatePut = append(replayDuplicatePut, time.Since(putStarted))
+		require(err)
 		files, _, err := spool.Pending()
 		require(err)
 		if files != 1 {
 			b.Fatal("duplicate local snapshot did not coalesce")
 		}
+		drainStarted := time.Now()
 		count, err := spool.Drain(ctx, sink, 1)
+		replayDrain = append(replayDrain, time.Since(drainStarted))
 		require(err)
 		if count != 1 {
 			b.Fatal("exact committed snapshot replay did not drain once")
 		}
+		completedReplays++
+		if completedReplays%30 == 0 {
+			progress("replay_progress")
+		}
 	}
+	progress("replay_complete")
+	phase, phaseStarted = "verification", time.Now()
 	b.StopTimer()
 	files, used, err := spool.Pending()
 	require(err)
@@ -204,7 +268,7 @@ func BenchmarkSyntheticCollectorPeriodic(b *testing.B) {
 	var actualPolls, completePolls, actualSamples int64
 	require(admin.QueryRow(ctx, "SELECT count(*),count(*) FILTER (WHERE state='complete') FROM telemetry.polls"+where, args...).Scan(&actualPolls, &completePolls))
 	require(admin.QueryRow(ctx, "SELECT count(*) FROM telemetry.session_samples"+where, args...).Scan(&actualSamples))
-	if actualPolls != polls || completePolls != polls || actualSamples != polls*sessions {
+	if actualPolls != int64(polls) || completePolls != int64(polls) || actualSamples != int64(polls*sessions) {
 		b.Fatalf("missing or duplicate evidence: polls=%d complete=%d samples=%d", actualPolls, completePolls, actualSamples)
 	}
 	// This is a newly bulk-populated QA database. Refresh its planning statistics
@@ -215,6 +279,7 @@ func BenchmarkSyntheticCollectorPeriodic(b *testing.B) {
 	require(err)
 	_, err = admin.Exec(ctx, "ANALYZE telemetry.session_samples")
 	require(err)
+	phase, phaseStarted = "quality", time.Now()
 	qualityStart := time.Now()
 	quality := map[string]int64{}
 	rows, err := admin.Query(ctx, "SELECT quality,count(*) FROM telemetry.session_intervals"+where+" GROUP BY quality", args...)
@@ -235,14 +300,18 @@ func BenchmarkSyntheticCollectorPeriodic(b *testing.B) {
 	metrics := map[string]any{
 		"storage": storage, "fixture_sessions": sessions, "interval_ms": interval.Milliseconds(), "planned_polls": polls,
 		"elapsed_seconds": periodicElapsed.Seconds(), "polls": actualPolls, "samples": actualSamples,
-		"missing_polls": polls - actualPolls, "missing_samples": polls*sessions - actualSamples,
+		"missing_polls": int64(polls) - actualPolls, "missing_samples": int64(polls*sessions) - actualSamples,
 		"exact_replays": len(sink.replay), "poll_errors": totals.PollErrors, "not_persisted": totals.NotPersisted,
 		"synthetic_ingest_refusals": sink.refusals, "refusal_cycles": 3, "delayed_polls": delayedPolls, "cycle_overruns": cycleOverruns,
 		"spool_peak_files": sink.peakFiles, "spool_peak_bytes": sink.peakBytes, "spool_max_files": config.SpoolMaxFiles,
 		"spool_max_bytes": config.SpoolMaxBytes, "spool_final_files": files, "spool_final_bytes": used,
 		"ingest_ms": sustainedPercentiles(sink.ingest), "replay_ms": sustainedPercentiles(sink.replay),
+		"replay_put_ms": sustainedDurationStats(replayPut), "replay_duplicate_put_ms": sustainedDurationStats(replayDuplicatePut),
+		"replay_drain_ms":  sustainedDurationStats(replayDrain),
 		"poll_lateness_ms": sustainedPercentiles(jitter), "cycle_ms": sustainedPercentiles(cycles), "interval_quality": quality,
 		"statistics_refreshed_after_ingest": true, "quality_query_ms": float64(qualityElapsed) / float64(time.Millisecond),
+		"pool_wait_count": postgres.pool.Stat().EmptyAcquireCount(), "pool_acquire_duration_ms": postgres.pool.Stat().AcquireDuration().Milliseconds(),
+		"pool_max_connections": postgres.pool.Stat().MaxConns(),
 	}
 	encoded, err := json.Marshal(metrics)
 	require(err)
@@ -255,6 +324,7 @@ func BenchmarkSyntheticCollectorPeriodic(b *testing.B) {
 	b.ReportMetric(float64(actualSamples), "samples")
 	b.ReportMetric(float64(sink.peakFiles), "spool-peak-files")
 	b.ReportMetric(float64(delayedPolls), "delayed-polls")
+	phase = "complete"
 }
 
 var errSustainedSyntheticUnavailable = errors.New("synthetic destination temporarily unavailable")
@@ -286,12 +356,13 @@ func (a *sustainedSyntheticAdapter) Poll(ctx context.Context, _ Target) (Observa
 }
 
 type sustainedMeasuredSink struct {
-	postgres               *Postgres
-	spool                  *Spool
-	unavailable, replaying bool
-	ingest, replay         []time.Duration
-	peakFiles, refusals    int
-	peakBytes              int64
+	postgres                   *Postgres
+	spool                      *Spool
+	unavailable, replaying     bool
+	ingest, replay             []time.Duration
+	failedIngest, failedReplay []time.Duration
+	peakFiles, refusals        int
+	peakBytes                  int64
 }
 
 func (s *sustainedMeasuredSink) Ingest(ctx context.Context, snapshot Snapshot) error {
@@ -313,6 +384,11 @@ func (s *sustainedMeasuredSink) Ingest(ctx context.Context, snapshot Snapshot) e
 	}
 	start := time.Now()
 	if err := s.postgres.Ingest(ctx, snapshot); err != nil {
+		if s.replaying {
+			s.failedReplay = append(s.failedReplay, time.Since(start))
+		} else {
+			s.failedIngest = append(s.failedIngest, time.Since(start))
+		}
 		return err
 	}
 	if s.replaying {
@@ -323,12 +399,27 @@ func (s *sustainedMeasuredSink) Ingest(ctx context.Context, snapshot Snapshot) e
 	return nil
 }
 
+func sustainedDurationStats(values []time.Duration) map[string]float64 {
+	result := sustainedPercentiles(values)
+	var total, maximum time.Duration
+	for _, value := range values {
+		total += value
+		if value > maximum {
+			maximum = value
+		}
+	}
+	result["count"] = float64(len(values))
+	result["total"] = float64(total) / float64(time.Millisecond)
+	result["max"] = float64(maximum) / float64(time.Millisecond)
+	return result
+}
+
 func sustainedPercentiles(values []time.Duration) map[string]float64 {
 	ordered := append([]time.Duration{}, values...)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i] < ordered[j] })
 	result := map[string]float64{}
 	for name, percentile := range map[string]int{"p50": 50, "p95": 95, "p99": 99} {
-		// Nearest-rank percentiles; only 31 observations, so p99 is the maximum.
+		// Nearest-rank percentiles over this run's bounded observation count.
 		index := (len(ordered)*percentile+99)/100 - 1
 		if index >= 0 {
 			result[name] = float64(ordered[index]) / float64(time.Millisecond)

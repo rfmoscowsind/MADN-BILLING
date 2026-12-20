@@ -17,6 +17,7 @@ final class CircuitAccess
         $target = config('network.targets')[$intent->nas_id] ?? [];
         $policy = $target['circuit_access'] ?? [];
         $circuit = $policy['circuits'][$intent->circuit_id] ?? [];
+        VerifiedAdapter::evidence($policy['evidence'] ?? []);
         if (! config('network.enabled') || (int) config('network.organization_id') !== $intent->organization_id
             || $intent->auth_authority !== 'local' || ($policy['verified'] ?? false) !== true
             || ($circuit['dedicated_vlan_verified'] ?? false) !== true
@@ -24,6 +25,13 @@ final class CircuitAccess
             || ! preg_match('/^(?:[0-9]{1,3}\.){3}[0-9]{1,3}\/(?:[89]|[12][0-9]|30)$/D', $circuit['network'] ?? '')
             || ! AddressMode::contains($circuit['network'] ?? '0.0.0.0/32', $intent->ip_address)) {
             throw new RuntimeException('circuit_capability_not_verified');
+        }
+        [$network, $bits] = explode('/', $circuit['network']);
+        $mask = 0xFFFFFFFF << (32 - (int) $bits);
+        if (! filter_var($network, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) || (ip2long($network) & $mask) !== ip2long($network)
+            || ! AddressMode::contains($circuit['network'], $circuit['gateway'] ?? '')
+            || $circuit['gateway'] === $intent->ip_address) {
+            throw new RuntimeException('circuit_gateway_not_configured');
         }
         foreach (['interface', 'parent_interface'] as $key) {
             if (! preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/D', $circuit[$key] ?? '')) {
@@ -45,6 +53,12 @@ final class CircuitAccess
         }
 
         return $target;
+    }
+
+    public static function capability(array $target): bool
+    {
+        return ($target['circuit_access']['verified'] ?? false) === true
+            && VerifiedAdapter::available($target['circuit_access']['evidence'] ?? []);
     }
 
     public static function router(object $intent): RouterOsCircuit

@@ -9,6 +9,17 @@ use Illuminate\Support\Facades\DB;
 
 final class IdentitySession
 {
+    /** Recheck a session after bounded external I/O using fresh account state. */
+    public static function current(Request $request): User
+    {
+        $user = User::find($request->user()?->id);
+        abort_unless($user && $request->session()->get('auth_version') === $user->auth_version
+            && ! self::isRevoked($user, $request->session()->getId())
+            && ($user->mfa_secret === null || $request->session()->get('mfa_authenticated') === true), 401);
+
+        return $user;
+    }
+
     public static function establish(Request $request, User $user, bool $mfa = false): void
     {
         Auth::login($user);

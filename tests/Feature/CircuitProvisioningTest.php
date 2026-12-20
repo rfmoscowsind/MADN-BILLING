@@ -94,6 +94,29 @@ final class CircuitProvisioningTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_independent_approval_and_fresh_gateway_readback_are_required(): void
+    {
+        [, $org, , $id, $nas] = $this->fixture('ipoe');
+        $online = false;
+        $writes = [];
+        $state = $this->infrastructure();
+        $this->router($state, $online, $writes);
+        $path = "/api/v1/organizations/$org/network/intents/$id/queue";
+        config(["network.targets.$nas.circuit_access.evidence.independent_chr_approved" => false]);
+        $this->postJson($path, ['expected_version' => 1])->assertConflict();
+        Http::assertNothingSent();
+        config(["network.targets.$nas.circuit_access.evidence.independent_chr_approved" => true]);
+        $this->postJson($path, ['expected_version' => 1])->assertOk();
+        $state['/ip/address'][0]['address'] = '192.0.2.2/24';
+        $this->assertSame(1, (new Provisioning)->sync($org)['failed']);
+        $this->assertSame([], $writes);
+        $this->assertDatabaseHas('network_intents', ['id' => $id, 'applied_version' => 0]);
+        $state['/ip/address'][0]['address'] = '192.0.2.1/24';
+        DB::table('provisioning_outbox')->where('intent_id', $id)->update(['available_at' => now()]);
+        $this->assertSame(1, (new Provisioning)->sync($org)['applied']);
+        $this->assertNotEmpty($writes);
+    }
+
     private function fixture(string $mode): array
     {
         $this->assertSame('madn_test', DB::connection()->getDatabaseName());
@@ -118,9 +141,11 @@ final class CircuitProvisioningTest extends TestCase
             'ip_address' => '192.0.2.5', 'pppoe_username' => null, 'mac_address' => '02:00:00:00:00:05', 'circuit_id' => 'synthetic-circuit'])->assertCreated()->json('data.id');
         config(['network.enabled' => true, 'network.organization_id' => $org, 'network.targets' => [$nas => [
             'url' => 'https://synthetic.qa.test', 'username' => 'synthetic', 'password' => 'synthetic',
-            'circuit_access' => ['verified' => true, 'support_endpoints' => [['address' => '192.0.2.53', 'protocol' => 'udp', 'port' => 53]],
+            'circuit_access' => ['verified' => true, 'evidence' => ['contract_version' => 1, 'reference' => 'synthetic:isolated-circuit', 'routeros_version' => '7.20.6',
+                'independent_chr_approved' => true, 'trusted_ingress_verified' => true, 'source_validation_verified' => true, 'restricted_policy_verified' => true],
+                'support_endpoints' => [['address' => '192.0.2.53', 'protocol' => 'udp', 'port' => 53]],
                 'circuits' => ['synthetic-circuit' => ['dedicated_vlan_verified' => true, 'interface' => 'vlan105', 'parent_interface' => 'ether2', 'vlan_id' => 105,
-                    'network' => '192.0.2.0/24', 'dhcp_server' => 'dhcp105']]],
+                    'network' => '192.0.2.0/24', 'gateway' => '192.0.2.1', 'dhcp_server' => 'dhcp105']]],
         ]]]);
 
         return [$owner, $org, $sub, $id, $nas];
@@ -143,11 +168,13 @@ final class CircuitProvisioningTest extends TestCase
         }
         unset($rule);
 
-        return ['/ip/firewall/filter' => $rules, '/ipv6/firewall/filter' => [
+        return ['/system/resource' => [['version' => '7.20.6']], '/ip/firewall/filter' => $rules, '/ipv6/firewall/filter' => [
             ['.id' => '*D1', 'chain' => 'forward', 'action' => 'drop', 'in-interface-list' => 'madn-access-circuits', 'comment' => 'madn-infrastructure:access-ipv6-in'],
             ['.id' => '*D2', 'chain' => 'forward', 'action' => 'drop', 'out-interface-list' => 'madn-access-circuits', 'comment' => 'madn-infrastructure:access-ipv6-out'],
         ], '/interface/vlan' => [['.id' => '*E1', 'name' => 'vlan105', 'interface' => 'ether2', 'vlan-id' => '105', 'disabled' => 'false']],
             '/interface/list/member' => [['.id' => '*E2', 'list' => 'madn-access-circuits', 'interface' => 'vlan105']],
+            '/ip/address' => [['.id' => '*E4', 'address' => '192.0.2.1/24', 'interface' => 'vlan105', 'disabled' => 'false', 'dynamic' => 'false']],
+            '/ip/dhcp-server/network' => [['.id' => '*E5', 'address' => '192.0.2.0/24', 'gateway' => '192.0.2.1']],
             '/interface/bridge/port' => [], '/ip/dhcp-server' => [['.id' => '*E3', 'name' => 'dhcp105', 'interface' => 'vlan105', 'address-pool' => 'static-only', 'disabled' => 'false', 'use-radius' => 'false']],
             '/ip/dhcp-server/lease' => [], '/queue/simple' => [], '/ip/arp' => []];
     }

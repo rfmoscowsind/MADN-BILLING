@@ -1,6 +1,11 @@
 package telemetry
 
 // Preserve source/time/quality classification used by Traffic; aggregate all subscriber streams.
+// Keep the small ordered-poll result and parameterize the exact predecessor
+// lookup. Without this boundary Timescale can scan a session's whole history
+// for every sample, applying the previous timestamp only as a join filter.
+// OFFSET 0 preserves all matching rows while retaining the lookup boundary;
+// the primary key already guarantees at most one exact predecessor.
 const refreshRollupsSQL = `WITH window_polls AS MATERIALIZED (
 			SELECT observed_at,organization_id,nas_id,source,state,freshness_ms,max_gap_ms
 			FROM telemetry.polls
@@ -13,7 +18,7 @@ const refreshRollupsSQL = `WITH window_polls AS MATERIALIZED (
 				WHERE organization_id=$1 AND nas_id=$2::uuid AND source=$3 AND observed_at < $4
 				ORDER BY observed_at DESC LIMIT 1
 			)
-		), ordered AS (
+		), ordered AS MATERIALIZED (
 			SELECT *,
 				lag(observed_at) OVER w AS previous_at,
 				lag(state) OVER w AS previous_state,
@@ -30,8 +35,12 @@ const refreshRollupsSQL = `WITH window_polls AS MATERIALIZED (
 				old.upload_bytes AS previous_upload
 			FROM telemetry.session_samples s
 			JOIN ordered p USING (organization_id,nas_id,source,observed_at)
-			LEFT JOIN telemetry.session_samples old ON old.organization_id=s.organization_id AND old.nas_id=s.nas_id
-				AND old.source=s.source AND old.session_key=s.session_key AND old.observed_at=p.previous_at
+			LEFT JOIN LATERAL (
+				SELECT old.* FROM telemetry.session_samples old
+				WHERE old.organization_id=s.organization_id AND old.nas_id=s.nas_id
+					AND old.source=s.source AND old.session_key=s.session_key AND old.observed_at=p.previous_at
+				OFFSET 0
+			) old ON true
 			WHERE s.organization_id=$1 AND s.nas_id=$2::uuid AND s.source=$3
 			  AND s.observed_at >= $4 AND s.observed_at < $5
 		), classified AS (

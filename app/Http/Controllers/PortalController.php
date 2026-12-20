@@ -91,29 +91,46 @@ final class PortalController
         $account = PortalAccess::binding($request->user(), $binding);
         abort_unless(DB::table('subscriptions')->where('organization_id', $account->organization_id)
             ->where('customer_id', $account->customer_id)->where('id', $subscription)->exists(), 404);
-        if (array_diff(array_keys($request->all()), ['source', 'from', 'until']) !== []) {
+        if (array_diff(array_keys($request->all()), ['source', 'from', 'until', 'resolution_seconds']) !== []) {
             throw ValidationException::withMessages(['query' => 'Unsupported usage parameter.']);
         }
-        $data = $request->validate(['source' => ['required', 'in:radius,routeros'], 'from' => ['required', 'string', 'max:40'], 'until' => ['required', 'string', 'max:40']]);
+        $data = $request->validate([
+            'source' => ['required', 'in:radius,routeros'], 'from' => ['required', 'string', 'max:40'],
+            'until' => ['required', 'string', 'max:40'], 'resolution_seconds' => ['sometimes', 'integer', 'in:60,3600,86400'],
+        ]);
         $from = $this->instant($data['from']);
         $until = $this->instant($data['until']);
         $now = CarbonImmutable::now('UTC');
-        abort_if($from->year < 2000 || $until <= $from || $from->diffInSeconds($until) > 86400 || $until > $now->addSeconds(5), 422);
+        $resolution = isset($data['resolution_seconds']) ? (int) $data['resolution_seconds'] : null;
+        $maximum = $resolution === null ? 86400 : $resolution * 500;
+        abort_if($from->year < 2000 || $until <= $from || $from->diffInSeconds($until) > $maximum || $until > $now->addSeconds(5), 422);
         $network = $this->usageNetwork((int) $account->organization_id, $account->customer_id, $subscription);
         abort_unless($network, 404);
-        $start = CarbonImmutable::parse($network->ownership_start)->utc();
+        $start = CarbonImmutable::parse($network->ownership_start)->utc()->max(CarbonImmutable::parse($account->verified_at)->utc());
         $from = $from->max($start);
         $until = $until->min($now);
+        if ($resolution !== null) {
+            // An aggregate is indivisible: never return the portion of a bucket
+            // that predates ownership or has not finished in UTC.
+            $boundary = CarbonImmutable::createFromTimestampUTC(intdiv($from->getTimestamp(), $resolution) * $resolution);
+            $from = $boundary < $from ? $boundary->addSeconds($resolution) : $boundary;
+            $until = CarbonImmutable::createFromTimestampUTC(intdiv($until->getTimestamp(), $resolution) * $resolution);
+        }
         abort_if($until <= $from, 422);
-        $input = ['operation' => 'traffic', 'organization_id' => (int) $account->organization_id, 'nas_id' => $network->nas_id,
+        $input = ['operation' => $resolution === null ? 'traffic' : 'rollups', 'organization_id' => (int) $account->organization_id, 'nas_id' => $network->nas_id,
             'source' => $data['source'], 'username' => $network->pppoe_username, 'ownership_start' => $start->toISOString(),
             'from' => $from->toISOString(), 'until' => $until->toISOString()];
+        if ($resolution !== null) {
+            $input['resolution_seconds'] = $resolution;
+        }
         try {
             $result = $this->client->query($input);
         } catch (RuntimeException) {
             abort(503);
         }
-        PortalAccess::binding($request->user(), $binding);
+        $currentAccount = PortalAccess::binding($request->user(), $binding);
+        abort_unless($currentAccount->organization_id === $account->organization_id
+            && $currentAccount->customer_id === $account->customer_id && $currentAccount->verified_at === $account->verified_at, 404);
         $current = $this->usageNetwork((int) $account->organization_id, $account->customer_id, $subscription);
         abort_unless($current && $current == $network, 404);
 

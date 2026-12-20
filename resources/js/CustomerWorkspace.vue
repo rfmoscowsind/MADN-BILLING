@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { request } from './api';
+import { pendingWrites, request } from './api';
 import SubscriptionWorkspace from './SubscriptionWorkspace.vue';
 import BillingPolicyPanel from './BillingPolicyPanel.vue';
 import PortalBindingPanel from './PortalBindingPanel.vue';
@@ -35,7 +35,7 @@ const saving = ref(false);
 const error = ref('');
 const locationError = ref('');
 const notice = ref('');
-const busy = computed(() => props.disabled || loading.value || loadingLocations.value || saving.value);
+const busy = computed(() => props.disabled || loading.value || loadingLocations.value || saving.value || pendingWrites.value > 0);
 const customerForm = ref(false);
 const editingCustomer = ref<Customer | null>(null);
 const name = ref('');

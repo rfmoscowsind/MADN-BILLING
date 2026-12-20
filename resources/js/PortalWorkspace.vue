@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import { api, request } from './api';
+import { api, ApiError, request } from './api';
 import { rupiah, type Page } from './catalog';
 import { displayTime, relativeWindow, type NocTraffic } from './noc';
 import UsageChart from './UsageChart.vue';
@@ -34,6 +34,7 @@ const usageService = ref<Service|null>(null);
 const traffic = ref<NocTraffic|null>(null);
 const usageError = ref('');
 const busy = computed(() => props.disabled || loading.value || saving.value);
+defineExpose({ canLeave: () => !busy.value });
 let generation = 0;
 let usageGeneration = 0;
 const base = computed(() => '/me/portal/' + accountId.value);
@@ -74,14 +75,17 @@ function chooseInvoice(row: Invoice) {
 }
 async function checkout() {
     if (busy.value || !provider.value?.enabled || !confirmed.value || !selected.value.length) return;
+    const current = generation;
+    const path = base.value;
     saving.value = true; error.value = ''; notice.value = '';
     key.value ||= crypto.randomUUID();
     try {
-        await request<Checkout>(base.value + '/checkouts','POST',{request_id:key.value,invoice_ids:selected.value.map(x=>x.id),channel:channel.value});
+        await request<Checkout>(path + '/checkouts','POST',{request_id:key.value,invoice_ids:selected.value.map(x=>x.id),channel:channel.value});
+        if (generation !== current || base.value !== path) return;
         selected.value = []; confirmed.value = false; key.value = '';
         notice.value = 'Permintaan pembayaran tersimpan. Status dan nomor virtual account tersedia di bawah.';
         await load();
-    } catch(e) { error.value = fail(e); } finally { saving.value = false; }
+    } catch(e) { if (generation === current && base.value === path) error.value = fail(e); } finally { saving.value = false; }
 }
 async function refresh(row: Checkout) {
     if (busy.value) return;
@@ -111,13 +115,17 @@ async function usage(service: Service) {
     const current=++usageGeneration;
     usageService.value=service;traffic.value=null;usageError.value='';loading.value=true;
     try {
-        const range=relativeWindow(hours.value);
-        const data=await request<NocTraffic>(base.value+'/services/'+service.id+'/usage?'+new URLSearchParams({source:source.value,...range}));
+        const resolution = hours.value === 168 ? 3600 : hours.value === 720 ? 86400 : 0;
+        const until = resolution ? new Date(Math.floor(Date.now() / (resolution * 1000)) * resolution * 1000) : null;
+        const range = until ? { from: new Date(until.getTime() - hours.value * 3600000).toISOString(), until: until.toISOString() } : relativeWindow(hours.value);
+        const query = new URLSearchParams({ source: source.value, ...range });
+        if (resolution) query.set('resolution_seconds', String(resolution));
+        const data=await request<NocTraffic>(base.value+'/services/'+service.id+'/usage?'+query);
         if(current===usageGeneration)traffic.value=data;
-    } catch {if(current===usageGeneration)usageError.value='Data pemakaian belum tersedia untuk rentang dan sumber ini. Status koneksi belum dapat disimpulkan.';}
+    } catch (e) {if(current===usageGeneration)usageError.value=e instanceof ApiError && e.status===401 ? 'Sesi berakhir. Muat ulang halaman untuk masuk kembali.' : e instanceof ApiError && [403,404].includes(e.status) ? 'Akses layanan telah berubah atau belum terhubung. Muat ulang akun layanan.' : 'Data pemakaian belum tersedia untuk rentang dan sumber ini. Status koneksi belum dapat disimpulkan.';}
     finally {if(current===usageGeneration)loading.value=false;}
 }
-watch(accountId,()=>{generation++;usageGeneration++;services.value=null;invoices.value=null;payments.value=null;selected.value=[];checkouts.value=null;traffic.value=null;usageService.value=null;notice.value='';void load();});
+watch(accountId,()=>{generation++;usageGeneration++;services.value=null;invoices.value=null;payments.value=null;selected.value=[];checkouts.value=null;provider.value=null;confirmed.value=false;key.value='';channel.value='';traffic.value=null;usageService.value=null;usageError.value='';notice.value='';error.value='';loading.value=false;if(account.value)void load();});
 watch(()=>props.accounts,rows=>{if(!rows.some(x=>x.binding_id===accountId.value))accountId.value=rows[0]?.binding_id??'';});
 const pageInfo=computed(()=>tab.value==='services'?services.value:tab.value==='invoices'?invoices.value:payments.value);
 onMounted(()=>void load());
@@ -133,7 +141,7 @@ onMounted(()=>void load());
         <template v-if="tab==='services'">
             <div class="portal-services"><article v-for="row in services?.data" :key="row.id" class="connection-card"><p>{{row.location_label}}</p><h2>{{row.product_name}}</h2><p>{{status(row.status)}} · {{rupiah(row.monthly_price_idr)}}/bulan</p><div class="connection-speed">{{(row.download_kbps/1000).toLocaleString('id-ID')}} <small>Mbps · paket layanan</small></div><p>Aktivasi {{row.activated_at?displayTime(row.activated_at):'belum dikonfirmasi'}}</p><button type="button" :disabled="busy" @click="usage(row)">Lihat pemakaian</button></article></div>
             <div v-if="services&&!services.data.length" class="empty-state"><strong>Belum ada layanan</strong>Layanan yang sudah dihubungkan ke akun Anda akan muncul di sini.</div>
-            <section v-if="usageService" class="section-gap"><div class="admin-heading"><h2>{{usageService.product_name}} · pemakaian</h2><form class="customer-filter" @submit.prevent="usage(usageService!)"><label>Sumber<select v-model="source" :disabled="busy"><option value="radius">Accounting</option><option value="routeros">Router</option></select></label><label>Rentang<select v-model.number="hours" :disabled="busy"><option :value="1">1 jam</option><option :value="6">6 jam</option><option :value="24">24 jam</option></select></label><button type="submit" :disabled="busy">Tampilkan</button></form></div><p v-if="usageError" class="empty-state" role="status">{{usageError}}</p><UsageChart v-if="traffic" :traffic="traffic"/></section>
+            <section v-if="usageService" class="section-gap"><div class="admin-heading"><h2>{{usageService.product_name}} · pemakaian</h2><form class="customer-filter" @submit.prevent="usage(usageService!)"><label>Sumber<select v-model="source" :disabled="busy"><option value="radius">Accounting</option><option value="routeros">Router</option></select></label><label>Rentang<select v-model.number="hours" :disabled="busy"><option :value="1">1 jam</option><option :value="6">6 jam</option><option :value="24">24 jam</option><option :value="168">7 hari · per jam</option><option :value="720">30 hari · harian</option></select></label><button type="submit" :disabled="busy">Tampilkan</button></form></div><p v-if="usageError" class="empty-state" role="status">{{usageError}}</p><p v-if="hours>24" class="timestamp">Riwayat menampilkan interval yang sudah selesai. Bagian yang belum tersimpan atau berada sebelum kepemilikan akun tetap kosong.</p><UsageChart v-if="traffic" :traffic="traffic"/></section>
         </template>
         <template v-else-if="tab==='invoices'">
             <div class="portal-invoice-list"><label v-for="row in invoices?.data" :key="row.id" class="portal-invoice"><input v-if="row.status==='open' && row.kind!=='reversal_recovery' && row.kind!=='manual_recovery' && provider?.enabled" type="checkbox" :checked="selected.some(x=>x.id===row.id)" :disabled="busy || (!selected.some(x=>x.id===row.id)&&selected.length>=50)" @change="chooseInvoice(row)" :aria-label="'Pilih invoice '+row.id"><div><h3>{{row.kind==='installation'?'Pemasangan':row.kind==='plan_change'?'Perubahan paket':row.kind.includes('recovery')?'Tagihan koreksi':'Tagihan layanan'}}</h3><p>Jatuh tempo {{row.due_on}}<template v-if="row.period_start"> · {{row.period_start}} — {{row.period_end}}</template></p><span class="status-badge" :class="row.status">{{status(row.status)}}</span></div><span class="amount">{{rupiah(row.net_idr)}}</span></label></div>

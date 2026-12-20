@@ -197,6 +197,7 @@ final class BillingPolicyController
         if (MembershipScope::all($request->user(), $organization)) {
             return true;
         }
+
         // Customer overrides affect every site; access to one site cannot change
         // billing for a hidden location or differently assigned service.
         return ! DB::table('service_locations')->where('organization_id', $organization)->where('customer_id', $customer)

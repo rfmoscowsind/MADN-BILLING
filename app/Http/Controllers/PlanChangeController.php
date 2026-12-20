@@ -108,6 +108,30 @@ final class PlanChangeController
         return response()->json(['data' => $row]);
     }
 
+    public function rollback(Request $request, int $organization, string $subscription, string $change): JsonResponse
+    {
+        $this->authorize($request, $organization, $subscription);
+        $input = $request->validate([
+            'request_id' => ['required', 'uuid'], 'expected_intent_version' => ['required', 'integer', 'min:1', 'max:2147483646'],
+            'original_mapping_id' => ['nullable', 'uuid'], 'reason' => ['required', 'string', 'max:500'], 'confirmed' => ['required', 'accepted'],
+        ]);
+        $input['request_id'] = strtolower($input['request_id']);
+        if (isset($input['original_mapping_id'])) {
+            $input['original_mapping_id'] = strtolower($input['original_mapping_id']);
+        }
+        [$row, $created] = DB::transaction(function () use ($request, $organization, $subscription, $change, $input): array {
+            DB::table('organizations')->where('id', $organization)->lockForUpdate()->first();
+            $this->authorize($request, $organization, $subscription);
+            foreach (['subscriptions.manage', 'billing.adjust', 'network.provision'] as $permission) {
+                Access::requirePermission($request->user(), $organization, $permission);
+            }
+
+            return SubscriptionChanges::rollback($organization, $subscription, $change, $input, $request->user()->id);
+        });
+
+        return response()->json(['data' => $row], $created ? 201 : 200);
+    }
+
     private function authorize(Request $request, int $organization, string $subscription): void
     {
         foreach (['billing.read', 'subscriptions.read', 'catalog.read', 'network.read'] as $permission) {
