@@ -97,7 +97,10 @@ final class AuthController
 
     public function logout(Request $request): JsonResponse
     {
-        Audit::record('identity.logged_out', $request->user()->id);
+        DB::transaction(function () use ($request): void {
+            IdentitySession::revoke($request->user(), $request->session()->getId());
+            Audit::record('identity.logged_out', $request->user()->id);
+        });
         Auth::logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
@@ -128,7 +131,7 @@ final class AuthController
         DB::transaction(function () use ($request, $session): void {
             $target = $this->activeSessions($request)->first(fn ($row) => hash_equals(hash('sha256', $row->id), $session));
             abort_unless($target, 404);
-            $deleted = DB::table('sessions')->where('id', $target->id)->where('user_id', $request->user()->id)->delete();
+            $deleted = IdentitySession::revoke($request->user(), $target->id);
             abort_unless($deleted, 404);
             Audit::record('identity.session_revoked', $request->user()->id);
         });
@@ -138,9 +141,15 @@ final class AuthController
 
     private function activeSessions(Request $request)
     {
-        return DB::table('sessions')->where('user_id', $request->user()->id)
+        $sessions = DB::table('sessions')->where('user_id', $request->user()->id)
             ->where('last_activity', '>=', now()->subMinutes((int) config('session.lifetime'))->timestamp)
             ->orderByDesc('last_activity')->orderBy('id')->limit(100)->get(['id', 'last_activity']);
+
+        $revoked = DB::table('identity_session_revocations')->where('user_id', $request->user()->id)
+            ->whereIn('session_ref', $sessions->map(fn ($row) => hash('sha256', $row->id)))
+            ->pluck('session_ref')->flip();
+
+        return $sessions->reject(fn ($row) => $revoked->has(hash('sha256', $row->id)))->values();
     }
 
     private function identityResponse(Request $request, int $status = 200): JsonResponse

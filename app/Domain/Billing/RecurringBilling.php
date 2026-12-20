@@ -22,7 +22,8 @@ final class RecurringBilling
         $terms = DB::table('product_revisions')->where('organization_id', $organization)->where('product_id', $subscription->product_id)
             ->where('revision', $subscription->product_revision)->first();
         $date = CarbonImmutable::now('Asia/Jakarta')->startOfDay();
-        $anchor = $policy->override_anchor ?? $policy->anchor_day;
+        $initial = self::initialAnchor($policy, $date);
+        $anchor = $initial['anchor_day'];
         $month = $date->startOfMonth();
         $boundary = self::anchor($month, $anchor);
         if ($date->lt($boundary)) {
@@ -33,12 +34,30 @@ final class RecurringBilling
         }
         DB::table('billing_accounts')->insert([
             'organization_id' => $organization, 'subscription_id' => $subscription->id,
-            'anchor_day' => $anchor, 'lead_days' => $policy->lead_days, 'grace_days' => $policy->grace_days,
+            'anchor_day' => $anchor, 'anchor_source' => $initial['anchor_source'],
+            'lead_days' => $policy->lead_days, 'grace_days' => $policy->grace_days,
             'rounding' => $policy->rounding, 'resume_mode' => $policy->override_resume ?? $policy->resume_mode,
             'postpaid_issuance' => $policy->postpaid_issuance,
             'first_period' => $intent->first_period, 'activated_on' => $date->toDateString(),
             'next_cycle_month' => $month->toDateString(), 'created_at' => now(), 'updated_at' => now(),
         ]);
+    }
+
+    // Resolve an initial calendar only. Existing accounts retain their pinned
+    // anchor; an ordinary reconnect does not call enrollment again.
+    public static function initialAnchor(object $policy, CarbonImmutable $activation): array
+    {
+        $mode = $policy->anchor_mode ?? 'configured';
+        if (! in_array($mode, ['configured', 'activation_day'], true)) {
+            throw new RuntimeException('invalid_billing_anchor_mode');
+        }
+        if (($policy->override_anchor ?? null) !== null) {
+            return ['anchor_day' => (int) $policy->override_anchor, 'anchor_source' => 'customer_override'];
+        }
+
+        return $mode === 'activation_day'
+            ? ['anchor_day' => $activation->setTimezone('Asia/Jakarta')->day, 'anchor_source' => 'activation_day']
+            : ['anchor_day' => (int) $policy->anchor_day, 'anchor_source' => 'configured'];
     }
 
     public static function anchor(CarbonImmutable $month, int $anchor): CarbonImmutable
@@ -95,7 +114,8 @@ final class RecurringBilling
             $intent = DB::table('network_intents')->where('organization_id', $organization)->where('id', $sub->activation_intent_id)->first();
             if (! $intent || ! $intent->activation_verified_at || $intent->applied_state !== 'enabled' || $intent->applied_version !== $intent->version
                 || ServiceHolds::open($organization, $id)->exists()
-                || ServiceHolds::unreviewedDebt($organization, $id)->where('isolation_eligible_on', '<=', $today->toDateString())->exists()
+                || (! ServiceHolds::financialIsolationExempt($organization, $id, $today->toDateString())
+                    && ServiceHolds::unreviewedDebt($organization, $id)->where('isolation_eligible_on', '<=', $today->toDateString())->exists())
                 || DB::table('billing_pauses')->where('organization_id', $organization)->where('subscription_id', $id)->whereNull('end_on')->exists()
                 || DB::table('billing_review_items')->where('organization_id', $organization)->where('subscription_id', $id)->whereNull('resolved_at')->exists()
                 || DB::table('billing_rollovers')->where('organization_id', $organization)->where('subscription_id', $id)->whereNull('processed_at')->exists()) {
@@ -153,7 +173,8 @@ final class RecurringBilling
 
                     return;
                 }
-                if (ServiceHolds::unreviewedDebt($organization, $id)->where('isolation_eligible_on', '<=', $today->toDateString())->exists()) {
+                if (! ServiceHolds::financialIsolationExempt($organization, $id, $today->toDateString())
+                    && ServiceHolds::unreviewedDebt($organization, $id)->where('isolation_eligible_on', '<=', $today->toDateString())->exists()) {
                     if (ServiceHolds::add($organization, $sub, 'financial', 'Recurring invoice exceeded grace period', null)) {
                         $counts['holds_requested']++;
                     }

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MADN ISP OS API",
-    "version": "0.8.0-alpha.2",
+    "version": "0.8.0-alpha.3",
     "description": "Organization-scoped ISP operations with source-specific NOC telemetry, cached CPE observations, saved geographic network topology, revision-bound manual field evidence, collected-session topology indications and isolated optical scenarios. Implementation does not imply deployment, live hardware validation or production readiness."
   },
   "servers": [
@@ -906,6 +906,7 @@
                               "payments.read",
                               "payments.verify",
                               "network.read",
+                              "telemetry.read",
                               "network.manage",
                               "billing.configure",
                               "payments.refund",
@@ -3065,6 +3066,16 @@
           },
           "429": {
             "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Inaccessible or unknown organization.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5683,6 +5694,26 @@
                 "waived"
               ]
             }
+          },
+          {
+            "name": "due_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Inclusive invoice due-date lower bound."
+          },
+          {
+            "name": "due_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Inclusive invoice due-date upper bound. Must not precede due_from when both are supplied."
           }
         ],
         "security": [
@@ -5816,7 +5847,8 @@
               }
             }
           }
-        }
+        },
+        "description": " Optional validated filters preserve the default unfiltered result, tenant/permission scope and 50-row pagination. Invalid filters return 422. Finance summary totals remain all-time."
       }
     },
     "/organizations/{organization}/installation-orders/{order}/invoice": {
@@ -5998,6 +6030,40 @@
               "type": "integer",
               "minimum": 1
             }
+          },
+          {
+            "name": "method",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cash",
+                "transfer",
+                "tripay"
+              ]
+            },
+            "description": "Payment method."
+          },
+          {
+            "name": "verified_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Inclusive verification start date in Asia/Jakarta."
+          },
+          {
+            "name": "verified_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Inclusive verification end date in Asia/Jakarta. Must not precede verified_from when both are supplied."
           }
         ],
         "security": [
@@ -6111,7 +6177,8 @@
               }
             }
           }
-        }
+        },
+        "description": " Optional validated filters preserve the default unfiltered result, tenant/permission scope and 50-row pagination. Invalid filters return 422. Finance summary totals remain all-time."
       }
     },
     "/organizations/{organization}/payments/verify": {
@@ -15717,6 +15784,530 @@
           }
         }
       }
+    },
+    "/organizations/{organization}/subscriptions/{subscription}/isolation-exception": {
+      "get": {
+        "summary": "Read per-service automatic financial isolation exception",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "subscription",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/BillingIsolationException"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped object not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Requires billing.read and subscriptions.read. Expiry is inclusive in Asia/Jakarta. Preserves unpaid debt and existing financial, manual, security and leave holds; does not assert applied network state."
+      },
+      "put": {
+        "summary": "Configure per-service automatic financial isolation exception",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "subscription",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": [],
+            "csrfToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BillingIsolationExceptionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/BillingIsolationException"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped object not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "419": {
+            "description": "CSRF invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Requires billing.read and subscriptions.read and billing.configure for changes. Expiry is inclusive in Asia/Jakarta. Preserves unpaid debt and existing financial, manual, security and leave holds; does not assert applied network state."
+      }
+    },
+    "/organizations/{organization}/invoices/export": {
+      "get": {
+        "summary": "Export filtered invoices as CSV",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "paid",
+                "waived"
+              ]
+            }
+          },
+          {
+            "name": "due_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Inclusive invoice due-date lower bound."
+          },
+          {
+            "name": "due_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Inclusive invoice due-date upper bound. Must not precede due_from when both are supplied."
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Filtered CSV attachment. Integer IDR amounts and fixed documented columns.",
+            "headers": {
+              "Content-Disposition": {
+                "description": "Attachment filename madn-invoices.csv",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "no-store, private",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped object not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Same tenant and read-permission scope and validated filters as the list. Exports every matching row in list order, up to 10000. A page parameter or more than 10000 matches returns422 before streaming; no truncation. UTF-8 comma-separated CRLF records, no BOM; spreadsheet formula prefixes neutralized for text cells. No ledger or network mutation."
+      }
+    },
+    "/organizations/{organization}/payments/export": {
+      "get": {
+        "summary": "Export filtered payments as CSV",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "method",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cash",
+                "transfer",
+                "tripay"
+              ]
+            },
+            "description": "Payment method."
+          },
+          {
+            "name": "verified_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Inclusive verification start date in Asia/Jakarta."
+          },
+          {
+            "name": "verified_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Inclusive verification end date in Asia/Jakarta. Must not precede verified_from when both are supplied."
+          }
+        ],
+        "security": [
+          {
+            "cookieSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Filtered CSV attachment. Integer IDR amounts and fixed documented columns.",
+            "headers": {
+              "Content-Disposition": {
+                "description": "Attachment filename madn-payments.csv",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "no-store, private",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scoped object not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Same tenant and read-permission scope and validated filters as the list. Exports every matching row in list order, up to 10000. A page parameter or more than 10000 matches returns422 before streaming; no truncation. UTF-8 comma-separated CRLF records, no BOM; spreadsheet formula prefixes neutralized for text cells. No ledger or network mutation."
+      }
     }
   },
   "components": {
@@ -15830,6 +16421,7 @@
                       "payments.read",
                       "payments.verify",
                       "network.read",
+                      "telemetry.read",
                       "network.manage",
                       "billing.configure",
                       "payments.refund",
@@ -15934,6 +16526,7 @@
                 "payments.read",
                 "payments.verify",
                 "network.read",
+                "telemetry.read",
                 "network.manage",
                 "billing.configure",
                 "payments.refund",
@@ -15986,6 +16579,7 @@
                 "payments.read",
                 "payments.verify",
                 "network.read",
+                "telemetry.read",
                 "network.manage",
                 "billing.configure",
                 "payments.refund",
@@ -18644,6 +19238,13 @@
           },
           "updated_at": {
             "type": "string"
+          },
+          "anchor_mode": {
+            "type": "string",
+            "enum": [
+              "configured",
+              "activation_day"
+            ]
           }
         },
         "required": [
@@ -18656,7 +19257,8 @@
           "version",
           "created_at",
           "updated_at",
-          "postpaid_issuance"
+          "postpaid_issuance",
+          "anchor_mode"
         ]
       },
       "BillingPolicyInput": {
@@ -18702,6 +19304,14 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 2147483646
+          },
+          "anchor_mode": {
+            "type": "string",
+            "enum": [
+              "configured",
+              "activation_day"
+            ],
+            "description": "Optional; new policies default to configured. Omitted updates preserve the stored mode. Existing enrolled accounts remain pinned."
           }
         },
         "required": [
@@ -18852,6 +19462,13 @@
               "earned",
               "lead"
             ]
+          },
+          "anchor_mode": {
+            "type": "string",
+            "enum": [
+              "configured",
+              "activation_day"
+            ]
           }
         },
         "required": [
@@ -18860,7 +19477,8 @@
           "grace_days",
           "rounding",
           "resume_mode",
-          "postpaid_issuance"
+          "postpaid_issuance",
+          "anchor_mode"
         ]
       },
       "BillingCustomerPolicy": {
@@ -19571,6 +20189,26 @@
               },
               "hypothetical_activation": {
                 "const": true
+              },
+              "configured_anchor_mode": {
+                "type": "string",
+                "enum": [
+                  "configured",
+                  "activation_day"
+                ]
+              },
+              "resolved_anchor_day": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 31
+              },
+              "anchor_source": {
+                "type": "string",
+                "enum": [
+                  "configured",
+                  "activation_day",
+                  "customer_override"
+                ]
               }
             },
             "required": [
@@ -19580,7 +20218,10 @@
               "override_version",
               "configured_resume_mode",
               "resume_policy_applied",
-              "hypothetical_activation"
+              "hypothetical_activation",
+              "configured_anchor_mode",
+              "resolved_anchor_day",
+              "anchor_source"
             ]
           }
         ],
@@ -25134,6 +25775,93 @@
         ],
         "additionalProperties": false,
         "description": "Current saved active topology assignment for the confirmed binding resolved by the server. Inventory OLT/PON reference strings are not NAS identifiers."
+      },
+      "BillingIsolationException": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "expires_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "as_of_wib": {
+            "type": "string",
+            "format": "date"
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "subscription_id",
+          "enabled",
+          "expires_on",
+          "reason",
+          "version",
+          "active",
+          "as_of_wib",
+          "updated_at"
+        ]
+      },
+      "BillingIsolationExceptionInput": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "expires_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Required nullable field. Null when disabled; an enabled dated exception must expire today in WIB or later."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483646
+          }
+        },
+        "required": [
+          "enabled",
+          "expires_on",
+          "reason",
+          "expected_version"
+        ]
       }
     }
   }

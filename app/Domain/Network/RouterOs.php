@@ -50,11 +50,26 @@ final class RouterOs
         if (count($rows) > 1) {
             throw new RuntimeException('duplicate_router_identity');
         }
+        if (! $rows && ($intent->applied_version ?? 0) === $intent->version) {
+            throw new RuntimeException('router_projection_drift');
+        }
         if ($rows) {
             $old = $rows[0];
             $owned = preg_match('/^madn:'.preg_quote($intent->id, '/').':v([0-9]+)$/D', $old['comment'] ?? '', $matches);
             if (! $owned || ($old['name'] ?? null) !== $intent->pppoe_username || (int) $matches[1] > $intent->version || ! preg_match('/^\*[0-9A-Fa-f]+$/D', $old['.id'] ?? '')) {
                 throw new RuntimeException('unmanaged_or_newer_router_identity');
+            }
+            if (($intent->applied_version ?? 0) === $intent->version && (int) $matches[1] !== $intent->version) {
+                throw new RuntimeException('router_projection_drift');
+            }
+            if ((int) $matches[1] === $intent->version) {
+                foreach ($fields as $key => $value) {
+                    if (($old[$key] ?? null) !== $value) {
+                        throw new RuntimeException('router_projection_drift');
+                    }
+                }
+
+                return;
             }
             $response = $this->client()->patch('/ppp/secret/'.$old['.id'], $fields);
         } else {

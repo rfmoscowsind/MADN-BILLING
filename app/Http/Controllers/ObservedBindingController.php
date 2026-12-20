@@ -7,8 +7,10 @@ use App\Domain\Identity\OrganizationAccess as Access;
 use App\Domain\Network\AddressMode;
 use App\Domain\Network\GenieAcs;
 use App\Domain\Network\Provisioning;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Throwable;
@@ -27,7 +29,7 @@ final class ObservedBindingController
         Access::requirePermission($request->user(), $organization, 'network.read');
         $data = $this->input($request);
 
-        return response()->json(['data' => $this->observe($organization, $data)]);
+        return response()->json(['data' => Arr::only($this->observe($organization, $data), ['acs_device_id', 'serial', 'username', 'ip_address'])]);
     }
 
     public function bind(Request $request, int $organization): JsonResponse
@@ -39,6 +41,8 @@ final class ObservedBindingController
         abort_unless($observed['serial'] === $extra['expected_serial'] && $observed['username'] === $extra['expected_username'] && $observed['ip_address'] === $extra['expected_ip'], 409);
         $row = DB::transaction(function () use ($request, $organization, $data, $extra, $observed): object {
             DB::table('organizations')->where('id', $organization)->lockForUpdate()->first();
+            $capturedAt = CarbonImmutable::parse($observed['observed_at']);
+            abort_if($capturedAt->isFuture() || $capturedAt->lt(now()->subSeconds(900)), 409, 'Observation expired before binding; read fresh evidence again.');
             $sub = DB::table('subscriptions')->where('organization_id', $organization)->where('id', $extra['subscription_id'])->lockForUpdate()->first();
             abort_unless($sub && $sub->status !== 'cancelled', 404);
             abort_unless(DB::table('product_revisions')->where('organization_id', $organization)->where('product_id', $sub->product_id)->where('revision', $sub->product_revision)->where('access_type', 'pppoe')->exists(), 409);
@@ -58,9 +62,9 @@ final class ObservedBindingController
             abort_if((clone $bindings)->where('subscription_id', '<>', $sub->id)->where('observed_ip', $observed['ip_address'])->whereIn('nas_id', DB::table('nas_devices')->where('organization_id', $organization)->where('domain_id', $nas->domain_id)->select('id'))->exists(), 409);
             $old = (clone $bindings)->where('subscription_id', $sub->id)->first();
             if ($old && $old->nas_id === $data['nas_id'] && $old->pppoe_username === $observed['username'] && $old->serial === $observed['serial'] && $old->acs_device_id === $observed['acs_device_id'] && $old->observed_ip === $observed['ip_address']) {
-                // Reverification is based on a new ACS/NAS read, not the stored observation.
+                // Reverification cannot make cached source evidence newer.
                 DB::table('observed_network_bindings')->where('organization_id', $organization)->where('id', $old->id)
-                    ->update(['observed_at' => now(), 'updated_at' => now()]);
+                    ->update(['observed_at' => $capturedAt, 'updated_at' => now()]);
                 Audit::record('migration.identity_reverified', $request->user()->id, $organization, $old->id);
 
                 return DB::table('observed_network_bindings')->where('organization_id', $organization)->where('id', $old->id)->first();
@@ -71,7 +75,7 @@ final class ObservedBindingController
                 'id' => $id, 'organization_id' => $organization, 'subscription_id' => $sub->id,
                 'nas_id' => $data['nas_id'], 'pppoe_username' => $observed['username'], 'serial' => $observed['serial'],
                 'acs_device_id' => $observed['acs_device_id'], 'observed_ip' => $observed['ip_address'],
-                'note' => $extra['note'], 'bound_by' => $request->user()->id, 'observed_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+                'note' => $extra['note'], 'bound_by' => $request->user()->id, 'observed_at' => $capturedAt, 'created_at' => now(), 'updated_at' => now(),
             ]);
             Audit::record('migration.identity_bound', $request->user()->id, $organization, $id, ['subscription_id' => $sub->id]);
 

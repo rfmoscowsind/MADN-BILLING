@@ -7,8 +7,12 @@ use App\Domain\Billing\InvoiceSettlement;
 use App\Domain\Billing\RecurringBilling;
 use App\Domain\Identity\Audit;
 use App\Domain\Identity\OrganizationAccess as Access;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -49,13 +53,18 @@ final class BillingController
             'lead_days' => $policy->lead_days, 'grace_days' => $policy->grace_days, 'rounding' => $policy->rounding,
             'postpaid_issuance' => $policy->postpaid_issuance ?? 'earned',
         ]);
+        $validated = $this->previewInput($request);
+        $anchor = RecurringBilling::initialAnchor($policy, CarbonImmutable::parse($validated['activation_date'], 'Asia/Jakarta'));
+        $validated['anchor_day'] = $anchor['anchor_day'];
 
         return response()->json(['data' => [
-            ...BillingCalendar::preview($this->previewInput($request)),
+            ...BillingCalendar::preview($validated),
             'subscription_id' => $sub->id, 'product_revision' => $sub->product_revision,
             'policy_version' => $policy->version, 'override_version' => $policy->override_version,
             'configured_resume_mode' => $policy->override_resume ?? $policy->resume_mode,
             'configured_postpaid_issuance' => $policy->postpaid_issuance,
+            'configured_anchor_mode' => $policy->anchor_mode ?? 'configured',
+            'resolved_anchor_day' => $anchor['anchor_day'], 'anchor_source' => $anchor['anchor_source'],
             'resume_policy_applied' => false, 'hypothetical_activation' => true,
         ]]);
     }
@@ -102,11 +111,41 @@ final class BillingController
 
     public function invoices(Request $request, int $organization): JsonResponse
     {
+        [$query, $filters] = $this->filteredInvoices($request, $organization);
+
+        return response()->json(['data' => $query->paginate(50, ['i.*', 's.customer_id', 'c.name as customer_name'])
+            ->appends(array_intersect_key($filters, array_flip(['status', 'due_from', 'due_to'])))]);
+    }
+
+    public function exportInvoices(Request $request, int $organization): Response
+    {
+        [$query] = $this->filteredInvoices($request, $organization, true);
+        $rows = $this->exportRows($query, [
+            'i.id', 'c.name as customer_name', 'i.kind', 'i.issued_on', 'i.due_on',
+            'i.amount_idr', 'i.credited_idr', 'i.net_idr', 'i.paid_at', 'i.waived_at',
+        ]);
+
+        return $this->csvDownload($rows, [
+            'invoice_id', 'customer_name', 'kind', 'issued_on', 'due_on', 'amount_idr', 'credited_idr', 'net_idr', 'status',
+        ], 'madn-invoices.csv', fn (object $row): array => [
+            $row->id, $row->customer_name, $row->kind, $row->issued_on, $row->due_on,
+            (int) $row->amount_idr, (int) $row->credited_idr, (int) $row->net_idr,
+            $row->paid_at !== null ? 'paid' : ($row->waived_at !== null ? 'waived' : 'open'),
+        ]);
+    }
+
+    private function filteredInvoices(Request $request, int $organization, bool $export = false): array
+    {
         Access::requirePermission($request->user(), $organization, 'billing.read');
         $filters = $request->validate([
-            'page' => ['sometimes', 'integer', 'min:1', 'max:100000'],
+            'page' => $export ? ['missing'] : ['sometimes', 'integer', 'min:1', 'max:100000'],
             'status' => ['nullable', Rule::in(['open', 'paid', 'waived'])],
+            'due_from' => ['nullable', 'date_format:Y-m-d', 'date'],
+            'due_to' => ['nullable', 'date_format:Y-m-d', 'date'],
         ]);
+        if (isset($filters['due_from'], $filters['due_to']) && $filters['due_to'] < $filters['due_from']) {
+            throw ValidationException::withMessages(['due_to' => 'End date must be on or after start date.']);
+        }
         $query = DB::table('invoices as i')->join('subscriptions as s', function ($join): void {
             $join->on('s.organization_id', '=', 'i.organization_id')->on('s.id', '=', 'i.subscription_id');
         })->join('customer_accounts as c', function ($join): void {
@@ -119,9 +158,14 @@ final class BillingController
         } elseif (($filters['status'] ?? null) === 'waived') {
             $query->whereNotNull('i.waived_at');
         }
+        if (isset($filters['due_from'])) {
+            $query->where('i.due_on', '>=', $filters['due_from']);
+        }
+        if (isset($filters['due_to'])) {
+            $query->where('i.due_on', '<=', $filters['due_to']);
+        }
 
-        return response()->json(['data' => $query->orderByDesc('i.issued_on')->orderBy('i.id')
-            ->paginate(50, ['i.*', 's.customer_id', 'c.name as customer_name'])]);
+        return [$query->orderByDesc('i.issued_on')->orderBy('i.id'), $filters];
     }
 
     public function issueInstallation(Request $request, int $organization, string $order): JsonResponse
@@ -163,11 +207,108 @@ final class BillingController
 
     public function payments(Request $request, int $organization): JsonResponse
     {
-        Access::requirePermission($request->user(), $organization, 'payments.read');
-        $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:100000']]);
+        [$query, $filters] = $this->filteredPayments($request, $organization);
 
-        return response()->json(['data' => DB::table('payments')->where('organization_id', $organization)
-            ->orderByDesc('verified_at')->orderBy('id')->paginate(50)]);
+        return response()->json(['data' => $query->paginate(50)
+            ->appends(array_intersect_key($filters, array_flip(['method', 'verified_from', 'verified_to'])))]);
+    }
+
+    public function exportPayments(Request $request, int $organization): Response
+    {
+        [$query] = $this->filteredPayments($request, $organization, true);
+        $columns = ['payment_id', 'method', 'reference', 'amount_idr', 'gateway_fee_idr', 'unallocated_idr', 'verified_at'];
+        $rows = $this->exportRows($query, ['id', 'method', 'reference', 'amount_idr', 'gateway_fee_idr', 'unallocated_idr', 'verified_at']);
+
+        return $this->csvDownload($rows, $columns, 'madn-payments.csv', fn (object $row): array => [
+            $row->id, $row->method, $row->reference, (int) $row->amount_idr,
+            (int) $row->gateway_fee_idr, (int) $row->unallocated_idr, $row->verified_at,
+        ]);
+    }
+
+    private function filteredPayments(Request $request, int $organization, bool $export = false): array
+    {
+        Access::requirePermission($request->user(), $organization, 'payments.read');
+        $filters = $request->validate([
+            'page' => $export ? ['missing'] : ['sometimes', 'integer', 'min:1', 'max:100000'],
+            'method' => ['nullable', Rule::in(['cash', 'transfer', 'tripay'])],
+            'verified_from' => ['nullable', 'date_format:Y-m-d', 'date'],
+            'verified_to' => ['nullable', 'date_format:Y-m-d', 'date'],
+        ]);
+        if (isset($filters['verified_from'], $filters['verified_to']) && $filters['verified_to'] < $filters['verified_from']) {
+            throw ValidationException::withMessages(['verified_to' => 'End date must be on or after start date.']);
+        }
+        $query = DB::table('payments')->where('organization_id', $organization);
+        if (isset($filters['method'])) {
+            $query->where('method', $filters['method']);
+        }
+        // Calendar dates are WIB; compare timestamp bounds without truncating the
+        // indexed column or losing the last day's fractional seconds.
+        if (isset($filters['verified_from'])) {
+            $query->where('verified_at', '>=', CarbonImmutable::parse($filters['verified_from'], 'Asia/Jakarta')
+                ->startOfDay()->utc()->toIso8601String());
+        }
+        if (isset($filters['verified_to'])) {
+            $query->where('verified_at', '<', CarbonImmutable::parse($filters['verified_to'], 'Asia/Jakarta')
+                ->startOfDay()->addDay()->utc()->toIso8601String());
+        }
+
+        return [$query->orderByDesc('verified_at')->orderBy('id'), $filters];
+    }
+
+    private function exportRows(Builder $query, array $columns): Collection
+    {
+        // A single bounded SELECT gives a consistent result and detects overflow
+        // before producing any CSV. Never silently truncate a financial export.
+        $rows = $query->limit(10001)->get($columns);
+        if ($rows->count() > 10000) {
+            throw ValidationException::withMessages(['export' => 'At most 10000 rows may be exported. Narrow the filters.']);
+        }
+
+        return $rows;
+    }
+
+    private function csvDownload(Collection $rows, array $columns, string $filename, callable $values): Response
+    {
+        $stream = fopen('php://temp/maxmemory:2097152', 'w+');
+        if ($stream === false) {
+            throw new \RuntimeException('Could not prepare CSV export.');
+        }
+        try {
+            if (fputcsv($stream, $columns, ',', '"', '', "\r\n") === false) {
+                throw new \RuntimeException('Could not prepare CSV export.');
+            }
+            foreach ($rows as $row) {
+                $cells = array_map(fn ($cell) => is_int($cell) ? $cell : $this->csvText((string) ($cell ?? '')), $values($row));
+                if (fputcsv($stream, $cells, ',', '"', '', "\r\n") === false) {
+                    throw new \RuntimeException('Could not prepare CSV export.');
+                }
+            }
+            rewind($stream);
+            $content = stream_get_contents($stream);
+            if ($content === false) {
+                throw new \RuntimeException('Could not prepare CSV export.');
+            }
+        } finally {
+            fclose($stream);
+        }
+
+        return response($content, 200, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="'.$filename.'"',
+            'Cache-Control' => 'no-store, private', 'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    private function csvText(string $value): string
+    {
+        // Controls become spaces only in the export, never in stored records.
+        // Detect formulas even behind whitespace or invisible format prefixes.
+        $text = preg_replace('/\p{Cc}/u', ' ', $value);
+        if ($text === null) {
+            throw new \RuntimeException('Could not encode CSV text.');
+        }
+
+        return preg_match('/^[\s\p{Z}\p{Cf}]*[=+\-@]/u', $text) === 1 ? "'".$text : $text;
     }
 
     public function verify(Request $request, int $organization): JsonResponse

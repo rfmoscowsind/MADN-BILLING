@@ -2,6 +2,7 @@
 
 namespace App\Domain\Network;
 
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
@@ -13,7 +14,8 @@ final class GenieAcs
         $paths = $config['paths'] ?? [];
         $url = $config['url'] ?? '';
         $parsed = parse_url($url);
-        if ((int) config('network.organization_id') !== $organization || ! is_array($parsed)
+        if ((! config('network.enabled') && ! config('network.discovery_enabled'))
+            || (int) config('network.organization_id') !== $organization || ! is_array($parsed)
             || ($parsed['scheme'] ?? null) !== 'https' || empty($parsed['host']) || isset($parsed['user']) || isset($parsed['pass'])
             || isset($parsed['query']) || isset($parsed['fragment']) || ! in_array($parsed['path'] ?? '', ['', '/'], true)
             || (isset($config['ca_file']) && (! is_string($config['ca_file']) || ! is_readable($config['ca_file'])))) {
@@ -42,18 +44,22 @@ final class GenieAcs
         if (! is_string($result['acs_device_id']) || strlen($result['acs_device_id']) > 255 || ! $this->fresh($row['_lastInform'] ?? null)) {
             throw new RuntimeException('acs_stale');
         }
+        $timestamps = [strtotime($row['_lastInform'])];
         foreach (['serial', 'username', 'ip_address'] as $field) {
             $param = data_get($row, $paths[$field]);
             if (! is_array($param) || ! is_string($param['_value'] ?? null) || ! $this->fresh($param['_timestamp'] ?? null)) {
                 throw new RuntimeException('acs_parameter_stale');
             }
             $result[$field] = $param['_value'];
+            $timestamps[] = strtotime($param['_timestamp']);
         }
         if ($result[$kind] !== $value || ! preg_match('/^[A-Za-z0-9._-]{1,128}$/D', $result['serial'])
             || ! preg_match('/^[a-z0-9][a-z0-9._@-]{0,63}$/D', $result['username'])
             || ! filter_var($result['ip_address'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
             throw new RuntimeException('acs_identity_mismatch');
         }
+        // Keep the oldest source evidence timestamp across reads and lock waits.
+        $result['observed_at'] = CarbonImmutable::createFromTimestampUTC(min($timestamps))->toIso8601String();
 
         return $result;
     }

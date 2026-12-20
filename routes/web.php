@@ -88,6 +88,8 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::put('/settings/billing', [BillingPolicyController::class, 'save']);
             Route::get('/customers/{customer}/billing-policy', [BillingPolicyController::class, 'customer'])->whereUuid('customer');
             Route::put('/customers/{customer}/billing-policy', [BillingPolicyController::class, 'saveCustomer'])->whereUuid('customer');
+            Route::get('/subscriptions/{subscription}/isolation-exception', [BillingPolicyController::class, 'isolationException'])->whereUuid('subscription');
+            Route::put('/subscriptions/{subscription}/isolation-exception', [BillingPolicyController::class, 'saveIsolationException'])->whereUuid('subscription');
             Route::get('/payments/exceptions', [PaymentExceptionController::class, 'index']);
             Route::post('/payments/exceptions', [PaymentExceptionController::class, 'record']);
             Route::post('/payments/{payment}/refund', [PaymentExceptionController::class, 'refund'])->whereUuid('payment');
@@ -105,6 +107,7 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::post('/subscriptions/{subscription}/billing-preview', [BillingController::class, 'previewSubscription'])->whereUuid('subscription');
             Route::get('/subscriptions/{subscription}/postpaid-forecast', [BillingController::class, 'postpaidForecast'])->whereUuid('subscription');
             Route::get('/invoices', [BillingController::class, 'invoices']);
+            Route::get('/invoices/export', [BillingController::class, 'exportInvoices']);
             Route::post('/installation-orders/{order}/invoice', [BillingController::class, 'issueInstallation'])->whereUuid('order');
             Route::get('/payments/tripay', [TriPayController::class, 'index']);
             Route::post('/payments/tripay', [TriPayController::class, 'store']);
@@ -112,6 +115,7 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::get('/payments/tripay/{checkout}/reversal', [ProviderReversalController::class, 'show'])->whereUuid('checkout');
             Route::post('/payments/tripay/{checkout}/reversal', [ProviderReversalController::class, 'resolve'])->whereUuid('checkout');
             Route::get('/payments', [BillingController::class, 'payments']);
+            Route::get('/payments/export', [BillingController::class, 'exportPayments']);
             Route::post('/payments/verify', [BillingController::class, 'verify']);
             Route::get('/finance/summary', [BillingController::class, 'summary']);
             Route::prefix('noc')->middleware('throttle:60,1,noc-')->group(function (): void {

@@ -63,7 +63,10 @@ final class ServiceHoldController
             Audit::record('service.hold_released', $request->user()->id, $organization, $hold);
             ServiceHolds::desired($organization, $sub);
 
-            return $query->first();
+            // PostgreSQL updates can replace the builder's select list with ctid.
+            // Read through a fresh tenant-scoped builder for the public response.
+            return DB::table('service_holds')->where('organization_id', $organization)
+                ->where('subscription_id', $subscription)->where('id', $hold)->first();
         });
 
         return response()->json(['data' => $row]);

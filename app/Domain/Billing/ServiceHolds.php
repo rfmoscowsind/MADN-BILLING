@@ -16,6 +16,15 @@ final class ServiceHolds
         return DB::table('service_holds')->where('organization_id', $organization)->where('subscription_id', $subscription)->whereNull('released_at');
     }
 
+    public static function financialIsolationExempt(int $organization, string $subscription, ?string $asOf = null): bool
+    {
+        $today = $asOf ?? now('Asia/Jakarta')->toDateString();
+
+        return DB::table('billing_isolation_exceptions')->where('organization_id', $organization)
+            ->where('subscription_id', $subscription)->where('enabled', true)
+            ->where(fn ($query) => $query->whereNull('expires_on')->orWhere('expires_on', '>=', $today))->exists();
+    }
+
     // Caller holds organization and subscription locks.
     public static function add(int $organization, object $sub, string $kind, string $reason, ?string $actor): bool
     {

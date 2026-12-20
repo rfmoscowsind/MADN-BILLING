@@ -81,7 +81,8 @@ final class BillingDiscountController
             $query->update(['closed_at' => now(), 'closed_by' => $request->user()->id, 'close_reason' => $input['reason']]);
             Audit::record('billing.discount_closed', $request->user()->id, $organization, $discount);
 
-            return $query->first();
+            // PostgreSQL updates can replace the builder's select list with ctid.
+            return $this->query($organization, $subscription)->where('id', $discount)->first();
         });
 
         return response()->json(['data' => $row]);

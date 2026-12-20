@@ -31,6 +31,10 @@ final class RadiusProjection
             if ($owned && ($owned->intent_id !== $intent->id || $owned->version > $intent->version)) {
                 throw new RuntimeException('radius_owner_conflict');
             }
+            // A core readback receipt rules out treating a lost projection as first creation.
+            if (($intent->applied_version ?? 0) === $intent->version && (! $owned || $owned->version !== $intent->version)) {
+                throw new RuntimeException('radius_projection_drift');
+            }
             if (! $owned) {
                 foreach (['radcheck', 'radreply', 'radusergroup'] as $table) {
                     if ($db->table($table)->where('username', $name)->exists()) {
@@ -48,6 +52,18 @@ final class RadiusProjection
             }
             $replies = [['username' => $name, 'attribute' => $dynamic ? 'Framed-Pool' : 'Framed-IP-Address', 'op' => ':=', 'value' => $dynamic ? $intent->dynamic_pool : $intent->ip_address]];
             $groups = [['username' => $name, 'groupname' => $group, 'priority' => 1]];
+            if ($owned && $owned->version === $intent->version) {
+                // A retry may verify a prior successful target write. It must not
+                // silently repair externally changed rows at the same version.
+                foreach (['radcheck' => $checks, 'radreply' => $replies, 'radusergroup' => $groups] as $table => $rows) {
+                    $actual = $db->table($table)->where('username', $name)->get(array_keys($rows[0]))->map(fn ($row) => (array) $row)->all();
+                    if (count($actual) !== count($rows) || array_diff(array_map('serialize', $rows), array_map('serialize', $actual))) {
+                        throw new RuntimeException('radius_projection_drift');
+                    }
+                }
+
+                return;
+            }
             foreach (['radcheck' => $checks, 'radreply' => $replies, 'radusergroup' => $groups] as $table => $rows) {
                 $db->table($table)->where('username', $name)->delete();
                 $db->table($table)->insert($rows);

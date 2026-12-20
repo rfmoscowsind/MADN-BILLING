@@ -30,10 +30,18 @@ final class CpeApiTest extends TestCase
     public function test_cpe_requires_all_permissions_and_every_object_scope(): void
     {
         $f = null;
+        // Same missing-device DTO as the real reader with no optional display paths.
+        $missing = [
+            'source' => 'genieacs_cache', 'state' => 'missing', 'read_at' => now('UTC')->toISOString(),
+            'last_inform_at' => null, 'freshness' => 'unknown', 'correlation' => 'unknown',
+            'fields' => array_fill_keys(['manufacturer', 'model', 'firmware', 'uptime_seconds', 'wan_mode', 'wan_status'], [
+                'value' => null, 'observed_at' => null, 'quality' => 'unsupported',
+            ]),
+        ];
         $client = Mockery::mock(CpeSnapshot::class);
         $client->shouldReceive('read')->once()->withArgs(function (int $org, object $binding) use (&$f): bool {
             return $org === $f['org'] && $binding->id === $f['binding'] && $binding->acs_device_id === 'QA-DEVICE';
-        })->andReturn(['source' => 'genieacs_cache', 'state' => 'missing']);
+        })->andReturn($missing);
         $this->app->instance(CpeSnapshot::class, $client);
         $this->readCpe('/api/v1/organizations/1/noc/nas/'.Str::uuid().'/bindings/'.Str::uuid().'/cpe')->assertUnauthorized();
         $f = $this->fixture();
@@ -54,7 +62,11 @@ final class CpeApiTest extends TestCase
         DB::table('organization_roles')->where('id', $role)->update(['permissions' => json_encode(['network.read', 'telemetry.read'])]);
         $this->readCpe($f['service'].'/cpe')->assertForbidden();
         DB::table('organization_roles')->where('id', $role)->update(['permissions' => json_encode(['network.read', 'telemetry.read', 'subscriptions.read'])]);
-        $this->readCpe($f['service'].'/cpe')->assertOk()->assertJsonPath('data.state', 'missing');
+        $this->readCpe($f['service'].'/cpe')->assertOk()->assertJsonPath('data.state', 'missing')
+            ->assertJsonPath('data.read_at', $missing['read_at'])->assertJsonPath('data.last_inform_at', null)
+            ->assertJsonPath('data.freshness', 'unknown')->assertJsonPath('data.correlation', 'unknown')
+            ->assertJsonCount(6, 'data.fields')->assertJsonPath('data.fields.model.value', null)
+            ->assertJsonPath('data.fields.model.quality', 'unsupported');
         Http::assertNothingSent();
     }
 
