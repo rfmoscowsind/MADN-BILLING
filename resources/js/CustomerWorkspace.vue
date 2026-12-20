@@ -3,14 +3,19 @@ import { computed, onMounted, ref } from 'vue';
 import { request } from './api';
 import SubscriptionWorkspace from './SubscriptionWorkspace.vue';
 import BillingPolicyPanel from './BillingPolicyPanel.vue';
+import PortalBindingPanel from './PortalBindingPanel.vue';
+import LocationScopeFields from './LocationScopeFields.vue';
+import type { AccessScope } from './access';
 
 type Segment = 'residential' | 'business';
 type Customer = { id: string; name: string; segment: Segment; phone: string | null; email: string | null; version: number };
-type Location = { id: string; customer_id: string; label: string; address: string; version: number };
+type Location = { id: string; customer_id: string; label: string; address: string; version: number; area_scope_id: string | null; pop_scope_id: string | null };
 type Page<T> = { data: T[]; current_page: number; last_page: number; total: number };
-const props = defineProps<{ organization: { id: number; permissions: string[] }; disabled: boolean }>();
+const props = defineProps<{ organization: { id: number; permissions: string[]; access_scope?: AccessScope }; disabled: boolean }>();
 const base = computed(() => '/organizations/' + props.organization.id + '/customers');
-const canManage = computed(() => props.organization.permissions.includes('customers.read') && props.organization.permissions.includes('customers.manage'));
+const canCreate = computed(() => ['customers.manage', 'customers.create'].some(p => props.organization.permissions.includes(p)) && (props.organization.access_scope?.all || (!props.organization.access_scope?.nas_ids.length && !props.organization.access_scope?.assignee_ids.length)));
+const canEdit = computed(() => ['customers.manage', 'customers.edit'].some(p => props.organization.permissions.includes(p)));
+const restricted = computed(() => props.organization.access_scope?.all === false);
 const customers = ref<Customer[]>([]);
 const locations = ref<Location[]>([]);
 const selected = ref<Customer | null>(null);
@@ -42,6 +47,9 @@ const serviceLocation = ref<Location | null>(null);
 const editingLocation = ref<Location | null>(null);
 const label = ref('');
 const address = ref('');
+const area = ref('');
+const pop = ref('');
+const portalOpen = ref(false);
 let listVersion = 0;
 let detailVersion = 0;
 
@@ -49,7 +57,7 @@ function message(e: unknown) { return e instanceof Error ? e.message : 'Perminta
 function segmentLabel(value: Segment) { return value === 'business' ? 'Bisnis' : 'Residensial'; }
 function clearDetail() {
     detailVersion++;
-    selected.value = null; serviceLocation.value = null; locations.value = []; locationForm.value = false;
+    selected.value = null; serviceLocation.value = null; portalOpen.value = false; locations.value = []; locationForm.value = false;
     locationError.value = ''; locationTotal.value = 0; locationPage.value = 1; locationLast.value = 1;
     loadingLocations.value = false;
 }
@@ -103,14 +111,15 @@ function openCustomer(customer?: Customer) {
     editingCustomer.value = customer ?? null;
     name.value = customer?.name ?? ''; segment.value = customer?.segment ?? 'residential';
     phone.value = customer?.phone ?? ''; email.value = customer?.email ?? '';
+    label.value = ''; address.value = ''; area.value = props.organization.access_scope?.area_ids[0] ?? ''; pop.value = props.organization.access_scope?.pop_ids[0] ?? '';
     customerForm.value = true;
 }
 async function saveCustomer() {
-    if (busy.value || !canManage.value) return;
+    if (busy.value || (editingCustomer.value ? !canEdit.value : !canCreate.value)) return;
     saving.value = true; error.value = ''; notice.value = '';
     const old = editingCustomer.value;
     try {
-        const body = { name: name.value.trim(), segment: segment.value, phone: phone.value.trim() || null, email: email.value.trim() || null, ...(old ? { expected_version: old.version } : {}) };
+        const body = { name: name.value.trim(), segment: segment.value, phone: phone.value.trim() || null, email: email.value.trim() || null, ...(old ? { expected_version: old.version } : restricted.value ? { initial_location: { label: label.value.trim(), address: address.value.trim(), area_scope_id: area.value || null, pop_scope_id: pop.value || null } } : {}) };
         const result = await request<Customer>(base.value + (old ? '/' + old.id : ''), old ? 'PATCH' : 'POST', body);
         if (!result) throw new Error('Respons pelanggan tidak tersedia.');
         customerForm.value = false;
@@ -123,14 +132,15 @@ async function saveCustomer() {
 function openLocation(location?: Location) {
     editingLocation.value = location ?? null;
     label.value = location?.label ?? ''; address.value = location?.address ?? '';
+    area.value = location?.area_scope_id ?? props.organization.access_scope?.area_ids[0] ?? ''; pop.value = location?.pop_scope_id ?? props.organization.access_scope?.pop_ids[0] ?? '';
     locationError.value = ''; notice.value = ''; locationForm.value = true;
 }
 async function saveLocation() {
-    if (busy.value || !canManage.value || !selected.value) return;
+    if (busy.value || (editingLocation.value ? !canEdit.value : !canCreate.value) || !selected.value) return;
     saving.value = true; locationError.value = ''; notice.value = '';
     const customer = selected.value; const old = editingLocation.value;
     try {
-        const input = { label: label.value.trim(), address: address.value.trim(), ...(old ? { expected_version: old.version } : {}) };
+        const input = { label: label.value.trim(), address: address.value.trim(), area_scope_id: area.value || null, pop_scope_id: pop.value || null, ...(old ? { expected_version: old.version } : {}) };
         await request(base.value + '/' + customer.id + '/locations' + (old ? '/' + old.id : ''), old ? 'PATCH' : 'POST', input);
         locationForm.value = false;
         await loadLocations(customer, locationPage.value);
@@ -145,7 +155,7 @@ onMounted(() => void load());
     <div class="customer-workspace">
         <div class="admin-heading">
             <h3>Daftar pelanggan</h3>
-            <button v-if="canManage" type="button" :disabled="busy" @click="openCustomer()">Tambah pelanggan</button>
+            <button v-if="canCreate" type="button" :disabled="busy" @click="openCustomer()">Tambah pelanggan</button>
         </div>
         <form class="customer-filter" @submit.prevent="applyFilter">
             <label>Pencarian<input v-model="q" placeholder="Nama, nomor HP, email" maxlength="120" :disabled="busy"></label>
@@ -156,7 +166,7 @@ onMounted(() => void load());
         </form>
         <p v-if="error" class="form-error" role="alert">{{ error }}</p>
         <p v-if="notice" class="form-notice" role="status">{{ notice }}</p>
-        <form v-if="customerForm && canManage" class="identity-form admin-editor" @submit.prevent="saveCustomer">
+        <form v-if="customerForm && (editingCustomer ? canEdit : canCreate)" class="identity-form admin-editor" @submit.prevent="saveCustomer">
             <h4>{{ editingCustomer ? 'Edit pelanggan' : 'Pelanggan baru' }}</h4>
             <label>Nama pelanggan<input v-model="name" required maxlength="160" :disabled="busy"></label>
             <label>Segmen<select v-model="segment" :disabled="busy">
@@ -165,6 +175,7 @@ onMounted(() => void load());
             <label>Nomor HP kontak (opsional)<input v-model="phone" type="tel" maxlength="24" :disabled="busy"></label>
             <label>Email kontak (opsional)<input v-model="email" type="email" maxlength="254" :disabled="busy"></label>
             <p>Kontak pelanggan tidak otomatis menghubungkan akun login.</p>
+            <template v-if="!editingCustomer && restricted"><h4>Lokasi pertama dalam cakupan</h4><label>Nama lokasi<input v-model="label" required maxlength="100" :disabled="busy"></label><label>Alamat<textarea v-model="address" required maxlength="2000" rows="3" :disabled="busy"></textarea></label><LocationScopeFields :organization="organization" v-model:area="area" v-model:pop="pop" :disabled="busy" /></template>
             <div class="security-actions">
                 <button type="submit" :disabled="busy">Simpan pelanggan</button>
                 <button type="button" class="secondary-button" :disabled="busy" @click="customerForm = false; error = ''">Batal</button>
@@ -180,7 +191,7 @@ onMounted(() => void load());
                     <p v-if="customer.email">{{ customer.email }}</p></div>
                 <div class="record-actions">
                     <button type="button" class="secondary-button" :aria-pressed="selected?.id === customer.id" :disabled="busy" @click="selectCustomer(customer)">Lokasi</button>
-                    <button v-if="canManage" type="button" class="secondary-button" :disabled="busy" @click="openCustomer(customer)">Edit</button>
+                    <button v-if="canEdit" type="button" class="secondary-button" :disabled="busy" @click="openCustomer(customer)">Edit</button>
                 </div>
             </li>
             <li v-if="!customers.length">Tidak ada pelanggan yang cocok.</li>
@@ -194,15 +205,16 @@ onMounted(() => void load());
             <div class="admin-heading">
                 <div><h3 id="customer-locations-heading">Lokasi pemasangan</h3><p>{{ selected.name }} · {{ locationTotal }} lokasi</p><p class="account-id">{{ selected.id }}</p></div>
                 <div class="record-actions">
-                    <button v-if="canManage" type="button" :disabled="busy" @click="openLocation()">Tambah lokasi</button>
+                    <button v-if="canCreate" type="button" :disabled="busy" @click="openLocation()">Tambah lokasi</button>
                     <button type="button" class="secondary-button" :disabled="busy" @click="clearDetail">Tutup</button>
                 </div>
             </div>
             <p v-if="locationError" class="form-error" role="alert">{{ locationError }}</p>
-            <form v-if="locationForm && canManage" class="identity-form admin-editor" @submit.prevent="saveLocation">
+            <form v-if="locationForm && (editingLocation ? canEdit : canCreate)" class="identity-form admin-editor" @submit.prevent="saveLocation">
                 <h4>{{ editingLocation ? 'Edit lokasi' : 'Lokasi baru' }}</h4>
                 <label>Nama lokasi<input v-model="label" required maxlength="100" placeholder="Rumah, kantor, cabang" :disabled="busy"></label>
                 <label>Alamat<textarea v-model="address" required maxlength="2000" rows="3" :disabled="busy"></textarea></label>
+                <LocationScopeFields :organization="organization" v-model:area="area" v-model:pop="pop" :disabled="busy" />
                 <div class="security-actions">
                     <button type="submit" :disabled="busy">Simpan lokasi</button>
                     <button type="button" class="secondary-button" :disabled="busy" @click="locationForm = false; locationError = ''">Batal</button>
@@ -213,7 +225,7 @@ onMounted(() => void load());
             <ul v-else class="admin-records">
                 <li v-for="location in locations" :key="location.id">
                     <div><strong>{{ location.label }}</strong><p class="location-address">{{ location.address }}</p></div>
-                    <div class="record-actions"><button v-if="organization.permissions.includes('subscriptions.read')" type="button" class="secondary-button" :disabled="busy" :aria-pressed="serviceLocation?.id === location.id" @click="serviceLocation = location">Layanan</button><button v-if="canManage" type="button" class="secondary-button" :disabled="busy" @click="openLocation(location)">Edit</button></div>
+                    <div class="record-actions"><button v-if="organization.permissions.includes('subscriptions.read')" type="button" class="secondary-button" :disabled="busy" :aria-pressed="serviceLocation?.id === location.id" @click="serviceLocation = location">Layanan</button><button v-if="canEdit" type="button" class="secondary-button" :disabled="busy" @click="openLocation(location)">Edit</button></div>
                 </li>
                 <li v-if="!locations.length">Belum ada lokasi pemasangan.</li>
             </ul>
@@ -222,6 +234,7 @@ onMounted(() => void load());
                 <span>{{ locationPage }} / {{ locationLast }}</span>
                 <button class="secondary-button" type="button" :disabled="busy || locationPage >= locationLast" @click="locationForm = false; loadLocations(selected, locationPage + 1)">Berikutnya</button>
             </div>
+            <div v-if="organization.permissions.includes('customers.bind')" class="admin-section"><button type="button" class="secondary-button" :aria-expanded="portalOpen" :disabled="busy" @click="portalOpen = !portalOpen">{{ portalOpen ? 'Tutup akses portal' : 'Kelola akses portal' }}</button><PortalBindingPanel v-if="portalOpen" :key="selected.id" :organization="organization" :customer-id="selected.id" :customer-version="selected.version" :disabled="busy" /></div>
             <BillingPolicyPanel v-if="organization.permissions.includes('billing.read')" :key="selected.id" :organization="organization" :customer-id="selected.id" :disabled="busy" />
             <div v-if="serviceLocation && organization.permissions.includes('subscriptions.read')" class="admin-section">
                 <div class="admin-heading"><h3>{{ serviceLocation.label }}</h3><button type="button" class="secondary-button" :disabled="busy" @click="serviceLocation = null">Tutup layanan</button></div>

@@ -1,17 +1,22 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import OrganizationAdmin from './OrganizationAdmin.vue';
+import PortalWorkspace from './PortalWorkspace.vue';
+import RecoveryAssistancePanel from './RecoveryAssistancePanel.vue';
 import { request } from './api';
+import type { AccessScope } from './access';
 
-type Organization = { id: number; name: string; slug: string; is_owner: boolean; mfa_required: boolean; permissions: string[] };
-type Identity = { id: string; name: string; phone: string; email: string | null; phone_verified: boolean; mfa_enabled: boolean; mfa_required: boolean; organizations: Organization[] };
+type Organization = { id: number; name: string; slug: string; is_owner: boolean; mfa_required: boolean; permissions: string[]; access_scope?: AccessScope };
+type Identity = { id: string; name: string; phone: string; email: string | null; phone_verified: boolean; mfa_enabled: boolean; mfa_required: boolean; recovery_operator: boolean; organizations: Organization[] };
 type Challenge = { mfa_challenge_required: true };
 type Setup = { setup_key: string; issuer: string; account: string; period: number; digits: number };
 type SecurityMode = 'none' | 'verify' | 'enroll' | 'confirm' | 'recovery' | 'disable' | 'policy';
+type PortalAccount = { binding_id: string; organization_id: number; organization_name: string; customer_id: string; customer_name: string };
+type Session = { id: string; current: boolean; last_activity: number };
 
 
 const user = ref<Identity | null>(null);
-const mode = ref<'login' | 'register' | 'challenge' | 'reset'>('login');
+const mode = ref<'login' | 'register' | 'challenge' | 'reset' | 'recover'>('login');
 const securityMode = ref<SecurityMode>('none');
 const loading = ref(true);
 const error = ref('');
@@ -25,6 +30,15 @@ const code = ref('');
 const setup = ref<Setup | null>(null);
 const recoveryCodes = ref<string[]>([]);
 const policyOrg = ref<Organization | null>(null);
+const recoveryUser = ref('');
+const portalAccounts = ref<PortalAccount[]>([]);
+const portalLoading = ref(false);
+const portalError = ref('');
+const portalMfaRequired = ref(false);
+const workspaceMode = ref<'admin' | 'customer'>('admin');
+const hasAdmin = computed(() => !!user.value?.organizations.some(org => org.permissions.length > 0));
+const sessions = ref<Session[] | null>(null);
+let portalGeneration = 0;
 const registrationEnabled = document.querySelector<HTMLMetaElement>('meta[name="public-registration"]')?.content === 'enabled';
 
 function clearInputs() {
@@ -50,6 +64,35 @@ function selectSecurity(next: SecurityMode, organization?: Organization) {
 async function refreshIdentity() {
     user.value = await request<Identity>('/me');
 }
+async function loadPortal() {
+    const generation = ++portalGeneration;
+    portalAccounts.value = []; portalError.value = ''; portalMfaRequired.value = false;
+    portalLoading.value = false;
+    if (!user.value?.phone_verified) return;
+    portalLoading.value = true;
+    try {
+        const result = await request<{ accounts: PortalAccount[]; mfa_required: boolean }>('/me/portal');
+        if (generation !== portalGeneration) return;
+        portalAccounts.value = result?.accounts ?? [];
+        portalMfaRequired.value = result?.mfa_required ?? false;
+        if (!hasAdmin.value && portalAccounts.value.length) workspaceMode.value = 'customer';
+    } catch (e) { if (generation === portalGeneration) portalError.value = e instanceof Error ? e.message : 'Layanan pelanggan belum dapat dimuat.'; }
+    finally { if (generation === portalGeneration) portalLoading.value = false; }
+}
+async function loadSessions() {
+    loading.value = true; error.value = '';
+    try { sessions.value = await request<Session[]>('/me/sessions'); }
+    catch (e) { error.value = e instanceof Error ? e.message : 'Sesi belum dapat dimuat.'; }
+    finally { loading.value = false; }
+}
+async function revokeSession(id: string) {
+    if (!window.confirm('Akhiri sesi perangkat ini?')) return;
+    loading.value = true; error.value = '';
+    try { await request('/me/sessions/' + encodeURIComponent(id), 'DELETE'); await loadSessions(); }
+    catch (e) { error.value = e instanceof Error ? e.message : 'Sesi belum dapat dicabut.'; }
+    finally { loading.value = false; }
+}
+watch(() => [user.value?.id, user.value?.phone_verified, user.value?.mfa_enabled], () => { sessions.value = null; void loadPortal(); });
 async function load() {
     loading.value = true;
     error.value = '';
@@ -66,6 +109,10 @@ async function submit() {
         if (mode.value === 'challenge') {
             user.value = await request<Identity>('/auth/mfa/verify', 'POST', { code: code.value.trim() });
             mode.value = 'login';
+        } else if (mode.value === 'recover') {
+            await request('/auth/recover-account', 'POST', { user_id: recoveryUser.value, code: code.value.trim(), password: password.value, password_confirmation: confirmation.value });
+            mode.value = 'login';
+            notice.value = 'Akun dipulihkan dan sesi lama dicabut. Masuk kembali, lalu aktifkan MFA kembali bila diwajibkan.';
         } else if (mode.value === 'reset') {
             await request('/auth/reset-password', 'POST', {
                 phone: phone.value, code: code.value.trim(), password: password.value, password_confirmation: confirmation.value,
@@ -150,8 +197,8 @@ onMounted(load);
 </script>
 
 <template>
-    <section class="status-panel identity-panel" aria-labelledby="identity-heading">
-        <p class="eyebrow">AKUN / IDENTITY</p>
+    <section class="status-panel identity-panel" :class="{ authenticated: !!user }" aria-labelledby="identity-heading">
+        <p v-if="!user" class="eyebrow">AKUN MADNNET</p>
         <p v-if="error" role="alert" class="form-error">{{ error }}</p>
         <p v-if="notice" role="status" class="form-notice">{{ notice }}</p>
         <p v-if="loading && !user" aria-live="polite">Memproses akun…</p>
@@ -163,9 +210,10 @@ onMounted(load);
                 </div>
                 <button type="button" :disabled="loading" @click="logout">Keluar</button>
             </div>
-            <div class="account-detail">
+            <details class="account-info">
+                <summary>Akun & akses</summary>
                 <p><strong>ID akun</strong> <span class="account-id">{{ user.id }}</span></p>
-                <p v-if="user.organizations.length === 0">Belum ada akses organisasi yang aktif. Admin harus memverifikasi dan menghubungkan akses secara manual.</p>
+                <p v-if="user.organizations.length === 0 && !portalAccounts.length">Admin dapat menghubungkan layanan pelanggan setelah verifikasi identitas.</p>
                 <ul v-else class="organization-list">
                     <li v-for="organization in user.organizations" :key="organization.id">
                         <strong>{{ organization.name }}</strong> · {{ organization.is_owner ? 'Owner' : 'Member' }}
@@ -175,12 +223,23 @@ onMounted(load);
                         </button>
                     </li>
                 </ul>
+                <RecoveryAssistancePanel v-if="user.recovery_operator && user.mfa_enabled" :disabled="loading" />
+            </details>
+            <div v-if="hasAdmin && portalAccounts.length" class="workspace-mode" role="group" aria-label="Tampilan akun">
+                <button type="button" class="secondary-button" :aria-pressed="workspaceMode === 'admin'" :disabled="loading" @click="workspaceMode = 'admin'">Administrasi</button>
+                <button type="button" class="secondary-button" :aria-pressed="workspaceMode === 'customer'" :disabled="loading" @click="workspaceMode = 'customer'">Layanan saya</button>
             </div>
-            <OrganizationAdmin :organizations="user.organizations" :account-id="user.id" :disabled="loading" />
-            <div class="security-section">
-                <h3>Keamanan akun</h3>
+            <p v-if="portalLoading && !hasAdmin" role="status">Memuat layanan Anda…</p>
+            <p v-if="portalError" class="form-error" role="alert">{{ portalError }} <button type="button" class="secondary-button" :disabled="portalLoading" @click="loadPortal">Coba lagi</button></p>
+            <p v-if="portalMfaRequired" role="status">Aktifkan MFA untuk membuka layanan yang mewajibkan verifikasi dua langkah.</p>
+            <OrganizationAdmin v-if="hasAdmin && workspaceMode === 'admin'" :organizations="user.organizations" :account-id="user.id" :disabled="loading" />
+            <PortalWorkspace v-else-if="portalAccounts.length" :key="user.id" :accounts="portalAccounts" :disabled="loading" />
+            <div v-else-if="!hasAdmin && !portalLoading && !portalError" class="empty-state"><strong>Layanan belum dihubungkan</strong>Hubungi admin untuk menghubungkan akun dengan layanan Anda.</div>
+            <details class="security-section account-info" :open="securityMode !== 'none' || !!recoveryCodes.length || !user.phone_verified || (!user.mfa_enabled && (user.mfa_required || portalMfaRequired))">
+                <summary>Keamanan akun</summary>
                 <p>MFA {{ user.mfa_enabled ? 'aktif' : 'belum aktif' }}.<template v-if="user.mfa_required && !user.mfa_enabled"> Aktifkan MFA untuk membuka akses organisasi yang mewajibkannya.</template></p>
                 <div class="security-actions">
+                    <button type="button" class="secondary-button" :disabled="loading" @click="loadSessions">Perangkat & sesi</button>
                     <button v-if="!user.phone_verified" type="button" class="secondary-button" :disabled="loading" @click="selectSecurity('verify')">Verifikasi nomor HP</button>
                     <button v-else-if="!user.mfa_enabled" type="button" :disabled="loading" @click="selectSecurity('enroll')">Aktifkan MFA</button>
                     <template v-else>
@@ -188,6 +247,7 @@ onMounted(load);
                         <button v-if="!user.mfa_required" type="button" class="secondary-button" :disabled="loading" @click="selectSecurity('disable')">Nonaktifkan MFA</button>
                     </template>
                 </div>
+                <ul v-if="sessions" class="admin-records"><li v-for="session in sessions" :key="session.id"><div><strong>{{ session.current ? 'Perangkat ini' : 'Sesi aktif' }}</strong><p>Terakhir aktif {{ new Date(session.last_activity * 1000).toLocaleString('id-ID', {timeZone:'Asia/Jakarta'}) }} WIB</p></div><button v-if="!session.current" type="button" class="danger-button" :disabled="loading" @click="revokeSession(session.id)">Akhiri sesi</button></li><li v-if="!sessions.length">Tidak ada sesi aktif.</li></ul>
                 <div v-if="recoveryCodes.length" class="recovery-panel" role="region" aria-label="Recovery code">
                     <strong>Simpan recovery code sekarang</strong>
                     <p>Setiap kode hanya bisa dipakai sekali. Daftar ini tidak dapat ditampilkan kembali.</p>
@@ -217,26 +277,29 @@ onMounted(load);
                         <button type="button" class="secondary-button" :disabled="loading" @click="selectSecurity('none')">Batal</button>
                     </div>
                 </form>
-            </div>
+            </details>
         </template>
         <template v-else>
-            <h2 id="identity-heading">{{ mode === 'login' ? 'Masuk' : mode === 'register' ? 'Daftar akun' : mode === 'challenge' ? 'Verifikasi MFA' : 'Reset password' }}</h2>
+            <h2 id="identity-heading">{{ mode === 'login' ? 'Masuk' : mode === 'register' ? 'Daftar akun' : mode === 'challenge' ? 'Verifikasi MFA' : mode === 'recover' ? 'Pulihkan akun' : 'Reset password' }}</h2>
             <form class="identity-form" @submit.prevent="submit">
                 <label v-if="mode === 'register'">Nama<input v-model="name" autocomplete="name" required maxlength="160"></label>
-                <label v-if="mode !== 'challenge'">Nomor HP<input v-model="phone" type="tel" autocomplete="tel" required maxlength="24" placeholder="08… atau +62…"></label>
+                <label v-if="mode !== 'challenge' && mode !== 'recover'">Nomor HP<input v-model="phone" type="tel" autocomplete="tel" required maxlength="24" placeholder="08… atau +62…"></label>
+                <label v-if="mode === 'recover'">ID akun dari bantuan operator<input v-model="recoveryUser" required maxlength="36" autocomplete="off"></label>
                 <label v-if="mode === 'register'">Email (opsional)<input v-model="email" type="email" autocomplete="email" maxlength="254"></label>
-                <label v-if="mode === 'challenge' || mode === 'reset'">{{ mode === 'challenge' ? 'Kode authenticator atau recovery code' : 'Kode bantuan dari operator' }}
+                <label v-if="mode === 'challenge' || mode === 'reset' || mode === 'recover'">{{ mode === 'challenge' ? 'Kode authenticator atau recovery code' : 'Kode bantuan dari operator' }}
                     <input v-model="code" type="text" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" required :maxlength="mode === 'challenge' ? 32 : 48">
                 </label>
                 <label v-if="mode !== 'challenge'">{{ mode === 'reset' ? 'Password baru' : 'Password' }}<input v-model="password" type="password" :autocomplete="mode === 'login' ? 'current-password' : 'new-password'" required :minlength="mode === 'login' ? undefined : 12" maxlength="72"></label>
-                <label v-if="mode === 'register' || mode === 'reset'">Ulangi password<input v-model="confirmation" type="password" autocomplete="new-password" required minlength="12" maxlength="72"></label>
+                <label v-if="mode === 'register' || mode === 'reset' || mode === 'recover'">Ulangi password<input v-model="confirmation" type="password" autocomplete="new-password" required minlength="12" maxlength="72"></label>
                 <p v-if="mode === 'register'">Minimal 12 karakter. Registrasi tidak otomatis menghubungkan layanan pelanggan.</p>
                 <p v-if="mode === 'reset'">Minta kode sekali pakai melalui operator. Reset password tidak menghapus MFA.</p>
+                <p v-if="mode === 'recover'">Gunakan kode pemulihan setelah identitas dan nomor diverifikasi operator. Semua sesi lama akan dicabut.</p>
                 <button type="submit" :disabled="loading">{{ mode === 'login' ? 'Masuk' : mode === 'register' ? 'Daftar' : 'Konfirmasi' }}</button>
             </form>
             <div class="security-actions">
                 <button v-if="mode === 'login' && registrationEnabled" type="button" class="secondary-button" @click="changeMode('register')">Buat akun</button>
                 <button v-if="mode === 'login'" type="button" class="secondary-button" @click="changeMode('reset')">Lupa password</button>
+                <button v-if="mode === 'login' || mode === 'challenge'" type="button" class="secondary-button" @click="changeMode('recover')">Kehilangan akses MFA</button>
                 <button v-if="mode !== 'login'" type="button" class="secondary-button" @click="changeMode('login')">Kembali ke login</button>
             </div>
             <p v-if="mode === 'login' && !registrationEnabled" class="timestamp">Registrasi publik belum dibuka. Hubungi admin untuk bantuan akun.</p>

@@ -2,9 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Domain\Billing\Compensation;
 use App\Domain\Billing\InvoiceCorrection;
+use App\Domain\Billing\PaymentCorrections;
 use App\Domain\Billing\ServiceHolds;
 use App\Domain\Identity\Audit;
+use App\Domain\Identity\MembershipScope;
 use App\Domain\Identity\OrganizationAccess as Access;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -17,7 +20,7 @@ final class InvoiceAdjustmentController
     public function preview(Request $request, int $organization, string $review): JsonResponse
     {
         Access::requirePermission($request->user(), $organization, 'billing.read');
-        $row = $this->review($organization, $review);
+        $row = $this->review($request, $organization, $review);
         if ($row->resolved_at) {
             return response()->json(['data' => ['resolved' => true, 'adjustment' => $this->adjustment($organization, $row->adjustment_id)]]);
         }
@@ -42,7 +45,9 @@ final class InvoiceAdjustmentController
         $amount = (int) $input['expected_delta_idr'];
         [$adjustment, $created] = DB::transaction(function () use ($request, $organization, $review, $input, $reference, $returnedOn, $amount): array {
             DB::table('organizations')->where('id', $organization)->lockForUpdate()->first();
-            $row = $this->review($organization, $review);
+            Access::requirePermission($request->user(), $organization, 'billing.read');
+            Access::requirePermission($request->user(), $organization, 'billing.adjust');
+            $row = $this->review($request, $organization, $review);
             if ($row->resolved_at) {
                 $old = $this->adjustment($organization, $row->adjustment_id);
                 abort_unless($old->amount_idr === $amount && $old->note === $input['note']
@@ -60,11 +65,9 @@ final class InvoiceAdjustmentController
                 Access::requirePermission($request->user(), $organization, 'payments.refund');
                 $paidOn = CarbonImmutable::parse($invoice->paid_at)->setTimezone('Asia/Jakarta')->toDateString();
                 abort_unless($reference && $returnedOn && $returnedOn >= $paidOn && $returnedOn <= now('Asia/Jakarta')->toDateString(), 422);
-                abort_if(DB::table('payment_refunds')->where('organization_id', $organization)->where('reference', $reference)->exists()
-                    || DB::table('invoice_adjustments')->where('organization_id', $organization)->where('reference', $reference)->exists(), 409);
+                abort_if(PaymentCorrections::referenceUsed($organization, $reference), 409);
                 $allocated = DB::table('payment_allocations')->where('organization_id', $organization)->where('invoice_id', $invoice->id)->value('amount_idr');
-                $returned = DB::table('invoice_adjustments')->where('organization_id', $organization)->where('invoice_id', $invoice->id)->where('kind', 'refund')->sum('amount_idr');
-                abort_unless($allocated && $returned + $amount <= $allocated, 409);
+                abort_unless($allocated && $amount <= PaymentCorrections::invoiceRemaining($organization, $invoice->id, $allocated), 409);
             } else {
                 abort_if($reference !== null || $returnedOn !== null, 422);
             }
@@ -88,6 +91,10 @@ final class InvoiceAdjustmentController
                 'waived_at' => $invoice->paid_at === null && $preview['corrected_idr'] === 0 ? ($invoice->waived_at ?? now()) : $invoice->waived_at,
                 'updated_at' => now(),
             ]);
+            if ($preview['compensations'] !== []) {
+                $cycle = DB::table('billing_cycles')->where('organization_id', $organization)->where('invoice_id', $invoice->id)->value('id');
+                Compensation::consume($organization, $cycle, $preview['compensations']);
+            }
             DB::table('billing_review_items')->where('organization_id', $organization)->where('invoice_id', $invoice->id)->whereNull('resolved_at')
                 ->update(['resolved_at' => now(), 'adjustment_id' => $id]);
             $sub = DB::table('subscriptions')->where('organization_id', $organization)->where('id', $invoice->subscription_id)->lockForUpdate()->first();
@@ -103,10 +110,11 @@ final class InvoiceAdjustmentController
         return response()->json(['data' => $adjustment], $created ? 201 : 200);
     }
 
-    private function review(int $organization, string $review): object
+    private function review(Request $request, int $organization, string $review): object
     {
         $row = DB::table('billing_review_items')->where('organization_id', $organization)->where('id', $review)->first();
         abort_unless($row, 404);
+        MembershipScope::requireResource($request->user(), $organization, 'subscription', $row->subscription_id);
 
         return $row;
     }

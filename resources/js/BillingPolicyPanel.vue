@@ -8,7 +8,8 @@ type Policy = { anchor_day: number; anchor_mode: AnchorMode; lead_days: number; 
 type Override = { anchor_day: number | null; resume_mode: Resume | null; version: number };
 const props = defineProps<{ organization: { id: number; permissions: string[] }; customerId?: string; disabled: boolean }>();
 const path = '/organizations/' + props.organization.id + (props.customerId ? '/customers/' + props.customerId + '/billing-policy' : '/settings/billing');
-const manage = computed(() => props.organization.permissions.includes('billing.configure'));
+const customerCanConfigure = ref(false);
+const manage = computed(() => props.organization.permissions.includes('billing.configure') && (!props.customerId || customerCanConfigure.value));
 const anchor = ref<number | ''>('');
 const anchorMode = ref<AnchorMode>('configured');
 const lead = ref(7);
@@ -28,7 +29,8 @@ async function load() {
     loading.value = true; error.value = ''; loaded.value = false;
     try {
         if (props.customerId) {
-            const result = await request<{ global: Policy | null; override: Override | null; effective: Policy | null }>(path);
+            const result = await request<{ global: Policy | null; override: Override | null; effective: Policy | null; can_configure:boolean }>(path);
+            customerCanConfigure.value = result.can_configure;
             global.value = result?.global ?? null;
             effective.value = result?.effective ?? null;
             anchor.value = result?.override?.anchor_day ?? '';
@@ -84,7 +86,7 @@ onMounted(() => void load());
                 </template>
                 <label>Reaktivasi<select v-model="resume" :required="!customerId" :disabled="busy">
                     <option value="" :disabled="!customerId">{{ customerId ? 'Ikuti default' : 'Pilih kebijakan' }}</option>
-                    <option value="fixed_prorata">Tanggal tetap, prorata sisa periode</option><option value="fixed_free">Tanggal tetap, gratis sisa periode</option><option v-if="customerId" value="rolling">Tanggal mengikuti reaktivasi</option>
+                    <option value="fixed_prorata">Tanggal tetap, prorata sisa periode</option><option value="fixed_free">Tanggal tetap, gratis sisa periode</option><option value="rolling">Tanggal mengikuti reaktivasi</option>
                 </select></label>
                 <button type="submit" :disabled="busy">Simpan kebijakan</button>
             </form>

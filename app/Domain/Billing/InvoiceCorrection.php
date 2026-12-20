@@ -46,6 +46,11 @@ final class InvoiceCorrection
         if ($cycle->cutoff_on !== null) {
             $inputs['excluded_intervals'][] = ['start' => $cycle->cutoff_on, 'end' => $cycle->period_end];
         }
+        $inputs['compensation_idr'] = (int) ($inputs['compensation_idr'] ?? 0) + Compensation::reconciledAmount($organization, $invoice->id);
+        $new = BillingCalendar::preview($inputs);
+        $compensations = Compensation::reconciliation($organization, $invoice->id, $new['total_idr'],
+            (int) $inputs['monthly_price_idr'], $new['period_days'], $new['chargeable_days'], $inputs['rounding']);
+        $inputs['compensation_idr'] += array_sum(array_column($compensations, 'amount_idr'));
         $new = BillingCalendar::preview($inputs);
         abort_unless($new['period_start'] === $cycle->period_start && $new['period_end_exclusive'] === $cycle->period_end
             && $new['total_idr'] <= $invoice->net_idr, 409, 'Correction would increase an issued amount.');
@@ -72,7 +77,7 @@ final class InvoiceCorrection
             'current_net_idr' => $invoice->net_idr, 'corrected_idr' => $new['total_idr'], 'delta_idr' => $delta,
             'issuance_basis' => $new['issuance_basis'],
             'kind' => $delta === 0 ? 'no_change' : ($invoice->paid_at ? 'refund' : 'credit'),
-            'calculation' => $new,
+            'calculation' => $new, 'compensations' => $compensations,
         ];
     }
 }

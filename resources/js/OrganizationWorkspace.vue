@@ -9,19 +9,29 @@ import NetworkWorkspace from './NetworkWorkspace.vue';
 import NocWorkspace from './NocWorkspace.vue';
 import OpticalWorkspace from './OpticalWorkspace.vue';
 import TopologyWorkspace from './TopologyWorkspace.vue';
+import OverviewWorkspace from './OverviewWorkspace.vue';
+import AccessScopesWorkspace from './AccessScopesWorkspace.vue';
+import AccessScopeEditor from './AccessScopeEditor.vue';
+import CompensationWorkspace from './CompensationWorkspace.vue';
+import TelemetryRetentionPanel from './TelemetryRetentionPanel.vue';
+import { copyScope, unrestrictedScope, type AccessScope } from './access';
 import type { TopologyOpenRequest } from './topology';
 
-type Role = { id: number; name: string; permissions: string[] };
+type Role = { id: number; name: string; version: number; permissions: string[] };
 type RoleRef = { id: number; name: string };
-type Member = { id: number; user_id: string; name: string; is_owner: boolean; roles: RoleRef[] };
+type Member = { id: number; user_id: string; name: string; is_owner: boolean; version: number; access_scope: AccessScope; roles: RoleRef[] };
 type AuditEvent = { id: number; event: string; actor_id: string | null; subject_id: string | null; details: unknown; created_at: string };
 type Page<T> = { data: T[]; current_page: number; last_page: number; total: number };
-type Tab = 'roles' | 'members' | 'audit-events' | 'customers' | 'products' | 'installation-orders' | 'finance' | 'network' | 'noc' | 'optical' | 'topology';
-const props = defineProps<{ organization: { id: number; is_owner: boolean; permissions: string[] }; disabled: boolean }>();
-const tab = ref<Tab>('roles');
+type Tab = 'overview' | 'access-scopes' | 'compensations' | 'retention' | 'roles' | 'members' | 'audit-events' | 'customers' | 'products' | 'installation-orders' | 'finance' | 'network' | 'noc' | 'optical' | 'topology';
+const props = defineProps<{ organization: { id: number; is_owner: boolean; permissions: string[]; access_scope?: AccessScope }; disabled: boolean }>();
+const tab = ref<Tab>('overview');
+const permitted = (permission: string) => props.organization.permissions.includes(permission);
+const canRole = (operation: string) => permitted('roles.manage') || permitted('roles.' + operation);
+const canMember = (operation: string) => permitted('members.manage') || permitted('members.' + operation);
 const topologyWorkspace = ref<{ canLeave: () => boolean } | null>(null);
 const topologyRequest = ref<TopologyOpenRequest | null>(null);
 const tabs = computed(() => ([
+    { id: 'overview', label: 'Ringkasan', permission: 'billing.read' },
     { id: 'noc', label: 'NOC', permission: 'telemetry.read' },
     { id: 'network', label: 'Jaringan', permission: 'network.read' },
     { id: 'topology', label: 'Topologi', permission: 'network.read' },
@@ -30,13 +40,19 @@ const tabs = computed(() => ([
     { id: 'installation-orders', label: 'Pemasangan', permission: 'orders.read' },
     { id: 'products', label: 'Paket', permission: 'catalog.read' },
     { id: 'customers', label: 'Pelanggan', permission: 'customers.read' },
+    { id: 'compensations', label: 'Kompensasi', permission: 'billing.read' },
+    { id: 'access-scopes', label: 'Area & POP', permission: 'organization.read' },
+    { id: 'retention', label: 'Penyimpanan telemetry', permission: 'telemetry.read' },
     { id: 'roles', label: 'Role', permission: 'roles.read' },
     { id: 'members', label: 'Anggota', permission: 'members.read' },
     { id: 'audit-events', label: 'Audit log', permission: 'audit.read' },
 ] as const).filter(item => props.organization.permissions.includes(item.permission)
     && (item.id !== 'installation-orders' || ['customers.read', 'subscriptions.read'].every(p => props.organization.permissions.includes(p)))
     && (item.id !== 'noc' || ['network.read', 'subscriptions.read'].every(p => props.organization.permissions.includes(p)))
-    && (item.id !== 'topology' || props.organization.permissions.includes('subscriptions.read'))));
+    && (item.id !== 'topology' || props.organization.permissions.includes('subscriptions.read'))
+    && (item.id !== 'overview' || ['payments.read','subscriptions.read'].every(permitted))
+    && (item.id !== 'compensations' || props.organization.permissions.includes('subscriptions.read'))
+    && (!['audit-events','retention','optical','topology'].includes(item.id) || props.organization.access_scope?.all || props.organization.is_owner)));
 const roles = ref<Role[]>([]);
 const members = ref<Member[]>([]);
 const events = ref<AuditEvent[]>([]);
@@ -52,6 +68,8 @@ const busy = computed(() => props.disabled || loading.value || saving.value);
 const roleEditor = ref(false);
 const editingRole = ref<number | null>(null);
 const roleName = ref('');
+const roleVersion = ref(1);
+const memberScope = ref<AccessScope>(unrestrictedScope());
 const rolePermissions = ref<string[]>([]);
 const memberEditor = ref(false);
 const editingMember = ref<Member | null>(null);
@@ -92,7 +110,7 @@ async function load(nextPage = 1) {
     error.value = '';
     loading.value = true;
     clearRows();
-    if (currentTab === 'customers' || currentTab === 'products' || currentTab === 'installation-orders' || currentTab === 'finance' || currentTab === 'network' || currentTab === 'noc' || currentTab === 'optical' || currentTab === 'topology') { loading.value = false; return; }
+    if (['overview','access-scopes','compensations','retention'].includes(currentTab) || currentTab === 'customers' || currentTab === 'products' || currentTab === 'installation-orders' || currentTab === 'finance' || currentTab === 'network' || currentTab === 'noc' || currentTab === 'optical' || currentTab === 'topology') { loading.value = false; return; }
     try {
         const path = base.value + '/' + currentTab + '?page=' + nextPage;
         let result: Page<Role | Member | AuditEvent> | null;
@@ -146,6 +164,7 @@ function openRole(role?: Role) {
     closeEditors(); error.value = ''; notice.value = '';
     editingRole.value = role?.id ?? null;
     roleName.value = role?.name ?? '';
+    roleVersion.value = role?.version ?? 1;
     rolePermissions.value = [...(role?.permissions ?? [])];
     roleEditor.value = true;
 }
@@ -163,7 +182,7 @@ async function mutate(action: () => Promise<unknown>, message: string) {
 async function saveRole() {
     const id = editingRole.value;
     await mutate(() => request(base.value + '/roles' + (id === null ? '' : '/' + id), id === null ? 'POST' : 'PATCH', {
-        name: roleName.value.trim(), permissions: rolePermissions.value,
+        name: roleName.value.trim(), permissions: rolePermissions.value, ...(id === null ? {} : { expected_version: roleVersion.value }),
     }), id === null ? 'Role dibuat.' : 'Role diperbarui.');
 }
 async function deleteRole(role: Role) {
@@ -190,6 +209,7 @@ function openMember(member?: Member) {
     editingMember.value = member ?? null;
     memberId.value = member?.user_id ?? '';
     selectedRoles.value = [...(member?.roles ?? [])];
+    memberScope.value = copyScope(member?.access_scope ?? props.organization.access_scope ?? {all:props.organization.is_owner,area_ids:[],pop_ids:[],nas_ids:[],assignee_ids:[]});
     memberEditor.value = true;
     void loadPicker();
 }
@@ -203,8 +223,8 @@ async function saveMember() {
     if (!member && !verified.value) return;
     const role_ids = selectedRoles.value.map(role => role.id);
     await mutate(() => member
-        ? request(base.value + '/members/' + member.id + '/roles', 'PUT', { role_ids })
-        : request(base.value + '/members', 'POST', { user_id: memberId.value.trim(), role_ids }),
+        ? request(base.value + '/members/' + member.id + '/roles', 'PUT', { role_ids, access_scope: memberScope.value, expected_version: member.version })
+        : request(base.value + '/members', 'POST', { user_id: memberId.value.trim(), role_ids, access_scope: memberScope.value }),
     member ? 'Assignment role diperbarui.' : 'Anggota ditambahkan.');
 }
 async function removeMember(member: Member) {
@@ -218,12 +238,17 @@ function displayTime(value: string) {
 </script>
 
 <template>
-    <div>
-        <nav class="admin-tabs" aria-label="Menu administrasi organisasi">
+    <div class="workspace-shell">
+        <aside class="workspace-sidebar"><p class="sidebar-label">WORKSPACE</p><nav class="admin-tabs" aria-label="Menu administrasi organisasi">
             <button v-for="item in tabs" :key="item.id" type="button" class="secondary-button"
                 :aria-pressed="tab === item.id" :disabled="busy" @click="chooseTab(item.id)">{{ item.label }}</button>
-        </nav>
-        <CustomerWorkspace v-if="tab === 'customers'" :organization="organization" :disabled="disabled" />
+        </nav></aside>
+        <section class="workspace-content">
+        <OverviewWorkspace v-if="tab === 'overview'" :organization="organization" :disabled="disabled" />
+        <AccessScopesWorkspace v-else-if="tab === 'access-scopes'" :organization="organization" :disabled="disabled" />
+        <CompensationWorkspace v-else-if="tab === 'compensations'" :organization="organization" :disabled="disabled" />
+        <TelemetryRetentionPanel v-else-if="tab === 'retention'" :organization="organization" :disabled="disabled" />
+        <CustomerWorkspace v-else-if="tab === 'customers'" :organization="organization" :disabled="disabled" />
         <CatalogWorkspace v-else-if="tab === 'products'" :organization="organization" :disabled="disabled" />
         <InstallationQueue v-else-if="tab === 'installation-orders'" :organization="organization" :disabled="disabled" />
         <FinanceWorkspace v-else-if="tab === 'finance'" :organization="organization" :disabled="disabled" />
@@ -237,13 +262,13 @@ function displayTime(value: string) {
         <div class="admin-toolbar">
             <p aria-live="polite">{{ loading ? 'Memuat data…' : total + ' record' }}</p>
             <div class="security-actions">
-                <button v-if="organization.is_owner && tab === 'roles' && !error && !loading" type="button" :disabled="busy" @click="openRole()">Tambah role</button>
-                <button v-if="organization.is_owner && tab === 'members' && !error && !loading" type="button" :disabled="busy" @click="openMember()">Tambah anggota</button>
+                <button v-if="canRole('create') && tab === 'roles' && !error && !loading" type="button" :disabled="busy" @click="openRole()">Tambah role</button>
+                <button v-if="canMember('create') && tab === 'members' && !error && !loading" type="button" :disabled="busy" @click="openMember()">Tambah anggota</button>
                 <button type="button" class="secondary-button" :disabled="busy" @click="load(page)">Muat ulang</button>
             </div>
         </div>
 
-        <form v-if="roleEditor && organization.is_owner && tab === 'roles'" class="identity-form admin-editor" @submit.prevent="saveRole">
+        <form v-if="roleEditor && (editingRole === null ? canRole('create') : canRole('edit')) && tab === 'roles'" class="identity-form admin-editor" @submit.prevent="saveRole">
             <h4>{{ editingRole === null ? 'Role baru' : 'Edit role' }}</h4>
             <label>Nama role<input v-model="roleName" required maxlength="100" :disabled="busy"></label>
             <fieldset :disabled="busy">
@@ -253,14 +278,14 @@ function displayTime(value: string) {
                 </label>
                 <p v-if="!grants.length">Permission belum tersedia. Muat ulang daftar role.</p>
             </fieldset>
-            <p>Hak pengelolaan role dan anggota masih khusus owner.</p>
+            <p>Permission yang dapat diberikan mengikuti hak Anda. Hak owner tetap terlindungi.</p>
             <div class="security-actions">
                 <button type="submit" :disabled="busy || !grants.length">Simpan role</button>
                 <button type="button" class="secondary-button" :disabled="busy" @click="closeEditors">Batal</button>
             </div>
         </form>
 
-        <form v-if="memberEditor && organization.is_owner && tab === 'members'" class="identity-form admin-editor" @submit.prevent="saveMember">
+        <form v-if="memberEditor && (editingMember ? canMember('edit') : canMember('create')) && tab === 'members'" class="identity-form admin-editor" @submit.prevent="saveMember">
             <h4>{{ editingMember ? 'Edit role: ' + editingMember.name : 'Tambah anggota' }}</h4>
             <template v-if="!editingMember">
                 <label>ID akun terverifikasi<input v-model="memberId" required maxlength="36" pattern="[0-9a-fA-F-]{36}" :disabled="busy"></label>
@@ -286,6 +311,7 @@ function displayTime(value: string) {
                     <button v-if="pickerError" type="button" class="secondary-button" @click="loadPicker(pickerPage)">Coba lagi</button>
                 </div>
             </fieldset>
+            <AccessScopeEditor v-model="memberScope" :organization="organization" :disabled="busy" />
             <div class="security-actions">
                 <button type="submit" :disabled="busy || pickerLoading || !!pickerError || (!editingMember && !verified)">Simpan anggota</button>
                 <button type="button" class="secondary-button" :disabled="busy" @click="closeEditors">Batal</button>
@@ -296,9 +322,9 @@ function displayTime(value: string) {
             <ul v-if="tab === 'roles'" class="admin-records">
                 <li v-for="role in roles" :key="role.id">
                     <div><strong>{{ role.name }}</strong><p>{{ role.permissions.join(', ') || 'Tanpa permission' }}</p></div>
-                    <div v-if="organization.is_owner" class="record-actions">
-                        <button type="button" class="secondary-button" :disabled="busy" @click="openRole(role)">Edit</button>
-                        <button type="button" class="danger-button" :disabled="busy" @click="deleteRole(role)">Hapus</button>
+                    <div v-if="canRole('edit') || canRole('delete')" class="record-actions">
+                        <button v-if="canRole('edit')" type="button" class="secondary-button" :disabled="busy" @click="openRole(role)">Edit</button>
+                        <button v-if="canRole('delete')" type="button" class="danger-button" :disabled="busy" @click="deleteRole(role)">Hapus</button>
                     </div>
                 </li>
                 <li v-if="!roles.length">Belum ada role.</li>
@@ -308,11 +334,12 @@ function displayTime(value: string) {
                     <div>
                         <strong>{{ member.name }}</strong>
                         <p>{{ member.is_owner ? 'Owner (terlindungi)' : member.roles.map(role => role.name).join(', ') || 'Tanpa role' }}</p>
+<p>{{member.access_scope.all ? 'Seluruh organisasi' : 'Cakupan terbatas'}}</p>
                         <p class="account-id">{{ member.user_id }}</p>
                     </div>
-                    <div v-if="organization.is_owner && !member.is_owner" class="record-actions">
-                        <button type="button" class="secondary-button" :disabled="busy" @click="openMember(member)">Edit role</button>
-                        <button type="button" class="danger-button" :disabled="busy" @click="removeMember(member)">Lepas</button>
+                    <div v-if="(canMember('edit') || canMember('delete')) && !member.is_owner" class="record-actions">
+                        <button v-if="canMember('edit')" type="button" class="secondary-button" :disabled="busy" @click="openMember(member)">Edit role</button>
+                        <button v-if="canMember('delete')" type="button" class="danger-button" :disabled="busy" @click="removeMember(member)">Lepas</button>
                     </div>
                 </li>
                 <li v-if="!members.length">Belum ada anggota.</li>
@@ -337,5 +364,6 @@ function displayTime(value: string) {
             </div>
         </template>
         </template>
+        </section>
     </div>
 </template>

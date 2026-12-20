@@ -13,7 +13,8 @@ abstract class TestCase extends BaseTestCase
         $response = parent::call($method, $uri, $parameters, $cookies, $files, $server, $content);
         $destination = getenv('MADN_CONTRACT_CAPTURE');
         $path = parse_url($uri, PHP_URL_PATH);
-        if (! is_string($destination) || $destination === '' || ! is_string($path) || ! str_starts_with($path, '/api/v1/')) {
+        if (! is_string($destination) || $destination === '' || ! is_string($path)
+            || (! str_starts_with($path, '/api/v1/') && $path !== '/payment/tripay/callback')) {
             return $response;
         }
 
@@ -36,7 +37,7 @@ abstract class TestCase extends BaseTestCase
             throw new \RuntimeException('Unexpected contract response size.');
         }
         $record = json_encode([
-            'method' => strtolower($method), 'path' => substr($path, strlen('/api/v1')),
+            'method' => strtolower($method), 'path' => str_starts_with($path, '/api/v1/') ? substr($path, strlen('/api/v1')) : $path,
             'status' => $response->getStatusCode(), 'media_type' => $mediaType,
             'body' => $mediaType === 'application/json' ? json_decode($body, false, 512, JSON_THROW_ON_ERROR) : $body,
         ], JSON_THROW_ON_ERROR)."\n";

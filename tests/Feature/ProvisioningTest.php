@@ -1594,7 +1594,7 @@ final class ProvisioningTest extends TestCase
         $this->travelBack();
     }
 
-    public function test_ipoe_reserves_mac_and_circuit_but_cannot_queue_ppp_or_activate(): void
+    public function test_ipoe_reserves_mac_and_circuit_but_waits_for_verified_circuit_capability(): void
     {
         $owner = $this->user('+6286200000912');
         $org = $this->organization($owner);
@@ -1613,9 +1613,9 @@ final class ProvisioningTest extends TestCase
         $this->postJson($path, [...$input, 'circuit_id' => null])->assertUnprocessable();
         $id = $this->postJson($path, $input)->assertCreated()->assertJsonPath('data.mac_address', '02:aa:00:00:00:01')->json('data.id');
         $this->postJson($path, $input)->assertOk()->assertJsonPath('data.id', $id);
-        $this->assertDatabaseCount('provisioning_outbox', 0);
-        $this->getJson("$base/network/intents/$id/manifest")->assertOk()->assertJsonCount(0, 'data.targets')
-            ->assertJsonPath('data.blocked_reason', 'ipoe_trusted_circuit_adapter_not_verified');
+        $this->assertDatabaseCount('provisioning_outbox', 2);
+        $this->getJson("$base/network/intents/$id/manifest")->assertOk()->assertJsonCount(2, 'data.targets')
+            ->assertJsonPath('data.blocked_reason', 'dedicated_circuit_capability_not_verified');
         $this->postJson("$base/network/intents/$id/queue", ['expected_version' => 1])->assertConflict();
         $this->postJson("$base/network/intents/$id/confirm-installation", ['expected_version' => 1, 'note' => 'QA', 'first_period' => 'prorata'])->assertConflict();
         [$customer, $location] = $this->locationFixture($base);
@@ -1632,7 +1632,8 @@ final class ProvisioningTest extends TestCase
         $this->postJson($secondPath, [...$input, 'mac_address' => '02:AA:00:00:00:02', 'circuit_id' => 'qa-port/vlan-101'])->assertConflict();
         $this->postJson($secondPath, [...$input, 'ip_address' => '192.168.100.6', 'mac_address' => '02:AA:00:00:00:02', 'circuit_id' => 'qa-port/vlan-101'])->assertCreated();
         $this->assertDatabaseCount('network_credentials', 0);
-        $this->assertDatabaseCount('provisioning_outbox', 0);
+        $this->assertDatabaseCount('provisioning_outbox', 4);
+        $this->assertSame(4, DB::table('provisioning_outbox')->where('status', 'blocked')->count());
         $this->assertDatabaseHas('subscriptions', ['id' => $sub, 'status' => 'pending_installation']);
         Http::assertNothingSent();
     }

@@ -122,6 +122,9 @@ final class CatalogController
             'installation_fee_idr' => ['required', 'integer', 'min:0', 'max:1000000000000'],
             'installation_timing' => ['required', Rule::in(['free', 'before_install', 'after_install'])],
             'available' => ['required', 'boolean'],
+            'resume_mode' => ['sometimes', 'nullable', Rule::in(['fixed_prorata', 'fixed_free', 'rolling'])],
+            'postpaid_issuance' => ['sometimes', 'nullable', Rule::in(['earned', 'lead'])],
+            'upgrade_mode' => ['sometimes', Rule::in(['pay_first', 'next_bill', 'next_period'])],
         ]);
         if (((int) $terms['installation_fee_idr'] === 0) !== ($terms['installation_timing'] === 'free')) {
             throw ValidationException::withMessages(['installation_timing' => 'Biaya nol harus menggunakan pemasangan gratis; biaya positif harus sebelum atau sesudah pemasangan.']);

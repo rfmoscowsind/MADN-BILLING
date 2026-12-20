@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Domain\Identity\OrganizationAccess as Access;
+use App\Domain\Identity\MembershipScope;
 use App\Domain\Network\NocClient;
+use App\Domain\Network\NetworkScope;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
@@ -25,13 +27,13 @@ final class NocController
         $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:100000']]);
 
         return response()->json(['data' => DB::table('nas_devices')->where('organization_id', $organization)
-            ->orderBy('name')->orderBy('id')->paginate(50, ['id', 'name'])]);
+            ->whereIn('id', NetworkScope::nasIds($request->user(), $organization))->orderBy('name')->orderBy('id')->paginate(50, ['id', 'name'])]);
     }
 
     public function health(Request $request, int $organization, string $nas): JsonResponse
     {
         $this->authorize($request, $organization);
-        $this->requireNas($organization, $nas);
+        NetworkScope::requireNas($request->user(), $organization, $nas);
         $this->queryKeys($request, ['source']);
         $data = $request->validate(['source' => ['required', 'in:radius,routeros']]);
 
@@ -44,10 +46,10 @@ final class NocController
     public function bindings(Request $request, int $organization, string $nas): JsonResponse
     {
         $this->authorize($request, $organization, true);
-        $this->requireNas($organization, $nas);
+        NetworkScope::requireNas($request->user(), $organization, $nas);
         $this->queryKeys($request, ['page', 'q']);
         $data = $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:100000'], 'q' => ['nullable', 'string', 'max:80']]);
-        $query = $this->bindingsQuery($organization, $nas)
+        $query = $this->bindingsQuery($request, $organization, $nas)
             ->join('product_revisions as p', function ($join): void {
                 $join->on('p.organization_id', '=', 's.organization_id')->on('p.product_id', '=', 's.product_id')->on('p.revision', '=', 's.product_revision');
             });
@@ -74,6 +76,11 @@ final class NocController
         return $this->serviceQuery($request, $organization, $nas, $binding, 'traffic');
     }
 
+    public function rollups(Request $request, int $organization, string $nas, string $binding): JsonResponse
+    {
+        return $this->serviceQuery($request, $organization, $nas, $binding, 'rollups');
+    }
+
     public function history(Request $request, int $organization, string $nas, string $binding): JsonResponse
     {
         return $this->serviceQuery($request, $organization, $nas, $binding, 'history');
@@ -88,8 +95,8 @@ final class NocController
         $data = DB::transaction(function () use ($request, $organization, $nas, $binding): ?array {
             DB::table('organizations')->where('id', $organization)->sharedLock()->first();
             $this->authorize($request, $organization, true);
-            $this->requireNas($organization, $nas);
-            $row = $this->bindingsQuery($organization, $nas)->where('b.id', $binding)->sharedLock()->first(['b.subscription_id']);
+            NetworkScope::requireNas($request->user(), $organization, $nas);
+            $row = $this->bindingsQuery($request, $organization, $nas)->where('b.id', $binding)->sharedLock()->first(['b.subscription_id']);
             abort_unless($row, 404);
             $mapped = DB::table('network_topology_assignments as a')
                 ->join('network_topologies as t', function ($join): void {
@@ -115,20 +122,21 @@ final class NocController
     private function serviceQuery(Request $request, int $organization, string $nas, string $binding, string $operation): JsonResponse
     {
         $this->authorize($request, $organization, true);
-        $this->requireNas($organization, $nas);
-        $row = $this->bindingsQuery($organization, $nas)->where('b.id', $binding)->first(['b.*']);
+        NetworkScope::requireNas($request->user(), $organization, $nas);
+        $row = $this->bindingsQuery($request, $organization, $nas)->where('b.id', $binding)->first(['b.*']);
         abort_unless($row, 404);
-        $this->queryKeys($request, $operation === 'history' ? ['source', 'from', 'until', 'limit', 'cursor'] : ['source', 'from', 'until']);
+        $this->queryKeys($request, $operation === 'history' ? ['source', 'from', 'until', 'limit', 'cursor'] : ['source', 'from', 'until', ...($operation === 'rollups' ? ['resolution_seconds'] : [])]);
         $data = $request->validate([
             'source' => ['required', $operation === 'history' ? 'in:radius' : 'in:radius,routeros'],
             'from' => ['required', 'string', 'max:40'], 'until' => ['required', 'string', 'max:40'],
             'limit' => ['sometimes', 'integer', 'min:1', 'max:100'],
             'cursor' => ['sometimes', 'string', 'min:1', 'max:4096'],
+            'resolution_seconds' => [$operation === 'rollups' ? 'required' : 'prohibited', 'integer', 'in:60,3600,86400'],
         ]);
         $from = $this->instant($data['from'], 'from');
         $until = $this->instant($data['until'], 'until');
         $now = CarbonImmutable::now('UTC');
-        $maxSeconds = $operation === 'traffic' ? 86400 : 604800;
+        $maxSeconds = $operation === 'rollups' ? (int) $data['resolution_seconds'] * 500 : ($operation === 'traffic' ? 86400 : 604800);
         if ($from->year < 2000 || $until <= $from || $from->diffInSeconds($until) > $maxSeconds || $until > $now->addSeconds(5)) {
             throw ValidationException::withMessages(['from' => 'Rentang waktu tidak valid atau terlalu panjang.']);
         }
@@ -144,6 +152,9 @@ final class NocController
             'source' => $data['source'], 'username' => $row->pppoe_username,
             'ownership_start' => $start->toISOString(), 'from' => $from->toISOString(), 'until' => $until->toISOString(),
         ];
+        if ($operation === 'rollups') {
+            $input['resolution_seconds'] = (int) $data['resolution_seconds'];
+        }
         $scope = [
             'version' => 1, 'organization' => $organization, 'nas' => strtolower($nas), 'binding' => strtolower($binding),
             'source' => $data['source'], 'ownership_start' => $input['ownership_start'],
@@ -170,7 +181,7 @@ final class NocController
         }
         $result = $this->query($input);
         // Recheck a release/cancellation that may have completed during the bounded read.
-        abort_unless($this->bindingsQuery($organization, $nas)->where('b.id', $binding)
+        abort_unless($this->bindingsQuery($request, $organization, $nas)->where('b.id', $binding)
             ->where('b.pppoe_username', $row->pppoe_username)->where('b.created_at', $row->created_at)->exists(), 404);
         if ($operation === 'history' && $result['next'] !== null) {
             $result['next'] = Crypt::encryptString(json_encode(['scope' => $scope, 'window_until' => $input['until'], 'next' => $result['next']], JSON_THROW_ON_ERROR));
@@ -200,12 +211,13 @@ final class NocController
         abort_unless(DB::table('nas_devices')->where('organization_id', $organization)->where('id', $nas)->exists(), 404);
     }
 
-    private function bindingsQuery(int $organization, string $nas): Builder
+    private function bindingsQuery(Request $request, int $organization, string $nas): Builder
     {
         return DB::table('observed_network_bindings as b')->join('subscriptions as s', function ($join): void {
             $join->on('s.organization_id', '=', 'b.organization_id')->on('s.id', '=', 'b.subscription_id');
         })->where('b.organization_id', $organization)->where('b.nas_id', $nas)
-            ->whereNull('b.released_at')->where('s.status', '<>', 'cancelled');
+            ->whereNull('b.released_at')->whereNotIn('s.status', ['cancelled', 'terminated'])
+            ->whereIn('b.subscription_id', MembershipScope::subscriptionIds($request->user(), $organization));
     }
 
     private function queryKeys(Request $request, array $allowed): void

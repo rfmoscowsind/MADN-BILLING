@@ -4,8 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Domain\Billing\TriPay;
 use App\Domain\Identity\Audit;
+use App\Domain\Identity\MembershipScope;
 use App\Domain\Identity\OrganizationAccess as Access;
 use App\Domain\Network\AddressMode;
+use App\Domain\Network\NetworkScope;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -33,17 +35,30 @@ final class NetworkPlanController
         abort_unless(isset(self::TABLES[$resource]), 404);
         $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:100000']]);
 
-        return response()->json(['data' => $this->table($organization, self::TABLES[$resource])
-            ->orderByDesc('created_at')->orderBy('id')->paginate(50)]);
+        $query = $this->table($organization, self::TABLES[$resource]);
+        if (! MembershipScope::all($request->user(), $organization)) {
+            $query = match ($resource) {
+                'nas' => $query->whereIn('id', NetworkScope::nasIds($request->user(), $organization)),
+                'mappings' => $query->whereIn('nas_id', NetworkScope::nasIds($request->user(), $organization)),
+                'intents' => $query->whereIn('subscription_id', MembershipScope::subscriptionIds($request->user(), $organization)),
+                'outbox' => $query->whereIn('intent_id', NetworkScope::intentIds($request->user(), $organization)),
+                'domains' => $query->whereIn('id', NetworkScope::domainIds($request->user(), $organization)),
+                'ipv6-reservations' => $query->whereIn('intent_id', NetworkScope::intentIds($request->user(), $organization)),
+                default => $query->whereIn('domain_id', NetworkScope::domainIds($request->user(), $organization)),
+            };
+        }
+
+        return response()->json(['data' => $query->orderByDesc('created_at')->orderBy('id')->paginate(50)]);
     }
 
     public function availability(Request $request, int $organization, string $pool): JsonResponse
     {
         Access::requirePermission($request->user(), $organization, 'network.read');
 
-        $data = DB::transaction(function () use ($organization, $pool): array {
+        $data = DB::transaction(function () use ($request, $organization, $pool): array {
             $this->lockOrganization($organization);
-            $row = $this->table($organization, 'ip_pools')->where('id', $pool)->first();
+            $row = $this->table($organization, 'ip_pools')->where('id', $pool)
+                ->whereIn('domain_id', NetworkScope::domainIds($request->user(), $organization))->first();
             abort_unless($row, 404);
             [$first, $last] = AddressMode::usableRange($row->network);
             $capacity = $last - $first + 1;
@@ -66,7 +81,7 @@ final class NetworkPlanController
                 ->whereRaw('network && CAST(? AS cidr)', [$row->network])->pluck('network') as $network) {
                 $add($network);
             }
-            foreach ($this->table($organization, 'network_intents')->where('domain_id', $row->domain_id)
+            foreach ($this->table($organization, 'network_intents')->whereNull('released_at')->where('domain_id', $row->domain_id)
                 ->whereRaw('ip_address <<= CAST(? AS cidr)', [$row->network])->pluck('ip_address') as $ip) {
                 $add($ip);
             }
@@ -102,6 +117,7 @@ final class NetworkPlanController
 
     public function create(Request $request, int $organization, string $resource): JsonResponse
     {
+        NetworkScope::requireAll($request->user(), $organization);
         $this->authorizeWrite($request, $organization);
         abort_unless(in_array($resource, ['domains', 'nas', 'pools', 'mappings', 'exclusions', 'ipv6-pools', 'ipv6-reservations'], true), 404);
         $data = match ($resource) {
@@ -194,7 +210,7 @@ final class NetworkPlanController
                 abort_unless($this->table($organization, 'ip_pools')->where('id', $pool->id)
                     ->whereRaw('CAST(? AS cidr) <<= network', [$data['network']])->exists(), 422);
                 $data['domain_id'] = $pool->domain_id;
-                abort_if($this->table($organization, 'network_intents')->where('domain_id', $pool->domain_id)
+                abort_if($this->table($organization, 'network_intents')->whereNull('released_at')->where('domain_id', $pool->domain_id)
                     ->whereRaw('ip_address <<= CAST(? AS cidr)', [$data['network']])->exists(), 409);
                 abort_if($this->table($organization, 'observed_network_bindings')->whereNull('released_at')
                     ->whereIn('nas_id', $this->table($organization, 'nas_devices')->where('domain_id', $pool->domain_id)->select('id'))
@@ -218,11 +234,11 @@ final class NetworkPlanController
                     abort_unless((int) explode('/', $data['network'])[1] === $pool->delegation_length, 422);
                     $intent = $this->table($organization, 'network_intents')->where('id', $data['intent_id'])->first();
                     abort_unless($intent, 404);
-                    abort_unless($intent->domain_id === $pool->domain_id, 409);
-                    abort_if($this->table($organization, 'subscriptions')->where('id', $intent->subscription_id)->where('status', 'cancelled')->exists(), 409);
+                    abort_unless($intent->domain_id === $pool->domain_id && $intent->released_at === null, 409);
+                    abort_if($this->table($organization, 'subscriptions')->where('id', $intent->subscription_id)->whereIn('status', ['cancelled','terminating','terminated'])->exists(), 409);
                     abort_if($this->table($organization, 'ipv6_reservations')->where('intent_id', $intent->id)->exists(), 409);
                 }
-                abort_if($this->table($organization, 'ipv6_reservations')->where('domain_id', $pool->domain_id)
+                abort_if($this->table($organization, 'ipv6_reservations')->whereNull('released_at')->where('domain_id', $pool->domain_id)
                     ->whereRaw('network && CAST(? AS cidr)', [$data['network']])->exists(), 409);
             }
             if ($resource === 'mappings') {
@@ -250,18 +266,20 @@ final class NetworkPlanController
             'nas_id' => ['required', 'uuid'],
             'pool_id' => ['required', 'uuid'],
             'mapping_id' => ['required', 'uuid'],
-            'access_mode' => ['sometimes', Rule::in(['pppoe_fixed', 'pppoe_dynamic', 'ipoe_fixed'])],
+            'access_mode' => ['sometimes', Rule::in(['pppoe_fixed', 'pppoe_dynamic', 'ipoe_fixed', 'static_fixed'])],
             'ip_address' => ['nullable', 'ipv4'],
             'pppoe_username' => ['nullable', 'string', 'max:64', 'regex:/^[a-z0-9][a-z0-9._@-]*$/D'],
             'mac_address' => ['nullable', 'string', 'regex:/^(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/D'],
             'circuit_id' => ['nullable', 'string', 'max:120', 'regex:/^[A-Za-z0-9][A-Za-z0-9:._\/-]*$/D'],
         ]);
+        MembershipScope::requireResource($request->user(), $organization, 'subscription', $subscription);
+        NetworkScope::requireNas($request->user(), $organization, $input['nas_id']);
         $input['access_mode'] ??= 'pppoe_fixed';
         foreach (['ip_address', 'pppoe_username', 'mac_address', 'circuit_id'] as $key) {
             $input[$key] ??= null;
         }
         $dynamic = $input['access_mode'] === 'pppoe_dynamic';
-        $ipoe = $input['access_mode'] === 'ipoe_fixed';
+        $ipoe = in_array($input['access_mode'], ['ipoe_fixed', 'static_fixed'], true);
         abort_unless(($dynamic ? $input['ip_address'] === null : $input['ip_address'] !== null)
             && ($ipoe ? $input['pppoe_username'] === null && $input['mac_address'] !== null && $input['circuit_id'] !== null
                 : $input['pppoe_username'] !== null && $input['mac_address'] === null && $input['circuit_id'] === null), 422);
@@ -274,6 +292,8 @@ final class NetworkPlanController
         }
         [$intent, $created] = DB::transaction(function () use ($request, $organization, $subscription, $input): array {
             $this->lockOrganization($organization);
+            MembershipScope::requireResource($request->user(), $organization, 'subscription', $subscription);
+            NetworkScope::requireNas($request->user(), $organization, $input['nas_id']);
             $sub = $this->table($organization, 'subscriptions')->where('id', $subscription)->lockForUpdate()->first();
             abort_unless($sub, 404);
             $existing = $this->table($organization, 'network_intents')->where('subscription_id', $sub->id)->first();
@@ -301,12 +321,13 @@ final class NetworkPlanController
             $terms = $this->table($organization, 'product_revisions')->where('product_id', $sub->product_id)
                 ->where('revision', $sub->product_revision)->first();
             $dynamic = $input['access_mode'] === 'pppoe_dynamic';
-            $ipoe = $input['access_mode'] === 'ipoe_fixed';
-            abort_unless($terms && $terms->access_type === ($ipoe ? 'ipoe' : 'pppoe'), 409);
+            $ipoe = in_array($input['access_mode'], ['ipoe_fixed', 'static_fixed'], true);
+            abort_unless($terms && $terms->access_type === ($input['access_mode'] === 'static_fixed' ? 'static' : ($ipoe ? 'ipoe' : 'pppoe')), 409);
             $nas = $this->table($organization, 'nas_devices')->where('id', $input['nas_id'])->first();
             $pool = $this->table($organization, 'ip_pools')->where('id', $input['pool_id'])->first();
             $mapping = $this->table($organization, 'network_profile_mappings')->where('id', $input['mapping_id'])->first();
             abort_unless($nas && $pool && $mapping, 404);
+            abort_if($ipoe && $nas->auth_authority !== 'local', 409, 'Circuit access requires a verified local authority adapter.');
             abort_unless($nas->domain_id === $pool->domain_id && $mapping->nas_id === $nas->id
                 && $mapping->product_id === $sub->product_id && $mapping->product_revision === $sub->product_revision, 409);
             abort_unless($dynamic ? $pool->allocation_mode === 'dynamic_pppoe' && $pool->dynamic_nas_id === $nas->id
@@ -334,7 +355,7 @@ final class NetworkPlanController
                 'domain_id' => $nas->domain_id, 'auth_authority' => $nas->auth_authority, 'created_at' => now(),
                 'dynamic_pool' => $dynamic ? $pool->external_pool_name : null, 'dynamic_network' => $dynamic ? $pool->network : null,
             ]);
-            foreach ($ipoe ? [] : ['mikrotik_local', 'radius'] as $target) {
+            foreach (['mikrotik_local', 'radius'] as $target) {
                 DB::table('provisioning_outbox')->insert([
                     'id' => (string) Str::uuid(), 'organization_id' => $organization, 'intent_id' => $id,
                     'version' => 1, 'target' => $target, 'created_at' => now(),
@@ -350,6 +371,7 @@ final class NetworkPlanController
 
     public function migrationPreview(Request $request, int $organization): JsonResponse
     {
+        NetworkScope::requireAll($request->user(), $organization);
         Access::requirePermission($request->user(), $organization, 'network.read');
 
         return response()->json(['data' => $this->classify($organization, $this->observationInput($request))]);
@@ -357,6 +379,7 @@ final class NetworkPlanController
 
     public function batches(Request $request, int $organization): JsonResponse
     {
+        NetworkScope::requireAll($request->user(), $organization);
         Access::requirePermission($request->user(), $organization, 'network.read');
         $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:100000']]);
 
@@ -366,6 +389,7 @@ final class NetworkPlanController
 
     public function saveBatch(Request $request, int $organization): JsonResponse
     {
+        NetworkScope::requireAll($request->user(), $organization);
         $this->authorizeWrite($request, $organization);
         $meta = $request->validate([
             'request_id' => ['required', 'uuid'],
@@ -401,6 +425,7 @@ final class NetworkPlanController
 
     public function reviewBatch(Request $request, int $organization, string $batch): JsonResponse
     {
+        NetworkScope::requireAll($request->user(), $organization);
         $this->authorizeWrite($request, $organization);
         Access::requirePermission($request->user(), $organization, 'network.review');
         $input = $request->validate(['note' => ['required', 'string', 'max:500']]);
@@ -455,9 +480,9 @@ final class NetworkPlanController
         $nas = $this->table($organization, 'nas_devices')->whereIn('id', $nasIds)->get()->keyBy('id');
         abort_unless($nas->count() === count(array_unique($nasIds)), 404);
         $names = array_column($observations, 'pppoe_username');
-        $intents = $this->table($organization, 'network_intents')->whereIn('pppoe_username', $names)->get()->keyBy('pppoe_username');
+        $intents = $this->table($organization, 'network_intents')->whereNull('released_at')->whereIn('pppoe_username', $names)->get()->keyBy('pppoe_username');
         $dynamicPools = $this->table($organization, 'ip_pools')->where('allocation_mode', 'dynamic_pppoe')->whereIn('domain_id', $nas->pluck('domain_id')->unique())->get()->groupBy('domain_id');
-        $reservations = $this->table($organization, 'network_intents')->whereIn('ip_address', array_column($observations, 'ip_address'))->get()
+        $reservations = $this->table($organization, 'network_intents')->whereNull('released_at')->whereIn('ip_address', array_column($observations, 'ip_address'))->get()
             ->keyBy(fn ($intent) => $intent->domain_id.':'.$intent->ip_address);
         $namesCount = array_count_values($names);
         $addressKeys = [];

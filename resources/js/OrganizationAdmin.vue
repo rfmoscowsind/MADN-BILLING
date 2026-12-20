@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import OrganizationWorkspace from './OrganizationWorkspace.vue';
+import type {AccessScope} from './access';
 
-type Organization = { id: number; name: string; is_owner: boolean; permissions: string[] };
+type Organization = { id: number; name: string; is_owner: boolean; permissions: string[]; access_scope?: AccessScope };
 const props = defineProps<{ organizations: Organization[]; accountId: string; disabled: boolean }>();
 const selected = ref<number | null>(null);
 const workspace = ref<{ canLeave: () => boolean } | null>(null);
@@ -24,9 +25,9 @@ function chooseOrganization(event: Event): void {
 </script>
 
 <template>
-    <section v-if="available.length" class="admin-section" aria-labelledby="organization-admin-heading">
-        <div class="admin-heading">
-            <h3 id="organization-admin-heading">Organisasi & pelanggan</h3>
+    <section v-if="available.length" class="organization-admin" aria-labelledby="organization-admin-heading">
+        <div class="organization-context">
+            <h3 id="organization-admin-heading">Administrasi</h3>
             <label v-if="available.length > 1" class="admin-select">Organisasi
                 <select :value="selected" aria-label="Organisasi" :disabled="disabled" @change="chooseOrganization">
                     <option v-for="org in available" :key="org.id" :value="org.id">{{ org.name }}</option>

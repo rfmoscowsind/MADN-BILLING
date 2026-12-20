@@ -66,7 +66,9 @@ for (const [path, item] of Object.entries(contract.paths)) {
 }
 operations.sort((a, b) => b.literals - a.literals || b.path.length - a.path.length);
 const routes = JSON.parse(await readFile(routesPath, 'utf8'));
-const actual = new Set(routes.filter(route => route.uri.startsWith('api/v1/')).flatMap(route => route.method.toLowerCase().split('|').filter(method => method !== 'head').map(method => `${method} /${route.uri.slice(7).replace(/\/$/, '')}`)));
+const actual = new Set(routes.filter(route => route.uri.startsWith('api/v1/') || route.uri === 'payment/tripay/callback')
+    .flatMap(route => route.method.toLowerCase().split('|').filter(method => method !== 'head')
+        .map(method => `${method} /${(route.uri.startsWith('api/v1/') ? route.uri.slice(7) : route.uri).replace(/\/$/, '')}`)));
 const declared = new Set(operations.filter(operation => operation.method !== 'head').map(operation => `${operation.method} ${operation.path.replace(/\/$/, '')}`));
 const missingInContract = [...actual].filter(key => !declared.has(key));
 const missingInRouter = [...declared].filter(key => !actual.has(key));

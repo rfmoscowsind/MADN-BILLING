@@ -104,10 +104,10 @@ class NocClient
                 'data.observed_at' => $time, 'data.received_at' => $time,
                 'data.reported_rows' => ['present', 'nullable', 'integer', 'min:0', 'max:10000'],
             ],
-            'traffic' => [
+            'traffic', 'rollups' => [
                 'data' => ['required', 'array:buckets,interval_seconds'],
-                'data.interval_seconds' => ['required', 'integer', 'in:300'],
-                'data.buckets' => ['present', 'array', 'list', 'max:290'],
+                'data.interval_seconds' => ['required', 'integer', 'in:'.($operation === 'rollups' ? ($input['resolution_seconds'] ?? 0) : 300)],
+                'data.buckets' => ['present', 'array', 'list', $operation === 'rollups' ? 'max:500' : 'max:290'],
                 'data.buckets.*' => ['array:bucket_utc,samples,valid_intervals,repeated,first,gap,reset,unknown,boundary_excluded,download_bytes,upload_bytes'],
                 'data.buckets.*.bucket_utc' => ['required', 'string', 'max:40', 'date'],
                 'data.buckets.*.samples' => $count, 'data.buckets.*.valid_intervals' => $count,

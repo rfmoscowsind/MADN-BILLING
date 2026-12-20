@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Domain\Identity\Audit;
 use App\Domain\Identity\IdentitySession;
+use App\Domain\Identity\MembershipScope;
 use App\Domain\Identity\OrganizationAccess;
 use App\Domain\Identity\Registration;
 use App\Domain\Identity\Totp;
@@ -159,7 +160,7 @@ final class AuthController
             ->join('organizations as o', 'm.organization_id', '=', 'o.id')
             ->where('m.user_id', $user->id)
             ->orderBy('o.id')
-            ->get(['m.id', 'm.organization_id', 'm.is_owner', 'o.name', 'o.slug', 'o.mfa_required'])
+            ->get(['m.id', 'm.organization_id', 'm.is_owner', 'm.access_scope', 'o.name', 'o.slug', 'o.mfa_required'])
             ->filter(fn ($m) => $user->phone_verified_at !== null && (! $m->mfa_required || $user->mfa_secret !== null))
             ->values()
             ->map(fn ($m) => [
@@ -169,6 +170,7 @@ final class AuthController
                 'is_owner' => (bool) $m->is_owner,
                 'mfa_required' => (bool) $m->mfa_required,
                 'permissions' => OrganizationAccess::permissions($m),
+                'access_scope' => MembershipScope::of($m),
             ]);
 
         return response()->json([
@@ -180,6 +182,8 @@ final class AuthController
                 'phone_verified' => $user->phone_verified_at !== null,
                 'mfa_enabled' => $user->mfa_secret !== null,
                 'mfa_required' => OrganizationAccess::requiresMfa($user),
+                'recovery_operator' => $user->phone_verified_at !== null && $user->mfa_secret !== null
+                    && DB::table('identity_recovery_operators')->where('user_id', $user->id)->whereNull('revoked_at')->exists(),
                 'organizations' => $memberships,
             ],
             'meta' => ['csrf_token' => $request->session()->token()],

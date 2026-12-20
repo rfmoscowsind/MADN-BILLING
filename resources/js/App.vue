@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 
 import IdentityPanel from './IdentityPanel.vue';
+import ThemeToggle from './ThemeToggle.vue';
 
 type Status = 'checking' | 'ready' | 'unavailable';
 const status = ref<Status>('checking');
@@ -9,7 +10,7 @@ let activeRequest: AbortController | undefined;
 const checkedAt = ref('');
 const label = computed(() => ({
     checking: 'Memeriksa layanan…',
-    ready: 'Fondasi siap',
+    ready: 'Layanan tersedia',
     unavailable: 'Layanan belum siap',
 })[status.value]);
 
@@ -49,33 +50,29 @@ onUnmounted(() => {
 </script>
 
 <template>
-    <main class="page">
+    <main class="page app-shell">
+        <a class="skip-link" href="#main-workspace">Ke ruang kerja</a>
         <header class="masthead">
             <span class="brand-mark" aria-hidden="true">M</span>
-            <div><strong>MADN</strong><span class="brand-sub">ISP OS</span></div>
-            <span class="stage">M0 · Identity</span>
+            <div class="brand-name"><strong>MADNNET</strong><span class="brand-sub">Customer & network operations</span></div>
+            <div class="masthead-actions"><span class="service-status" role="status"><span class="indicator" :class="status" aria-hidden="true"></span>{{ label }}</span><ThemeToggle /></div>
         </header>
-        <section class="intro">
-            <p class="eyebrow">MADN ISP OS / System status</p>
-            <h1>Akses MADN ISP OS.</h1>
-            <p>Masuk atau daftar untuk mengelola identitas. Modul bisnis belum diaktifkan.</p>
-        </section>
-        <IdentityPanel />
-        <section class="status-panel" aria-labelledby="status-heading">
+        <div id="main-workspace"><IdentityPanel /></div>
+        <details class="service-health" aria-labelledby="status-heading">
+            <summary id="status-heading">Status sistem <span class="indicator" :class="status" aria-hidden="true"></span></summary>
             <div class="status-row">
                 <div>
-                    <p class="eyebrow">API / PostgreSQL</p>
-                    <h2 id="status-heading" aria-live="polite">
+                    <h2 aria-live="polite">
                         <span class="indicator" :class="status" aria-hidden="true"></span>{{ label }}
                     </h2>
-                    <p v-if="status === 'ready'">API dan schema core dapat diakses.</p>
+                    <p v-if="status === 'ready'">Aplikasi dan penyimpanan data dapat diakses.</p>
                     <p v-else-if="status === 'unavailable'">Periksa konfigurasi database atau ulangi pemeriksaan.</p>
                     <p v-else>Mengecek ketersediaan schema core.</p>
                 </div>
                 <button type="button" :disabled="status === 'checking'" @click="checkHealth">Periksa ulang</button>
             </div>
             <p class="timestamp" v-if="checkedAt">Pemeriksaan terakhir {{ checkedAt }}</p>
-        </section>
-        <footer>Development baseline · Bukan dashboard pelanggan produksi.</footer>
+        </details>
+        <footer class="app-footer">MADNNET <span>Media Akses Data Nusantara</span></footer>
     </main>
 </template>

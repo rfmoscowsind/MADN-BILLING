@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Domain\Identity\Audit;
+use App\Domain\Identity\MembershipScope;
 use App\Domain\Identity\OrganizationAccess as Access;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
@@ -148,6 +149,7 @@ final class InstallationOrderController
 
     private function subscription(int $organization, string $id, bool $lock = false): object
     {
+        MembershipScope::requireResource(request()->user(), $organization, 'subscription', $id);
         $query = DB::table('subscriptions')->where('organization_id', $organization)->where('id', $id);
         $row = ($lock ? $query->lockForUpdate() : $query)->first();
         abort_unless($row, 404);
@@ -174,7 +176,7 @@ final class InstallationOrderController
 
     private function query(int $organization): Builder
     {
-        return DB::table('installation_orders as o')
+        $query = DB::table('installation_orders as o')
             ->join('subscriptions as s', function ($join): void {
                 $join->on('s.organization_id', '=', 'o.organization_id')->on('s.id', '=', 'o.subscription_id');
             })
@@ -188,6 +190,8 @@ final class InstallationOrderController
                 $join->on('r.organization_id', '=', 's.organization_id')->on('r.product_id', '=', 's.product_id')->on('r.revision', '=', 's.product_revision');
             })
             ->where('o.organization_id', $organization);
+
+        return MembershipScope::constrain($query, request()->user(), $organization, 'subscription', 'o.subscription_id');
     }
 
     private function columns(): array

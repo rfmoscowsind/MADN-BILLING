@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Domain\Identity\Audit;
+use App\Domain\Identity\MembershipScope;
 use App\Domain\Identity\OrganizationAccess as Access;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
@@ -37,6 +38,8 @@ final class SubscriptionController
         $revision = (int) $input['product_revision'];
         [$id, $created] = DB::transaction(function () use ($request, $organization, $customer, $location, $input, $revision): array {
             $this->location($organization, $customer, $location, true);
+            $scope = MembershipScope::forUser($request->user(), $organization);
+            abort_if(! $scope['all'] && ($scope['nas_ids'] !== [] || $scope['assignee_ids'] !== []), 403);
             $old = DB::table('subscriptions')->where('organization_id', $organization)->where('location_id', $location)
                 ->where('request_id', $input['request_id'])->first();
             if ($old) {
@@ -71,6 +74,7 @@ final class SubscriptionController
 
     private function location(int $organization, string $customer, string $location, bool $lock = false): void
     {
+        MembershipScope::requireResource(request()->user(), $organization, 'location', $location);
         $query = DB::table('service_locations')->where('organization_id', $organization)
             ->where('customer_id', $customer)->where('id', $location);
         abort_unless(($lock ? $query->lockForUpdate() : $query)->first(), 404);
@@ -78,10 +82,12 @@ final class SubscriptionController
 
     private function query(int $organization, string $customer, string $location): Builder
     {
-        return DB::table('subscriptions as s')->join('product_revisions as r', function ($join): void {
+        $query = DB::table('subscriptions as s')->join('product_revisions as r', function ($join): void {
             $join->on('r.organization_id', '=', 's.organization_id')->on('r.product_id', '=', 's.product_id')
                 ->on('r.revision', '=', 's.product_revision');
         })->where('s.organization_id', $organization)->where('s.customer_id', $customer)->where('s.location_id', $location);
+
+        return MembershipScope::constrain($query, request()->user(), $organization, 'subscription', 's.id');
     }
 
     private function columns(): array

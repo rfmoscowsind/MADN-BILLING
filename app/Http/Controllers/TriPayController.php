@@ -6,6 +6,8 @@ use App\Domain\Billing\InvoiceSettlement;
 use App\Domain\Billing\TriPay;
 use App\Domain\Identity\Audit;
 use App\Domain\Identity\OrganizationAccess as Access;
+use App\Domain\Identity\MembershipScope;
+use App\Domain\Identity\PortalAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -20,8 +22,19 @@ final class TriPayController
         Access::requirePermission($request->user(), $organization, 'payments.read');
         $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:100000']]);
 
-        return response()->json(['data' => DB::table('tripay_checkouts')->where('organization_id', $organization)
-            ->orderByDesc('created_at')->orderBy('id')->paginate(50), 'meta' => [
+        $query = DB::table('tripay_checkouts')->where('organization_id', $organization);
+        if (! MembershipScope::all($request->user(), $organization)) {
+            $query->whereExists(fn ($items) => $items->selectRaw('1')->from('tripay_checkout_items as scope_items')
+                ->whereColumn('scope_items.organization_id', 'tripay_checkouts.organization_id')->whereColumn('scope_items.checkout_id', 'tripay_checkouts.id'))
+                ->whereNotExists(function ($items) use ($request, $organization): void {
+                    $items->selectRaw('1')->from('tripay_checkout_items as scope_items')->join('invoices as scope_invoice', function ($join): void {
+                        $join->on('scope_invoice.organization_id', '=', 'scope_items.organization_id')->on('scope_invoice.id', '=', 'scope_items.invoice_id');
+                    })->whereColumn('scope_items.organization_id', 'tripay_checkouts.organization_id')->whereColumn('scope_items.checkout_id', 'tripay_checkouts.id')
+                        ->whereNotIn('scope_invoice.subscription_id', MembershipScope::subscriptionIds($request->user(), $organization));
+                });
+        }
+
+        return response()->json(['data' => $query->orderByDesc('created_at')->orderBy('id')->paginate(50), 'meta' => [
                 'enabled' => config('tripay.enabled') && (int) config('tripay.organization_id') === $organization,
                 'sandbox' => (bool) config('tripay.sandbox'), 'channels' => array_values(config('tripay.channels')),
             ]]);
@@ -32,6 +45,58 @@ final class TriPayController
         foreach (['billing.read', 'payments.read', 'payments.verify'] as $permission) {
             Access::requirePermission($request->user(), $organization, $permission);
         }
+
+        return $this->createCheckout($request, $organization);
+    }
+
+    public function portalIndex(Request $request, string $binding): JsonResponse
+    {
+        $account = PortalAccess::binding($request->user(), $binding);
+        $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:100000']]);
+        $rows = DB::table('tripay_checkouts')->where('organization_id', $account->organization_id)
+            ->where('customer_id', $account->customer_id)->orderByDesc('created_at')->orderBy('id')->paginate(50, $this->portalFields());
+
+        return response()->json(['data' => $rows, 'meta' => [
+            'enabled' => (bool) (config('tripay.enabled') && config('tripay.api_key') && config('tripay.private_key')
+                && config('tripay.merchant_code') && config('tripay.channels')
+                && (int) config('tripay.organization_id') === (int) $account->organization_id),
+            'sandbox' => (bool) config('tripay.sandbox'), 'channels' => array_values(config('tripay.channels')),
+        ]]);
+    }
+
+    public function portalStore(Request $request, string $binding): JsonResponse
+    {
+        $account = PortalAccess::binding($request->user(), $binding);
+        $response = $this->createCheckout($request, (int) $account->organization_id, $account->customer_id);
+        PortalAccess::binding($request->user(), $binding);
+        $data = $response->getData(true)['data'];
+
+        return response()->json(['data' => array_intersect_key($data, array_flip($this->portalFields()))], $response->getStatusCode());
+    }
+
+    public function portalRefresh(Request $request, string $binding, string $checkout): JsonResponse
+    {
+        $account = PortalAccess::binding($request->user(), $binding);
+        abort_unless(TriPay::organization() === (int) $account->organization_id, 403);
+        abort_unless($request->all() === [], 422);
+        $row = DB::table('tripay_checkouts')->where('organization_id', $account->organization_id)
+            ->where('customer_id', $account->customer_id)->where('id', $checkout)->first();
+        abort_unless($row, 404);
+        abort_unless($row->provider_reference !== null, 409);
+        $this->reconcile((int) $account->organization_id, $row->id, $row->provider_reference);
+        PortalAccess::binding($request->user(), $binding);
+
+        return response()->json(['data' => DB::table('tripay_checkouts')->where('organization_id', $account->organization_id)
+            ->where('customer_id', $account->customer_id)->where('id', $row->id)->first($this->portalFields())]);
+    }
+
+    private function portalFields(): array
+    {
+        return ['id', 'channel', 'principal_idr', 'fee_customer_idr', 'total_idr', 'pay_code', 'status', 'expires_at', 'created_at', 'updated_at'];
+    }
+
+    private function createCheckout(Request $request, int $organization, ?string $portalCustomer = null): JsonResponse
+    {
         abort_unless(TriPay::organization() === $organization, 403);
         $input = $request->validate([
             'request_id' => ['required', 'uuid'],
@@ -43,19 +108,40 @@ final class TriPayController
         sort($ids);
         abort_unless(count(array_unique($ids)) === count($ids), 422);
         $key = strtolower($input['request_id']);
-        [$checkout, $customer, $items] = DB::transaction(function () use ($request, $organization, $input, $ids, $key): array {
+        [$checkout, $customer, $items] = DB::transaction(function () use ($request, $organization, $input, $ids, $key, $portalCustomer): array {
             $this->lock($organization);
+            if ($portalCustomer !== null) {
+                PortalAccess::requireCustomer($request->user(), $organization, $portalCustomer);
+            } else {
+                foreach (['billing.read', 'payments.read', 'payments.verify'] as $permission) {
+                    Access::requirePermission($request->user(), $organization, $permission);
+                }
+            }
             $old = DB::table('tripay_checkouts')->where('organization_id', $organization)->where('request_id', $key)->first();
             if ($old) {
+                abort_if($portalCustomer !== null && $old->customer_id !== $portalCustomer, 404);
                 $previous = DB::table('tripay_checkout_items')->where('organization_id', $organization)->where('checkout_id', $old->id)
                     ->orderBy('invoice_id')->pluck('invoice_id')->all();
                 abort_unless($previous === $ids && $old->channel === $input['channel'], 409);
+                if ($portalCustomer === null) {
+                    foreach (DB::table('invoices')->where('organization_id', $organization)->whereIn('id', $previous)->pluck('subscription_id') as $subscription) {
+                        MembershipScope::requireResource($request->user(), $organization, 'subscription', $subscription);
+                    }
+                }
 
                 return [$old, null, []];
             }
             $invoices = DB::table('invoices')->where('organization_id', $organization)->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
             abort_unless($invoices->count() === count($ids), 404);
-            abort_if($invoices->contains(fn ($invoice) => $invoice->kind === 'reversal_recovery'), 409, 'Replacement collection is manual-only pending provider sandbox verification.');
+            if ($portalCustomer !== null) {
+                abort_unless(DB::table('subscriptions')->where('organization_id', $organization)->where('customer_id', $portalCustomer)
+                    ->whereIn('id', $invoices->pluck('subscription_id'))->count() === $invoices->pluck('subscription_id')->unique()->count(), 404);
+            } else {
+                foreach ($invoices->pluck('subscription_id')->unique() as $subscription) {
+                    MembershipScope::requireResource($request->user(), $organization, 'subscription', $subscription);
+                }
+            }
+            abort_if($invoices->contains(fn ($invoice) => in_array($invoice->kind, ['reversal_recovery', 'manual_recovery'], true)), 409, 'Replacement collection is manual-only pending provider sandbox verification.');
             abort_unless(InvoiceSettlement::eligible($organization, $invoices), 409);
             abort_if(DB::table('tripay_checkout_items as i')->join('tripay_checkouts as c', function ($join): void {
                 $join->on('c.organization_id', '=', 'i.organization_id')->on('c.id', '=', 'i.checkout_id');
@@ -166,13 +252,26 @@ final class TriPayController
         Access::requirePermission($request->user(), $organization, 'payments.verify');
         abort_unless(TriPay::organization() === $organization, 403);
         $row = $this->checkout($organization, $checkout);
+        $this->requireCheckoutScope($request, $organization, $row->id);
         $input = $request->validate(['reference' => ['nullable', 'string', 'regex:/^[A-Za-z0-9_-]{1,120}$/D']]);
         $reference = $row->provider_reference ?? ($input['reference'] ?? null);
         abort_unless($reference, 422);
         abort_unless(! isset($input['reference']) || $input['reference'] === $reference, 409);
         $this->reconcile($organization, $row->id, $reference);
+        $this->requireCheckoutScope($request, $organization, $row->id);
 
         return response()->json(['data' => $this->checkout($organization, $row->id)]);
+    }
+
+    private function requireCheckoutScope(Request $request, int $organization, string $checkout): void
+    {
+        $subscriptions = DB::table('tripay_checkout_items as items')->join('invoices as invoice', function ($join): void {
+            $join->on('invoice.organization_id', '=', 'items.organization_id')->on('invoice.id', '=', 'items.invoice_id');
+        })->where('items.organization_id', $organization)->where('items.checkout_id', $checkout)->pluck('invoice.subscription_id')->unique();
+        abort_unless($subscriptions->isNotEmpty(), 404);
+        foreach ($subscriptions as $subscription) {
+            MembershipScope::requireResource($request->user(), $organization, 'subscription', $subscription);
+        }
     }
 
     private function reviewCreate(int $organization, string $id, ?string $reference, string $reason): void

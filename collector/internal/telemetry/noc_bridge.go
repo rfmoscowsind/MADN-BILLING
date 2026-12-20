@@ -19,6 +19,7 @@ const MaxNOCResponseBytes = 256 << 10
 // API. Laravel must resolve the current membership, NAS and verified service
 // binding before constructing it. Raw identities travel over stdin only.
 type NOCBridgeRequest struct {
+	ResolutionSeconds int                         `json:"resolution_seconds,omitempty"`
 	Operation      string                      `json:"operation"`
 	OrganizationID int64                       `json:"organization_id"`
 	NASID          string                      `json:"nas_id,omitempty"`
@@ -70,6 +71,9 @@ func DecodeNOCBridgeRequest(in io.Reader) (NOCBridgeRequest, error) {
 	if _, ok := fields["bindings"]; ok {
 		return NOCBridgeRequest{}, ErrNOCScope
 	}
+	if r.Operation != "rollups" {
+		if _, ok := fields["resolution_seconds"]; ok { return NOCBridgeRequest{}, ErrNOCScope }
+	}
 	if r.Operation == "health" {
 		if r.Username != "" || r.OwnershipStart != nil || r.From != nil ||
 			r.Until != nil || r.Limit != 0 || r.Cursor != nil {
@@ -77,7 +81,7 @@ func DecodeNOCBridgeRequest(in io.Reader) (NOCBridgeRequest, error) {
 		}
 		return r, nil
 	}
-	if (r.Operation != "traffic" && r.Operation != "history") ||
+	if (r.Operation != "traffic" && r.Operation != "history" && r.Operation != "rollups") ||
 		!validIdentity(r.Username) || r.OwnershipStart == nil || r.From == nil || r.Until == nil {
 		return NOCBridgeRequest{}, ErrNOCScope
 	}
@@ -86,6 +90,10 @@ func DecodeNOCBridgeRequest(in io.Reader) (NOCBridgeRequest, error) {
 		return NOCBridgeRequest{}, ErrNOCScope
 	}
 	maximum := 24 * time.Hour
+	if r.Operation == "rollups" {
+		if !rollupResolution(r.ResolutionSeconds) { return NOCBridgeRequest{}, ErrNOCScope }
+		maximum=time.Duration(r.ResolutionSeconds)*500*time.Second
+	}
 	if r.Operation == "history" {
 		maximum = 7 * 24 * time.Hour
 		if r.Source != "radius" || r.Limit < 1 || r.Limit > 100 {
@@ -194,6 +202,10 @@ func RunNOCBridge(ctx context.Context, in io.Reader, out io.Writer, dsn, encoded
 		var buckets []NOCTrafficBucket
 		buckets, err = query.Traffic(ctx, r.scope(), subscriber, *r.From, *r.Until)
 		data = nocTrafficResponse{Buckets: buckets, IntervalSeconds: 300}
+	case "rollups":
+		var buckets []NOCTrafficBucket
+		buckets,err=query.TrafficRollups(ctx,r.scope(),subscriber,*r.OwnershipStart,*r.From,*r.Until,r.ResolutionSeconds)
+		data=nocTrafficResponse{Buckets:buckets,IntervalSeconds:r.ResolutionSeconds}
 	case "history":
 		var page NOCHistoryPage
 		page, err = query.ClosedSessionsOwned(ctx, r.scope(), subscriber,

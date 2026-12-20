@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Domain\Identity\Audit;
+use App\Domain\Identity\MembershipScope;
 use App\Domain\Identity\OrganizationAccess as Access;
 use App\Domain\Identity\Registration;
 use Illuminate\Database\Query\Builder;
@@ -51,13 +52,25 @@ final class CustomerController
     {
         $this->authorizeWrite($request, $organization);
         $input = $this->customerInput($request);
+        $initialData = $request->validate(['initial_location' => ['sometimes', 'array:label,address,area_scope_id,pop_scope_id']]);
+        $initial = $initialData['initial_location'] ?? null;
+        if (! MembershipScope::all($request->user(), $organization) || $initial !== null) {
+            $initial = validator($initial ?? [], [
+                'label' => ['required', 'string', 'max:100'], 'address' => ['required', 'string', 'max:2000'],
+                'area_scope_id' => ['nullable', 'uuid'], 'pop_scope_id' => ['nullable', 'uuid'],
+            ])->validate();
+            MembershipScope::assertLocationInput($request->user(), $organization, $initial);
+        }
         $id = (string) Str::uuid();
 
-        DB::transaction(function () use ($request, $organization, $input, $id): void {
+        DB::transaction(function () use ($request, $organization, $input, $id, $initial): void {
             DB::table('customer_accounts')->insert([
                 'id' => $id, 'organization_id' => $organization,
                 ...$input, 'created_at' => now(), 'updated_at' => now(),
             ]);
+            if ($initial !== null) {
+                DB::table('service_locations')->insert(['id' => (string) Str::uuid(), 'organization_id' => $organization, 'customer_id' => $id, ...$initial, 'created_at' => now(), 'updated_at' => now()]);
+            }
             Audit::record('customer.created', $request->user()->id, $organization, $id);
         });
 
@@ -99,6 +112,7 @@ final class CustomerController
         $this->authorizeWrite($request, $organization);
         $this->customer($organization, $customer);
         $input = $this->locationInput($request);
+        MembershipScope::assertLocationInput($request->user(), $organization, $input);
         $id = (string) Str::uuid();
 
         DB::transaction(function () use ($request, $organization, $customer, $input, $id): void {
@@ -118,6 +132,9 @@ final class CustomerController
         $this->customer($organization, $customer);
         abort_unless($this->locationQuery($organization, $customer)->where('id', $location)->exists(), 404);
         $input = $this->locationInput($request, true);
+        $existing = $this->locationQuery($organization, $customer)->where('id', $location)->first();
+        $input += ['area_scope_id' => $existing->area_scope_id, 'pop_scope_id' => $existing->pop_scope_id];
+        MembershipScope::assertLocationInput($request->user(), $organization, $input, true);
         $version = (int) $input['expected_version'];
         unset($input['expected_version']);
 
@@ -141,7 +158,7 @@ final class CustomerController
 
     private function customers(int $organization): Builder
     {
-        return DB::table('customer_accounts')->where('organization_id', $organization);
+        return MembershipScope::constrain(DB::table('customer_accounts')->where('organization_id', $organization), request()->user(), $organization, 'customer', 'customer_accounts.id');
     }
 
     private function customer(int $organization, string $customer): object
@@ -154,7 +171,7 @@ final class CustomerController
 
     private function locationQuery(int $organization, string $customer): Builder
     {
-        return DB::table('service_locations')->where('organization_id', $organization)->where('customer_id', $customer);
+        return MembershipScope::constrain(DB::table('service_locations')->where('organization_id', $organization)->where('customer_id', $customer), request()->user(), $organization, 'location', 'service_locations.id');
     }
 
     private function customerInput(Request $request, bool $updating = false): array
@@ -177,6 +194,8 @@ final class CustomerController
         return $request->validate([
             'label' => ['required', 'string', 'max:100'],
             'address' => ['required', 'string', 'max:2000'],
+            'area_scope_id' => ['sometimes', 'nullable', 'uuid'],
+            'pop_scope_id' => ['sometimes', 'nullable', 'uuid'],
             ...($updating ? ['expected_version' => ['required', 'integer', 'min:1', 'max:2147483646']] : []),
         ]);
     }

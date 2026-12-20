@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Domain\Identity\OrganizationAccess;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
@@ -39,7 +38,7 @@ final class ContractSurfaceTest extends TestCase
             ->assertJsonPath('data.total', 1)->assertJsonPath('data.per_page', 50)
             ->assertJsonPath('data.data.0.id', $role)->assertJsonPath('data.data.0.name', 'Synthetic surface reader')
             ->assertJsonPath('data.data.0.permissions', ['roles.read'])
-            ->assertJsonPath('meta.grantable_permissions', OrganizationAccess::PERMISSIONS);
+            ->assertJsonPath('meta.grantable_permissions', ['roles.read']);
         $this->getJson($foreign['base'].'/roles')->assertNotFound();
         DB::table('organization_roles')->where('id', $role)->update(['permissions' => '[]']);
         $this->getJson($fixture['base'].'/roles')->assertForbidden();

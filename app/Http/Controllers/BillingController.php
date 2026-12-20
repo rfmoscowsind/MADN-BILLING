@@ -4,8 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Domain\Billing\BillingCalendar;
 use App\Domain\Billing\InvoiceSettlement;
+use App\Domain\Billing\PaymentCorrections;
 use App\Domain\Billing\RecurringBilling;
 use App\Domain\Identity\Audit;
+use App\Domain\Identity\MembershipScope;
 use App\Domain\Identity\OrganizationAccess as Access;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
@@ -37,8 +39,9 @@ final class BillingController
                 $join->on('r.organization_id', '=', 's.organization_id')->on('r.product_id', '=', 's.product_id')
                     ->on('r.revision', '=', 's.product_revision');
             })->where('s.organization_id', $organization)->where('s.id', $subscription)
-            ->first(['s.*', 'r.billing_mode', 'r.monthly_price_idr']);
+            ->first(['s.*', 'r.billing_mode', 'r.monthly_price_idr', 'r.resume_mode as product_resume_mode', 'r.postpaid_issuance as product_postpaid_issuance']);
         abort_unless($sub, 404);
+        MembershipScope::requireResource($request->user(), $organization, 'subscription', $subscription);
         abort_if($sub->status === 'cancelled', 409);
         $policy = DB::table('billing_policies as p')->leftJoin('customer_billing_overrides as o', function ($join) use ($sub): void {
             $join->on('o.organization_id', '=', 'p.organization_id')->where('o.customer_id', $sub->customer_id);
@@ -51,7 +54,7 @@ final class BillingController
             'anchor_day' => $policy->override_anchor ?? $policy->anchor_day,
             'billing_mode' => $sub->billing_mode, 'monthly_price_idr' => $sub->monthly_price_idr,
             'lead_days' => $policy->lead_days, 'grace_days' => $policy->grace_days, 'rounding' => $policy->rounding,
-            'postpaid_issuance' => $policy->postpaid_issuance ?? 'earned',
+            'postpaid_issuance' => $sub->product_postpaid_issuance ?? $policy->postpaid_issuance ?? 'earned',
         ]);
         $validated = $this->previewInput($request);
         $anchor = RecurringBilling::initialAnchor($policy, CarbonImmutable::parse($validated['activation_date'], 'Asia/Jakarta'));
@@ -61,8 +64,8 @@ final class BillingController
             ...BillingCalendar::preview($validated),
             'subscription_id' => $sub->id, 'product_revision' => $sub->product_revision,
             'policy_version' => $policy->version, 'override_version' => $policy->override_version,
-            'configured_resume_mode' => $policy->override_resume ?? $policy->resume_mode,
-            'configured_postpaid_issuance' => $policy->postpaid_issuance,
+            'configured_resume_mode' => $policy->override_resume ?? $sub->product_resume_mode ?? $policy->resume_mode,
+            'configured_postpaid_issuance' => $sub->product_postpaid_issuance ?? $policy->postpaid_issuance,
             'configured_anchor_mode' => $policy->anchor_mode ?? 'configured',
             'resolved_anchor_day' => $anchor['anchor_day'], 'anchor_source' => $anchor['anchor_source'],
             'resume_policy_applied' => false, 'hypothetical_activation' => true,
@@ -74,6 +77,7 @@ final class BillingController
         foreach (['billing.read', 'customers.read', 'subscriptions.read'] as $permission) {
             Access::requirePermission($request->user(), $organization, $permission);
         }
+        MembershipScope::requireResource($request->user(), $organization, 'subscription', $subscription);
 
         return response()->json(['data' => (new RecurringBilling)->postpaidForecast($organization, $subscription)]);
     }
@@ -151,6 +155,7 @@ final class BillingController
         })->join('customer_accounts as c', function ($join): void {
             $join->on('c.organization_id', '=', 's.organization_id')->on('c.id', '=', 's.customer_id');
         })->where('i.organization_id', $organization);
+        MembershipScope::constrain($query, $request->user(), $organization, 'subscription', 's.id');
         if (($filters['status'] ?? null) === 'open') {
             $query->whereNull('i.paid_at')->whereNull('i.waived_at');
         } elseif (($filters['status'] ?? null) === 'paid') {
@@ -178,6 +183,7 @@ final class BillingController
             DB::table('organizations')->where('id', $organization)->lockForUpdate()->first();
             $row = DB::table('installation_orders')->where('organization_id', $organization)->where('id', $order)->first();
             abort_unless($row, 404);
+            MembershipScope::requireResource($request->user(), $organization, 'subscription', $row->subscription_id);
             $sub = DB::table('subscriptions')->where('organization_id', $organization)->where('id', $row->subscription_id)->lockForUpdate()->first();
             $row = DB::table('installation_orders')->where('organization_id', $organization)->where('id', $order)->lockForUpdate()->first();
             $query = DB::table('invoices')->where('organization_id', $organization)->where('subscription_id', $sub->id)->where('kind', 'installation');
@@ -238,6 +244,16 @@ final class BillingController
             throw ValidationException::withMessages(['verified_to' => 'End date must be on or after start date.']);
         }
         $query = DB::table('payments')->where('organization_id', $organization);
+        if (! MembershipScope::all($request->user(), $organization)) {
+            $query->where('unallocated_idr', 0)->whereExists(function ($items): void {
+                $items->selectRaw('1')->from('payment_allocations as a')->whereColumn('a.organization_id', 'payments.organization_id')->whereColumn('a.payment_id', 'payments.id');
+            })->whereNotExists(function ($items) use ($request, $organization): void {
+                $items->selectRaw('1')->from('payment_allocations as a')->join('invoices as i', function ($join): void {
+                    $join->on('i.organization_id', '=', 'a.organization_id')->on('i.id', '=', 'a.invoice_id');
+                })->whereColumn('a.organization_id', 'payments.organization_id')->whereColumn('a.payment_id', 'payments.id')
+                    ->whereNotIn('i.subscription_id', MembershipScope::subscriptionIds($request->user(), $organization));
+            });
+        }
         if (isset($filters['method'])) {
             $query->where('method', $filters['method']);
         }
@@ -338,6 +354,7 @@ final class BillingController
             $payments = DB::table('payments')->where('organization_id', $organization);
             $old = (clone $payments)->where('request_id', $key)->first();
             if ($old) {
+                PaymentCorrections::requireReceipt($request->user(), $organization, $old->id);
                 $allocated = DB::table('payment_allocations')->where('organization_id', $organization)
                     ->where('payment_id', $old->id)->orderBy('invoice_id')->pluck('invoice_id')->all();
                 abort_unless($old->amount_idr === $amount && $old->method === $input['method']
@@ -349,6 +366,9 @@ final class BillingController
             abort_if((clone $payments)->where('method', $input['method'])->where('reference', $reference)->exists(), 409);
             $invoices = DB::table('invoices')->where('organization_id', $organization)->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
             abort_unless($invoices->count() === count($ids), 404);
+            foreach ($invoices as $invoice) {
+                MembershipScope::requireResource($request->user(), $organization, 'subscription', $invoice->subscription_id);
+            }
             abort_if($invoices->contains(fn ($invoice) => $invoice->paid_at !== null || $invoice->waived_at !== null), 409);
             $excess = $amount - (int) $invoices->sum('net_idr');
             abort_if($excess < 0 || ($excess > 0 && empty($input['excess_reason'])) || ($excess === 0 && ! empty($input['excess_reason'])), 409);
@@ -380,6 +400,7 @@ final class BillingController
     {
         Access::requirePermission($request->user(), $organization, 'billing.read');
         Access::requirePermission($request->user(), $organization, 'payments.read');
+        abort_unless(MembershipScope::all($request->user(), $organization), 403);
         $today = now('Asia/Jakarta')->toDateString();
         $row = DB::selectOne(
             'WITH i AS (
@@ -421,9 +442,27 @@ final class BillingController
             [$today, $today, $organization, $organization, $organization, $organization, $organization],
         );
 
+        $data = array_map('intval', (array) $row);
+        $cancelled = (int) DB::table('installation_cancellation_refunds')->where('organization_id', $organization)->sum('amount_idr');
+        $manual = DB::table('payment_corrections')->where('organization_id', $organization)
+            ->selectRaw("COALESCE(SUM(principal_idr) FILTER (WHERE kind = 'refund'),0) AS refunded, COALESCE(SUM(principal_idr) FILTER (WHERE kind = 'reversal'),0) AS reversed, COALESCE(SUM(unallocated_idr) FILTER (WHERE kind = 'refund'),0) AS unallocated_refund, COALESCE(SUM(unallocated_idr) FILTER (WHERE kind = 'reversal'),0) AS unallocated_reversal, COALESCE(SUM(gateway_fee_idr),0) AS fee_returned")->first();
+        $data['refunded_idr'] += $cancelled + (int) $manual->refunded;
+        $data['allocated_refunded_idr'] += $cancelled + (int) $manual->refunded - (int) $manual->unallocated_refund;
+        $data['reversed_principal_idr'] += (int) $manual->reversed;
+        $data['reversed_unallocated_idr'] += (int) $manual->unallocated_reversal;
+        $data['effective_allocated_idr'] -= (int) $manual->reversed - (int) $manual->unallocated_reversal;
+        $data['unallocated_open_idr'] -= (int) $manual->unallocated_refund + (int) $manual->unallocated_reversal;
+        $data['net_received_idr'] -= $cancelled + (int) $manual->refunded + (int) $manual->reversed;
+        $data['gateway_fee_returned_idr'] = (int) $manual->fee_returned;
+        $recovery = (int) DB::table('invoices')->where('organization_id', $organization)->where('kind', 'manual_recovery')->sum('amount_idr');
+        $data['invoiced_idr'] -= $recovery;
+        $data['new_billed_idr'] -= $recovery;
+        $data['net_invoiced_idr'] -= $recovery;
+        $data['recovery_issued_idr'] += $recovery;
+
         return response()->json(['data' => [
             'as_of_wib' => $today,
-            ...array_map('intval', (array) $row),
+            ...$data,
         ]]);
     }
 }

@@ -2,7 +2,7 @@
 
 This procedure upgrades an existing, explicitly authorized staging installation. It does not authorize a production release, device access, collector enrollment, provisioning, payment processing or changes to AAA. Preserve the existing owner and private configuration. Keep deployment manifests, database copies, account identifiers and operational evidence outside this public repository.
 
-The current application contains 25 Laravel migration files. An installation with migrations `000001` through `000014` applied has **11 pending files**, including both distinct `000021` files. See the [development prerequisites](DEVELOPMENT.md), [identity policy](IDENTITY-SECURITY.md), [NOC runtime contract](NOC-APPLICATION.md) and [telemetry correlation contract](M3-TELEMETRY-CORRELATION.md).
+The V2 source candidate contains **40 Laravel migration files**, including both distinct `000021` files and no `000025` file. The observed staging baseline has 25 applied files; its candidate upgrade therefore adds 15 files, `000026` through `000040`. Recompute the exact pending filenames from the final commit and the target migration ledger before execution. See the [V2 release and pilot gates](RELEASE-CANDIDATE-V2.md), [development prerequisites](DEVELOPMENT.md), [identity policy](IDENTITY-SECURITY.md), [NOC runtime contract](NOC-APPLICATION.md) and [telemetry correlation contract](M3-TELEMETRY-CORRELATION.md). Source inventory is not deployment evidence.
 
 ## Release manifest and artifacts
 
@@ -45,16 +45,18 @@ Use clearly synthetic, correctly scoped evidence and confirmed synthetic binding
 
 ## Upgrade rehearsal from the existing database
 
-1. Compare hashes of all 14 already-applied migration files with the release artifact. Laravel will not rerun an edited historical migration. Any mismatch needs investigation before an upgrade.
+1. Compare hashes of every already-applied migration file with the release artifact. Laravel will not rerun an edited historical migration. Any mismatch needs investigation before an upgrade.
 2. Prepare a private consistent core backup and restore it into a separately named, disposable database on the existing authorized isolated database server, or in an explicitly authorized QA environment. Prefer the same-server clone when moving the backup would expose private data. Keep the payload on its authorized host; tool output is not a backup transport. Validate the target identity before every restore/migration command. Do not use the staging database or an active regression-test database for rehearsal.
 3. Point an isolated copy of the exact release and its private environment at that clone. Disable every external integration and scheduler. Confirm that no stale `DB_URL`, cached configuration or process environment still selects staging.
 4. Record privacy-preserving baseline counts/fingerprints for the migration ledger, existing owner/users, memberships, roles, permissions and business rows. Do not reset passwords, verify phones silently, bootstrap an owner, reseed data or alter existing authorization.
-5. Run `php artisan migrate:status`, then `php artisan migrate --force` on the clone. Expect exactly the 11 pending filenames below and 25 applied files afterward. Confirm preserved owner identity/authentication state and grants, unchanged existing business records apart from the documented schema defaults/backfill, and the new topology tables/indexes/immutability triggers.
+5. Run `php artisan migrate:status`, then `php artisan migrate --force` on the clone. Compare the exact pending filenames with the frozen release manifest; the V2 candidate expects 40 applied files afterward. Confirm preserved owner identity/authentication state and grants, unchanged existing business records apart from the documented schema defaults/backfill, and the added tables/indexes/immutability triggers.
 6. Complete an actual restore into another empty disposable database from the preserved pre-upgrade backup and verify the original schema and baseline again. A backup listing or an empty-database migration is not restore or upgrade evidence. Keep comparisons on the authorized host and emit only counts/check results, not rows or identity fingerprints. Remove any temporary clone-only access rule when rehearsal ends. Retain the private command outcomes; publish only sanitized results.
 
 Never run `migrate:fresh`, `migrate:refresh`, a destructive test runner or bootstrap/reset commands against staging. Existing regression tests remain confined to their separately guarded test databases.
 
-| Pending migration | Upgrade behavior |
+The following table records the earlier M3 upgrade. These files may already be applied; use the target ledger rather than rerunning them. V2 additions are documented in the linked release plan.
+
+| Earlier migration | Upgrade behavior |
 | --- | --- |
 | `000015_create_recurring_discounts` | Adds discount history and active-discount uniqueness |
 | `000016_create_invoice_adjustments_and_rollovers` | Adds invoice credit/net and schedule fields, rebuilds recurring uniqueness, and adds correction/rollover history |
@@ -72,7 +74,7 @@ These migrations include regular table/index locks, constraint validation and a 
 
 ## Apply and accept the staging release
 
-After the clone rehearsal passes, place only the staging application in maintenance, drain in-flight writes, and take the final write-free core backup. Preserve the previous application/assets/bridge and private environment. Select the reviewed artifact, mount the existing private configuration, clear obsolete release caches, confirm the target again, run the same ordered migration command, and create the target configuration cache. Verify all 25 migration entries before reopening ingress. Reload only the affected application service; AAA and device services remain untouched.
+After the clone rehearsal passes, place only the staging application in maintenance, drain in-flight writes, and take the final write-free core backup. Preserve the previous application/assets/bridge and private environment. Select the reviewed artifact, mount the existing private configuration, clear obsolete release caches, confirm the target again, run the same ordered migration command, and create the target configuration cache. Verify the exact final migration inventory before reopening ingress. Reload only the affected application service. Additive AAA schema changes, when needed for the V2 adapters, require their own backup and clone rehearsal; do not restart a shared AAA service or change live device authentication as part of the application switch.
 
 Use the existing owner's sign-in and MFA policy. Owners obtain the current implemented permission set from `OrganizationAccess`; custom role grants remain unchanged. No bootstrap or permission backfill is required. Record an unavailable credential as an unperformed interactive check, not a reason to reset the account.
 

@@ -1,5 +1,7 @@
 # Cumulative completion-run QA — 20 December 2026
 
+> Historical pre-V2 evidence for `aefd3899c1df8b0069f15b5012b0b6f8d82f784e` and its implementation snapshots. These results do not verify the later V2 candidate. See [the V2 acceptance ledger](FULL-COMPLETION-V2.md) and [the V2 QA checkpoint](QA-V2-CHECKPOINT.md) for current status.
+
 This report records implementation and isolated synthetic verification for the cumulative M0–M3.1 run. All eight milestones remain **PARTIAL against their complete PRD scope**. The implemented slices below are concrete working behavior; passing their tests does not establish every product requirement, live integration, or production readiness.
 
 | Publication context | Value |

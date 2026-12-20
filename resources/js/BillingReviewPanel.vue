@@ -67,7 +67,7 @@ onMounted(() => void load());
         <p v-if="notice" class="form-notice" role="status">{{notice}}</p>
         <p v-if="loading" aria-live="polite">Memuat koreksi…</p>
         <ul v-if="rows" class="admin-records">
-            <li v-for="row in rows.data" :key="row.id"><div><strong>{{row.reason==='rolling_resume_review'?'Perubahan periode rolling':row.reason==='postpaid_period_interrupted'?'Periode postpaid terputus':'Periode prepaid terputus'}}</strong><p class="account-id">Invoice {{row.invoice_id}}</p><p>{{row.created_at}}</p></div><button type="button" class="secondary-button" :disabled="busy" @click="preview(row)">Periksa</button></li>
+            <li v-for="row in rows.data" :key="row.id"><div><strong>{{row.reason==='postpaid_compensation'?'Kompensasi invoice postpaid':row.reason==='rolling_resume_review'?'Perubahan periode rolling':row.reason==='postpaid_period_interrupted'?'Periode postpaid terputus':'Periode prepaid terputus'}}</strong><p class="account-id">Invoice {{row.invoice_id}}</p><p>{{row.created_at}}</p></div><button type="button" class="secondary-button" :disabled="busy" @click="preview(row)">Periksa</button></li>
             <li v-if="!rows.data.length">Tidak ada koreksi tertunda.</li>
         </ul>
         <div v-if="rows&&rows.last_page>1" class="admin-pagination"><button type="button" class="secondary-button" :disabled="busy||rows.current_page<=1" @click="clear();load(rows.current_page-1)">Sebelumnya</button><span>{{rows.current_page}} / {{rows.last_page}}</span><button type="button" class="secondary-button" :disabled="busy||rows.current_page>=rows.last_page" @click="clear();load(rows.current_page+1)">Berikutnya</button></div>

@@ -1,22 +1,28 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { request } from './api';
+import { ApiError, request } from './api';
 import { downloadCsv } from './download';
 import { rupiah, type Page } from './catalog';
+import type { AccessScope } from './access';
 import BillingPolicyPanel from './BillingPolicyPanel.vue';
 import PaymentExceptionPanel from './PaymentExceptionPanel.vue';
+import PaymentCorrectionPanel from './PaymentCorrectionPanel.vue';
 import TriPayPanel from './TriPayPanel.vue';
 import BillingReviewPanel from './BillingReviewPanel.vue';
 type Invoice = { kind: string; id: string; customer_id: string; customer_name: string; subscription_id: string; amount_idr: number; credited_idr: number; net_idr: number; due_on: string; paid_at: string | null; waived_at: string | null };
 type Payment = { id: string; amount_idr: number; reference: string; method: string; verified_at: string };
 type Summary = { reversed_principal_idr:number; reversed_unallocated_idr:number; effective_allocated_idr:number; recovery_issued_idr:number; as_of_wib: string; invoiced_idr: number; opening_balance_idr: number; new_billed_idr: number; credited_idr: number; net_invoiced_idr: number; allocated_refunded_idr: number; received_idr: number; gateway_fee_idr: number; allocated_idr: number; unallocated_open_idr: number; refunded_idr: number; net_received_idr: number; outstanding_idr: number; overdue_idr: number; due_today_idr: number; open_count: number };
-const props = defineProps<{ organization: { id: number; permissions: string[] }; disabled: boolean }>();
+const props = defineProps<{ organization: { id: number; permissions: string[]; access_scope?:AccessScope }; disabled: boolean }>();
 const base = '/organizations/' + props.organization.id;
 const canVerify = computed(() => ['payments.read','payments.verify'].every(p => props.organization.permissions.includes(p)));
 const canReadPayments = computed(() => props.organization.permissions.includes('payments.read'));
+const allScope = computed(() => props.organization.access_scope?.all === true);
 const summary = ref<Summary | null>(null);
+const summaryScoped = ref(false);
 const invoices = ref<Page<Invoice> | null>(null);
 const receipts = ref<Page<Payment> | null>(null);
+const correctionPayment = ref('');
+const invoiceKinds:Record<string,string>={installation:'Pemasangan',recurring:'Rutin',legacy_opening:'Saldo migrasi',plan_change:'Perubahan paket',reversal_recovery:'Pengganti reversal provider',manual_recovery:'Pengganti reversal manual'};
 const invoiceStatus = ref<'' | 'open' | 'paid' | 'waived'>('');
 const dueFrom = ref('');
 const dueTo = ref('');
@@ -56,7 +62,9 @@ async function load(page = 1, receiptPage = 1) {
     try {
         invoices.value = await request<Page<Invoice>>(base + '/invoices?' + invoiceQuery(page));
         if (canReadPayments.value) {
-            summary.value = await request<Summary>(base + '/finance/summary');
+            summary.value = null; summaryScoped.value = false;
+            try { summary.value = await request<Summary>(base + '/finance/summary'); }
+            catch (e) { if (e instanceof ApiError && e.status === 403) summaryScoped.value = true; else throw e; }
             receipts.value = await request<Page<Payment>>(base + '/payments?' + receiptQuery(receiptPage));
         }
     } catch (e) { fail(e); } finally { loading.value = false; }
@@ -109,6 +117,7 @@ onMounted(() => void load());
         <p>Tagihan pemasangan dan rutin. Penerimaan diverifikasi sebelum dialokasikan ke invoice.</p>
         <dl v-if="summary" class="finance-totals"><div><dt>Invoice awal (termasuk saldo migrasi)</dt><dd>{{ rupiah(summary.invoiced_idr) }}</dd></div><div><dt>Saldo awal migrasi</dt><dd>{{ rupiah(summary.opening_balance_idr) }}</dd></div><div><dt>Tagihan baru</dt><dd>{{ rupiah(summary.new_billed_idr) }}</dd></div><div><dt>Total koreksi</dt><dd>{{ rupiah(summary.credited_idr) }}</dd></div><div><dt>Tagihan neto</dt><dd>{{ rupiah(summary.net_invoiced_idr) }}</dd></div><div><dt>Penerimaan bruto</dt><dd>{{ rupiah(summary.received_idr) }}</dd></div><div><dt>Alokasi historis</dt><dd>{{ rupiah(summary.allocated_idr) }}</dd></div><div><dt>Alokasi setelah reversal</dt><dd>{{rupiah(summary.effective_allocated_idr)}}</dd></div><div><dt>Pokok reversal provider</dt><dd>{{rupiah(summary.reversed_principal_idr)}}</dd></div><div><dt>Tagihan pengganti (bukan pendapatan baru)</dt><dd>{{rupiah(summary.recovery_issued_idr)}}</dd></div><div><dt>Belum dikembalikan</dt><dd>{{ rupiah(summary.unallocated_open_idr) }}</dd></div><div><dt>Refund</dt><dd>{{ rupiah(summary.refunded_idr) }}</dd></div><div><dt>Penerimaan neto</dt><dd>{{ rupiah(summary.net_received_idr) }}</dd></div><div><dt>Belum lunas ({{ summary.open_count }})</dt><dd>{{ rupiah(summary.outstanding_idr) }}</dd></div><div><dt>Lewat jatuh tempo</dt><dd>{{ rupiah(summary.overdue_idr) }}</dd></div><div><dt>Jatuh tempo hari ini</dt><dd>{{ rupiah(summary.due_today_idr) }}</dd></div></dl>
         <p v-if="summary">Ringkasan mencakup seluruh riwayat organisasi per {{ summary.as_of_wib }} WIB. Filter hanya mengubah daftar di bawah.</p>
+        <p v-if="summaryScoped" class="timestamp">Daftar transaksi mengikuti cakupan akses Anda. Ringkasan sesuai cakupan tersedia di menu Ringkasan.</p>
         <p v-if="error" role="alert" class="form-error">{{ error }}</p><p v-if="notice" role="status" class="form-notice">{{ notice }}</p>
         <p v-if="loading" aria-live="polite">Memuat transaksi…</p>
         <form class="identity-form admin-editor" @submit.prevent="load(1, receipts?.current_page ?? 1)">
@@ -119,7 +128,7 @@ onMounted(() => void load());
             <div class="admin-actions"><button type="submit" :disabled="busy">Terapkan filter invoice</button><button type="button" class="secondary-button" :disabled="busy" @click="resetInvoiceFilters">Reset filter invoice</button><button type="button" class="secondary-button" :disabled="busy" @click="exportCsv('invoices')">Ekspor invoice CSV</button></div>
             <p>Ekspor seluruh hasil filter, maksimum 10.000 baris.</p>
         </form>
-        <ul v-if="invoices" class="admin-records"><li v-for="row in invoices.data" :key="row.id"><div><strong>{{ row.customer_name }} · {{ rupiah(row.net_idr) }}</strong><p>{{ row.kind === 'recurring' ? 'Rutin' : row.kind === 'legacy_opening' ? 'Saldo migrasi' : row.kind === 'reversal_recovery' ? 'Pengganti reversal (manual)' : 'Pemasangan' }} · {{ row.paid_at ? 'Lunas' : row.waived_at ? 'Dibebaskan' : 'Belum lunas' }} · Jatuh tempo {{ row.due_on }}</p><p v-if="row.credited_idr">Awal {{rupiah(row.amount_idr)}} · Koreksi {{rupiah(row.credited_idr)}}</p><p class="account-id">{{ row.id }}</p></div><button v-if="canVerify && !row.paid_at && !row.waived_at" class="secondary-button" type="button" :aria-pressed="selected.some(x => x.id === row.id)" :disabled="busy || (!!selected.length && selected[0]?.customer_id !== row.customer_id)" @click="choose(row)">{{ selected.some(x => x.id === row.id) ? 'Lepas' : 'Pilih' }}</button></li><li v-if="!invoices.data.length">{{ invoiceFiltersActive ? 'Tidak ada invoice yang cocok dengan filter.' : 'Belum ada invoice.' }}</li></ul>
+        <ul v-if="invoices" class="admin-records"><li v-for="row in invoices.data" :key="row.id"><div><strong>{{ row.customer_name }} · {{ rupiah(row.net_idr) }}</strong><p>{{ invoiceKinds[row.kind]??row.kind }} · {{ row.paid_at ? 'Lunas' : row.waived_at ? 'Dibebaskan' : 'Belum lunas' }} · Jatuh tempo {{ row.due_on }}</p><p v-if="row.credited_idr">Awal {{rupiah(row.amount_idr)}} · Koreksi {{rupiah(row.credited_idr)}}</p><p class="account-id">{{ row.id }}</p></div><button v-if="canVerify && !row.paid_at && !row.waived_at" class="secondary-button" type="button" :aria-pressed="selected.some(x => x.id === row.id)" :disabled="busy || (!!selected.length && selected[0]?.customer_id !== row.customer_id)" @click="choose(row)">{{ selected.some(x => x.id === row.id) ? 'Lepas' : 'Pilih' }}</button></li><li v-if="!invoices.data.length">{{ invoiceFiltersActive ? 'Tidak ada invoice yang cocok dengan filter.' : 'Belum ada invoice.' }}</li></ul>
         <div v-if="invoices" class="admin-pagination"><button type="button" class="secondary-button" :disabled="busy || invoices.current_page <= 1" @click="load(invoices.current_page - 1, receipts?.current_page ?? 1)">Sebelumnya</button><span>{{ invoices.current_page }} / {{ invoices.last_page }}</span><button type="button" class="secondary-button" :disabled="busy || invoices.current_page >= invoices.last_page" @click="load(invoices.current_page + 1, receipts?.current_page ?? 1)">Berikutnya</button></div>
         <form v-if="canVerify && selected.length" class="identity-form admin-editor" @submit.prevent="verify">
             <h4>Verifikasi penerimaan manual</h4><p>{{ selected.length }} invoice utuh · {{ rupiah(amount) }} · {{ selected[0]?.customer_name }}</p>
@@ -142,13 +151,14 @@ onMounted(() => void load());
                 <div class="admin-actions"><button type="submit" :disabled="busy">Terapkan filter penerimaan</button><button type="button" class="secondary-button" :disabled="busy" @click="resetReceiptFilters">Reset filter penerimaan</button><button type="button" class="secondary-button" :disabled="busy" @click="exportCsv('payments')">Ekspor penerimaan CSV</button></div>
                 <p>Ekspor seluruh hasil filter, maksimum 10.000 baris.</p>
             </form>
-            <ul v-if="receipts" class="admin-records"><li v-for="row in receipts.data" :key="row.id"><div><strong>{{ rupiah(row.amount_idr) }} · {{ row.method }}</strong><p>{{ row.reference }} · {{ row.verified_at }}</p></div></li><li v-if="!receipts.data.length">{{ receiptFiltersActive ? 'Tidak ada penerimaan yang cocok dengan filter.' : 'Belum ada penerimaan.' }}</li></ul>
+            <ul v-if="receipts" class="admin-records"><li v-for="row in receipts.data" :key="row.id"><div><strong>{{ rupiah(row.amount_idr) }} · {{ row.method }}</strong><p>{{ row.reference }} · {{ row.verified_at }}</p></div><button type="button" class="secondary-button" :disabled="busy" @click="correctionPayment=row.id">Rekonsiliasi</button></li><li v-if="!receipts.data.length">{{ receiptFiltersActive ? 'Tidak ada penerimaan yang cocok dengan filter.' : 'Belum ada penerimaan.' }}</li></ul>
             <div v-if="receipts" class="admin-pagination"><button type="button" class="secondary-button" :disabled="busy || receipts.current_page <= 1" @click="loadReceipts(receipts.current_page - 1)">Penerimaan sebelumnya</button><span>{{ receipts.current_page }} / {{ receipts.last_page }}</span><button type="button" class="secondary-button" :disabled="busy || receipts.current_page >= receipts.last_page" @click="loadReceipts(receipts.current_page + 1)">Penerimaan berikutnya</button></div>
             <p>Menampilkan hingga 50 penerimaan per halaman.</p>
         </section>
+        <PaymentCorrectionPanel v-if="canReadPayments&&correctionPayment" :organization="organization" :payment-id="correctionPayment" :disabled="busy" @close="correctionPayment=''" @changed="load()" />
         <BillingReviewPanel :organization="organization" :disabled="busy" @changed="selected=[];confirmed=false;requestId='';load()" />
-        <TriPayPanel v-if="canReadPayments" :organization="organization" :disabled="busy" :invoice-ids="selected.some(x=>x.kind==='reversal_recovery')?[]:selected.map(x=>x.id)" :amount="amount" @changed="selected=[];load()" />
-        <PaymentExceptionPanel v-if="canReadPayments" :organization="organization" :disabled="busy" @changed="load()" />
-        <BillingPolicyPanel :organization="organization" :disabled="busy" />
+        <TriPayPanel v-if="canReadPayments" :organization="organization" :disabled="busy" :invoice-ids="selected.some(x=>['reversal_recovery','manual_recovery'].includes(x.kind))?[]:selected.map(x=>x.id)" :amount="amount" @changed="selected=[];load()" />
+        <PaymentExceptionPanel v-if="canReadPayments&&allScope" :organization="organization" :disabled="busy" @changed="load()" @open-correction="correctionPayment=$event" />
+        <BillingPolicyPanel v-if="allScope" :organization="organization" :disabled="busy" />
     </div>
 </template>

@@ -23,7 +23,10 @@ final class InvoiceSettlement
                 $order = DB::table('installation_orders')->where('organization_id', $organization)->where('subscription_id', $sub->id)->first();
                 $before = $sub->status === 'pending_installation' && $order && $order->status === 'awaiting_installation_payment';
                 $after = $sub->status === 'active' && $order && $order->status === 'ready_for_provisioning' && $order->installation_timing === 'after_install';
-                if ((! $before && ! $after) || $order->installation_fee_idr !== $invoice->amount_idr) {
+                $cancelledCost = $sub->status === 'cancelled' && $order && $order->status === 'cancelled'
+                    && DB::table('installation_cancellations')->where('organization_id', $organization)->where('invoice_id', $invoice->id)
+                        ->where('installation_cost_idr', $invoice->net_idr)->where('installation_cost_idr', '>', 0)->exists();
+                if ((! $before && ! $after && ! $cancelledCost) || $order->installation_fee_idr !== $invoice->amount_idr) {
                     return false;
                 }
             } elseif ($invoice->kind === 'reversal_recovery') {
@@ -32,10 +35,20 @@ final class InvoiceSettlement
                     return false;
                 }
             } elseif ($invoice->kind === 'legacy_opening') {
-                if (! in_array($sub->status, ['legacy_unbound', 'active'], true)) {
+                if (! in_array($sub->status, ['legacy_unbound', 'active', 'terminating', 'terminated'], true)) {
                     return false;
                 }
-            } elseif ($invoice->kind !== 'recurring' || $sub->status !== 'active') {
+            } elseif ($invoice->kind === 'plan_change') {
+                $change = DB::table('subscription_plan_changes')->where('organization_id', $organization)->where('invoice_id', $invoice->id)->first();
+                if (! $change || ! in_array($change->status, ['awaiting_payment', 'applied'], true)
+                    || ($change->status === 'awaiting_payment' && ($sub->status !== 'active' || $change->period_end <= now('Asia/Jakarta')->toDateString()))) {
+                    return false;
+                }
+            } elseif ($invoice->kind === 'manual_recovery') {
+                if (! DB::table('payment_correction_items')->where('organization_id', $organization)->where('recovery_invoice_id', $invoice->id)->exists()) {
+                    return false;
+                }
+            } elseif ($invoice->kind !== 'recurring' || ! in_array($sub->status, ['active', 'terminating', 'terminated'], true)) {
                 return false;
             }
         }
@@ -55,6 +68,8 @@ final class InvoiceSettlement
             if ($invoice->kind === 'installation') {
                 DB::table('installation_orders')->where('organization_id', $organization)->where('subscription_id', $invoice->subscription_id)->where('status', 'awaiting_installation_payment')
                     ->update(['status' => 'ready_for_provisioning', 'version' => 3, 'updated_at' => $now]);
+            } elseif ($invoice->kind === 'plan_change') {
+                SubscriptionChanges::paid($organization, $invoice->id);
             }
             Audit::record('invoice.paid', $actor, $organization, $invoice->id, ['payment_id' => $payment]);
         }

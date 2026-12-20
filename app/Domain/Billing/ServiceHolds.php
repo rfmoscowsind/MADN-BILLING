@@ -76,6 +76,10 @@ final class ServiceHolds
 
     public static function desired(int $organization, object $sub): void
     {
+        // Debt collection may continue after termination; payment never reopens it.
+        if ($sub->status !== 'active') {
+            return;
+        }
         $intent = DB::table('network_intents')->where('organization_id', $organization)->where('id', $sub->activation_intent_id)->lockForUpdate()->first();
         abort_unless($intent && $intent->activation_verified_at, 409);
         $state = self::open($organization, $sub->id)->exists() ? 'restricted' : 'enabled';

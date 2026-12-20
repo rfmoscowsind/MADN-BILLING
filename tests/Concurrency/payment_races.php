@@ -1,10 +1,13 @@
 <?php
 
+use App\Domain\Billing\PaymentCorrections;
 use App\Http\Controllers\BillingController;
+use App\Http\Controllers\PaymentCorrectionController;
 use App\Http\Controllers\PaymentExceptionController;
 use App\Http\Controllers\TriPayController;
 use App\Models\User;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -40,6 +43,8 @@ final class PaymentRaceHarness
 
     private string $directory;
 
+    private ?string $correctionSchema = null;
+
     public function __construct()
     {
         $this->directory = sys_get_temp_dir().'/madn-payment-races-'.getmypid().'-'.bin2hex(random_bytes(6));
@@ -51,7 +56,7 @@ final class PaymentRaceHarness
     public function run(): array
     {
         $cases = [];
-        foreach (['exact_manual_replay', 'different_manual_same_invoice', 'manual_vs_verified_tripay', 'refund_cap_80_plus_80_of_100'] as $name) {
+        foreach (['exact_manual_replay', 'different_manual_same_invoice', 'manual_vs_verified_tripay', 'refund_cap_80_plus_80_of_100', 'allocated_refund_vs_reversal_cap'] as $name) {
             try {
                 $fixture = $this->fixture($name);
                 $result = match ($name) {
@@ -59,6 +64,7 @@ final class PaymentRaceHarness
                     'different_manual_same_invoice' => $this->manualCase($fixture, false),
                     'manual_vs_verified_tripay' => $this->gatewayCase($fixture),
                     'refund_cap_80_plus_80_of_100' => $this->refundCase($fixture),
+                    'allocated_refund_vs_reversal_cap' => $this->correctionCase($fixture),
                 };
                 $cases[$name] = ['ok' => ! in_array(false, $result['checks'], true), ...$result];
             } catch (Throwable $e) {
@@ -68,7 +74,7 @@ final class PaymentRaceHarness
         $passed = count(array_filter($cases, fn (array $case): bool => $case['ok']));
 
         return [
-            'ok' => $passed === 4, 'scope' => 'synthetic_postgresql_concurrency',
+            'ok' => $passed === 5, 'scope' => 'synthetic_postgresql_concurrency',
             'gateway_mode' => 'in-process HTTP fake; stray requests prohibited',
             'cases_total' => count($cases), 'cases_passed' => $passed,
             'cases_failed' => count($cases) - $passed, 'cases_skipped' => 0, 'cases' => $cases,
@@ -359,6 +365,106 @@ final class PaymentRaceHarness
         return DB::table('audit_events')->where('organization_id', $organization)->where('event', $event)->count();
     }
 
+    private function correctionCase(array $fixture): array
+    {
+        $receipt = $this->manual($fixture, $this->manualInput($fixture));
+        if ($receipt->getStatusCode() !== 201) {
+            throw new RuntimeException('Synthetic allocated receipt was not created.');
+        }
+        $organization = $fixture['organization'];
+        $payment = $receipt->getData(true)['data']['id'];
+        $originalReceipt = DB::table('payments')->where('id', $payment)->first();
+        $originalInvoice = DB::table('invoices')->where('id', $fixture['invoice'])->first();
+        $originalAllocation = DB::table('payment_allocations')->where('payment_id', $payment)->first();
+        // Preserve every production-style immutability trigger. The actual migration
+        // creates correction tables in a disposable, uniquely owned QA schema, while
+        // foreign keys still reference this invocation's synthetic public fixtures.
+        // Each fork inherits search_path and acquires an independent PG connection.
+        $this->correctionSchema = 'madn_qa_correction_'.getmypid().'_'.bin2hex(random_bytes(6));
+        DB::statement('CREATE SCHEMA "'.$this->correctionSchema.'"');
+        config(['database.connections.pgsql.search_path' => $this->correctionSchema.',public']);
+        DB::purge('pgsql');
+        try {
+            if (DB::selectOne('SELECT current_schema() AS name')->name !== $this->correctionSchema) {
+                throw new RuntimeException('Correction race schema was not isolated.');
+            }
+            $migration = require __DIR__.'/../../database/migrations/2026_12_20_000034_create_manual_payment_corrections.php';
+            $migration->up();
+            $date = now('Asia/Jakarta')->toDateString();
+            $actions = [];
+            foreach (['refund', 'reversal'] as $kind) {
+                $input = ['request_id' => (string) Str::uuid(), 'kind' => $kind,
+                    'items' => [['invoice_id' => $fixture['invoice'], 'amount_idr' => 80000]], 'unallocated_idr' => 0, 'gateway_fee_idr' => 0,
+                    'evidence_reference' => 'correction-race-'.Str::uuid(), 'occurred_on' => $date,
+                    'recovery_due_on' => $kind === 'reversal' ? $date : null, 'reason' => 'Synthetic competing allocated return',
+                    'external_funds_verified' => true, 'approved' => true];
+                $actions[] = fn () => (new PaymentCorrectionController)->store(
+                    $this->request($fixture, $input, '/organizations/'.$organization.'/payments/'.$payment.'/corrections'), $organization, $payment,
+                );
+            }
+            $race = $this->race($fixture, $actions);
+            $rows = DB::table('payment_corrections')->where('organization_id', $organization)->get();
+            $items = DB::table('payment_correction_items')->where('organization_id', $organization)->get();
+            $winner = $rows->first();
+            $recovery = DB::table('invoices')->where('organization_id', $organization)->where('kind', 'manual_recovery')->get();
+            $statuses = array_column($race['workers'], 'response_status');
+            sort($statuses);
+            $headerImmutable = $itemImmutable = false;
+            if ($winner) {
+                try {
+                    DB::transaction(fn () => DB::table('payment_corrections')->where('id', $winner->id)->update(['reason' => 'Rejected test mutation']));
+                } catch (QueryException $error) {
+                    $headerImmutable = ($error->errorInfo[0] ?? null) === '55000';
+                }
+                try {
+                    DB::transaction(fn () => DB::table('payment_correction_items')->where('correction_id', $winner->id)->delete());
+                } catch (QueryException $error) {
+                    $itemImmutable = ($error->errorInfo[0] ?? null) === '55000';
+                }
+            }
+            $checks = [
+                'both_workers_healthy' => $this->workersHealthy($race),
+                'one_accepted_one_conflict' => $statuses === [201, 409],
+                'one_return_of_80000' => $rows->count() === 1 && (int) $rows->sum('principal_idr') === 80000,
+                'one_exact_return_item' => $items->count() === 1 && (int) $items->sum('amount_idr') === 80000,
+                'principal_cap_remaining_20000' => PaymentCorrections::balances($originalReceipt)['principal_remaining_idr'] === 20000,
+                'invoice_cap_remaining_20000' => PaymentCorrections::invoiceRemaining($organization, $fixture['invoice'], 100000) === 20000,
+                'original_receipt_immutable' => $originalReceipt == DB::table('payments')->where('id', $payment)->first(),
+                'original_invoice_immutable' => $originalInvoice == DB::table('invoices')->where('id', $fixture['invoice'])->first(),
+                'original_allocation_immutable' => $originalAllocation == DB::table('payment_allocations')->where('payment_id', $payment)->first(),
+                'correction_header_and_items_immutable' => $headerImmutable && $itemImmutable,
+                'recovery_only_for_winning_reversal' => $winner && ($winner->kind === 'reversal'
+                    ? $recovery->count() === 1 && (int) $recovery->sum('amount_idr') === 80000 && $items->first()?->recovery_invoice_id === $recovery->first()?->id
+                    : $recovery->isEmpty() && $items->first()?->recovery_invoice_id === null),
+                'one_correction_audit' => $this->auditCount($organization, 'payment.manual_correction_recorded') === 1,
+                'no_network_change' => $this->noNetworkChange($fixture),
+                'no_provider_request' => array_sum(array_column($race['workers'], 'http_requests_stubbed')) === 0,
+            ];
+
+            return ['race' => $race, 'checks' => $checks, 'ledger' => ['winner' => $winner?->kind,
+                'returned_idr' => (int) $rows->sum('principal_idr'), 'remaining_idr' => 100000 - (int) $rows->sum('principal_idr'),
+                'recovery_idr' => (int) $recovery->sum('amount_idr'), 'schema_isolation' => true]];
+        } finally {
+            $this->dropCorrectionSchema();
+        }
+    }
+
+    private function dropCorrectionSchema(): void
+    {
+        if ($this->correctionSchema === null) {
+            return;
+        }
+        if (! preg_match('/^madn_qa_correction_[0-9]+_[a-f0-9]{12}$/D', $this->correctionSchema)) {
+            throw new RuntimeException('Unexpected correction race schema identity.');
+        }
+        config(['database.connections.pgsql.search_path' => 'public']);
+        DB::purge('pgsql');
+        // Never disable immutable triggers or delete unrelated financial rows.
+        // Only the schema created by this invocation is removed after workers stop.
+        DB::statement('DROP SCHEMA "'.$this->correctionSchema.'" CASCADE');
+        $this->correctionSchema = null;
+    }
+
     private function noNetworkChange(array $fixture): bool
     {
         $sub = DB::table('subscriptions')->where('organization_id', $fixture['organization'])->where('id', $fixture['subscription'])->first();
@@ -628,6 +734,11 @@ final class PaymentRaceHarness
     public function cleanup(): array
     {
         $errors = $this->stopWorkers(array_keys($this->processes));
+        try {
+            $this->dropCorrectionSchema();
+        } catch (Throwable $error) {
+            $errors[] = 'Correction race schema cleanup failed: '.$error->getMessage();
+        }
         foreach ($this->organizations as $organization) {
             try {
                 DB::transaction(function () use ($organization): void {

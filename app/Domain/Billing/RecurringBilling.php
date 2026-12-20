@@ -36,8 +36,8 @@ final class RecurringBilling
             'organization_id' => $organization, 'subscription_id' => $subscription->id,
             'anchor_day' => $anchor, 'anchor_source' => $initial['anchor_source'],
             'lead_days' => $policy->lead_days, 'grace_days' => $policy->grace_days,
-            'rounding' => $policy->rounding, 'resume_mode' => $policy->override_resume ?? $policy->resume_mode,
-            'postpaid_issuance' => $policy->postpaid_issuance,
+            'rounding' => $policy->rounding, 'resume_mode' => $policy->override_resume ?? $terms->resume_mode ?? $policy->resume_mode,
+            'postpaid_issuance' => $terms->postpaid_issuance ?? $policy->postpaid_issuance,
             'first_period' => $intent->first_period, 'activated_on' => $date->toDateString(),
             'next_cycle_month' => $month->toDateString(), 'created_at' => now(), 'updated_at' => now(),
         ]);
@@ -85,10 +85,16 @@ final class RecurringBilling
             'grace_days' => $account->grace_days, 'rounding' => $account->rounding, 'postpaid_issuance' => $account->postpaid_issuance ?? 'earned',
             'excluded_intervals' => $pauses, 'discount_kind' => $discount?->kind ?? 'nominal', 'discount_value' => $discount?->value ?? 0,
         ];
+        $inputs['plan_reduction_idr'] = SubscriptionChanges::downgradeReduction($organization, $id, $start->toDateString(), $end->toDateString(), $account->rounding);
+        $calculation = BillingCalendar::preview($inputs);
+        $compensations = Compensation::deductions($organization, $id, $start->toDateString(), $calculation['total_idr'],
+            (int) $terms->monthly_price_idr, $calculation['period_days'], $calculation['chargeable_days'], $account->rounding);
+        $inputs['compensation_idr'] = array_sum(array_column($compensations, 'amount_idr'));
         $calculation = BillingCalendar::preview($inputs);
         unset($calculation['preview_only']);
         $calculation['inputs'] = $inputs;
         $calculation['discount_grant_id'] = $calculation['discount_idr'] > 0 ? $discount?->id : null;
+        $calculation['compensations'] = $compensations;
 
         return [$calculation, $discount];
     }
@@ -125,6 +131,7 @@ final class RecurringBilling
                 return $empty('awaiting_finalization');
             }
             $start = self::anchor($month->subMonthNoOverflow(), $account->anchor_day);
+            $terms = SubscriptionChanges::termsAt($organization, $sub, $start->toDateString());
             $activation = CarbonImmutable::parse($account->charge_from ?? $account->activated_on, 'Asia/Jakarta')->startOfDay();
             $postpaidIssuance = $account->postpaid_issuance ?? 'earned';
             if ($postpaidIssuance === 'lead') {
@@ -154,6 +161,7 @@ final class RecurringBilling
 
     public function run(int $organization, int $limit = 100): array
     {
+        SubscriptionChanges::processDue($organization, $limit);
         $today = CarbonImmutable::now('Asia/Jakarta')->startOfDay();
         $ids = DB::table('billing_accounts')->where('organization_id', $organization)
             ->select('subscription_id')->lazyById($limit, 'subscription_id');
@@ -202,6 +210,11 @@ final class RecurringBilling
                     $due = self::anchor($month, $account->anchor_day);
                     $start = $terms->billing_mode === 'prepaid' ? $due : self::anchor($month->subMonthNoOverflow(), $account->anchor_day);
                     $end = $terms->billing_mode === 'prepaid' ? self::anchor($month->addMonthNoOverflow(), $account->anchor_day) : $due;
+                    if (SubscriptionChanges::blocksCycle($organization, $id, $start->toDateString())) {
+                        $counts['blocked']++;
+                        break;
+                    }
+                    $terms = SubscriptionChanges::termsAt($organization, $sub, $start->toDateString());
                     $rollover = DB::table('billing_rollovers')->where('organization_id', $organization)->where('subscription_id', $id)
                         ->whereNull('processed_at')->orderBy('restored_on')->first();
                     if ($rollover && $start->toDateString() >= $rollover->restored_on) {
@@ -274,12 +287,14 @@ final class RecurringBilling
                     } else {
                         $counts['zero_cycles']++;
                     }
+                    $cycleId = (string) Str::uuid();
                     DB::table('billing_cycles')->insert([
-                        'id' => (string) Str::uuid(), 'organization_id' => $organization, 'subscription_id' => $id,
+                        'id' => $cycleId, 'organization_id' => $organization, 'subscription_id' => $id,
                         'period_start' => $start->toDateString(), 'period_end' => $end->toDateString(), 'amount_idr' => $amount,
                         'schedule_revision' => $account->schedule_revision, 'cutoff_on' => $cutoff,
                         'invoice_id' => $invoice, 'calculation' => json_encode($calculation, JSON_THROW_ON_ERROR), 'created_at' => now(),
                     ]);
+                    Compensation::consume($organization, $cycleId, $calculation['compensations']);
                     $account->next_cycle_month = $month->addMonthNoOverflow()->toDateString();
                     $account->first_cycle = false;
                     DB::table('billing_accounts')->where('organization_id', $organization)->where('subscription_id', $id)
