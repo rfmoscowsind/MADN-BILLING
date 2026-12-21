@@ -2,7 +2,7 @@
 
 Greenfield OSS/BSS platform for ISP customer management, billing, payments, network provisioning, monitoring and field operations.
 
-**Status:** specification / feature-scope freeze, 15 December 2026. M0.1 foundation candidate is in development; this is not a production-ready application. BILLINGNEW is a migration/reference source, not the codebase to rewrite.
+**Status (21 December 2026):** cumulative M0–M3.1 V2 candidate has passed its recorded isolated QA and is deployed to private staging. M3.2/M3.3 live device acceptance, production integrations and final production cutover remain open; this is not a production-ready release. BILLINGNEW is a migration/reference source, not the codebase to rewrite.
 
 ## Start here
 
@@ -14,6 +14,8 @@ Greenfield OSS/BSS platform for ISP customer management, billing, payments, netw
 | [Module specifications](docs/MODULES.md) | Inputs, outputs, workflows, invariants and acceptance criteria per module |
 | [API contract](docs/API.md) | Versioned REST routes, auth, request/response and integration contracts |
 | [Implementation roadmap](docs/ROADMAP.md) | Dependency-ordered slices, acceptance gates and migration plan |
+| [Current V2 completeness status](docs/COMPLETENESS-STATUS-20261221.md) | Current QA, staging, integration gates and remaining work |
+| [Cumulative V2 QA](docs/QA-FULL-COMPLETION-20261220.md) | Test, browser, load, restore and deployment evidence |
 
 Read AGENTS.md first. Implement one vertical slice at a time; do not infer production readiness from design documents or invent business rules that are still marked OPEN.
 
