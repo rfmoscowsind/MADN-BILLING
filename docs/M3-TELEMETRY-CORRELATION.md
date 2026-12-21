@@ -90,7 +90,7 @@ These recorded results cover the original automatic-correlation slice at `aabf8c
 
 The new browser's primary flow used real local HTTP, the compiled Go bridge and synthetic PostgreSQL rows. Delayed responses, HTTP 503/409/403 and a mismatched response revision were explicitly simulated to exercise UI guards. Both browser suites reported no unhandled JavaScript error or external-origin request. The private browser server was stopped after each run.
 
-Verification found and corrected an extra empty NAS field in typed Go topology requests and an ambiguous UI freshness label. The disposable test writer's initial grants were also narrowed to the existing append-only history contract before the successful full regression; tests were not weakened. No GitHub Actions workflow was added or dispatched. This original run lacked a C compiler; the subsequent closeout below resolves that race-test prerequisite. Sustained-load acceptance remains unperformed.
+Verification found and corrected an extra empty NAS field in typed Go topology requests and an ambiguous UI freshness label. The disposable test writer's initial grants were also narrowed to the existing append-only history contract before the successful full regression; tests were not weakened. No GitHub Actions workflow was added or dispatched. This original run lacked a C compiler; the subsequent closeout below resolves that race-test prerequisite. The representative 181-poll × 5,000-session sustained-load gate later passed on the unchanged canonical collector candidate; see [the cumulative V2 QA report](QA-FULL-COMPLETION-20261220.md) for exact totals and limitations.
 
 ### Exact-history and staging closeout, 2026-12-18
 
