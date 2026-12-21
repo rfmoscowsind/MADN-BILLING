@@ -1,4 +1,6 @@
-# Local development — M0.1
+# Local development — M0.1 historical baseline
+
+> This file preserves the original local-development instructions. The current cumulative project state is the M0–M3.1 V2 candidate, QA-verified and deployed to private staging. See [current completeness status](COMPLETENESS-STATUS-20261221.md) and [cumulative QA](QA-FULL-COMPLETION-20261220.md); do not interpret the historical M0.1 status notes below as the current project state.
 
 Run builds and tests inside an authorized isolated LXC. The older slice notes below preserve their original scope; current cumulative results and remaining gates are in [QA-FULL-COMPLETION-20261220.md](QA-FULL-COMPLETION-20261220.md).
 
