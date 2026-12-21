@@ -132,20 +132,33 @@ final class CpeApiTest extends TestCase
             ->assertHeader('Cache-Control', 'no-store, private');
     }
 
-    public function test_authenticated_http_uses_exact_bound_cached_nbi_and_returns_safe_dto(): void
+    public static function profileModes(): array
+    {
+        return [[false], [true]];
+    }
+
+    #[DataProvider('profileModes')]
+    public function test_authenticated_http_uses_exact_bound_cached_nbi_and_returns_safe_dto(bool $bindingScoped): void
     {
         $f = $this->fixture();
+        $profile = ['wan_scope' => 'single_pppoe', 'paths' => [
+            'serial' => 'Device.Info.Serial', 'username' => 'Device.WAN.Username', 'model' => 'Device.Info.Model',
+        ]];
+        if ($bindingScoped) {
+            $profile['paths']['firmware'] = 'Device.Info.Firmware';
+            $profile = ['bindings' => [$f['binding'] => [
+                ...$profile, 'expected_model' => 'Synthetic CPE', 'expected_firmware' => 'qa-1.0',
+            ]]];
+        }
         config([
             'cpe.enabled' => true, 'cpe.freshness_seconds' => 900,
             'network.organization_id' => $f['org'], 'network.acs' => ['url' => 'https://acs.qa.test'],
-            'cpe.profiles' => [$f['nas'] => ['wan_scope' => 'single_pppoe', 'paths' => [
-                'serial' => 'Device.Info.Serial', 'username' => 'Device.WAN.Username', 'model' => 'Device.Info.Model',
-            ]]],
+            'cpe.profiles' => [$f['nas'] => $profile],
         ]);
         $parameter = fn (string $value): array => ['_value' => $value, '_timestamp' => now()->subSeconds(20)->toISOString()];
         Http::fake(['https://acs.qa.test/*' => Http::response([[
             '_id' => 'QA-DEVICE', '_lastInform' => now()->subSeconds(10)->toISOString(),
-            'Device' => ['Info' => ['Serial' => $parameter('QA-SERIAL'), 'Model' => $parameter('Synthetic CPE')],
+            'Device' => ['Info' => ['Serial' => $parameter('QA-SERIAL'), 'Model' => $parameter('Synthetic CPE'), 'Firmware' => $parameter('qa-1.0')],
                 'WAN' => ['Username' => $parameter($f['username']), 'IPAddress' => $parameter('192.0.2.20')]],
         ]])]);
         $this->readCpe($f['service'].'/cpe')->assertOk()->assertJsonPath('data.correlation', 'matched')
