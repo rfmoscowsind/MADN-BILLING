@@ -19,7 +19,7 @@ const notice = ref('');
 const editor = ref(false);
 const editing = ref<Product | null>(null);
 const code = ref('');
-const blank = (): Terms => ({ name: '', billing_mode: 'prepaid', access_type: 'pppoe', monthly_price_idr: 0, download_kbps: 10000, upload_kbps: 10000, installation_fee_idr: 0, installation_timing: 'free', available: true });
+const blank = (): Terms => ({ name: '', billing_mode: 'prepaid', access_type: 'pppoe', monthly_price_idr: 0, download_kbps: 10000, upload_kbps: 10000, installation_fee_idr: 0, installation_timing: 'free', available: true, resume_mode: null, postpaid_issuance: null, upgrade_mode: 'pay_first' });
 const terms = ref<Terms>(blank());
 const busy = computed(() => props.disabled || loading.value);
 function fail(e: unknown) { error.value = e instanceof Error ? e.message : 'Permintaan gagal.'; }
@@ -76,6 +76,10 @@ onMounted(() => void load());
             </div>
             <label>Biaya pemasangan (Rp)<input v-model.number="terms.installation_fee_idr" type="number" min="0" max="1000000000000" step="1" required :disabled="busy"></label>
             <label>Waktu bayar pemasangan<select v-model="terms.installation_timing" :disabled="busy"><option value="free">Gratis</option><option value="before_install">Sebelum pemasangan</option><option value="after_install">Sesudah pemasangan</option></select></label>
+            <label>Kebijakan reaktivasi paket<select v-model="terms.resume_mode" :disabled="busy"><option :value="null">Ikuti organisasi</option><option value="fixed_prorata">Tanggal tetap, prorata</option><option value="fixed_free">Tanggal tetap, sisa periode gratis</option><option value="rolling">Siklus baru saat reaktivasi</option></select></label>
+            <label>Kebijakan pascabayar paket<select v-model="terms.postpaid_issuance" :disabled="busy"><option :value="null">Ikuti organisasi</option><option value="earned">Estimasi H-7, invoice akhir periode</option><option value="lead">Invoice awal dapat dibayar H-7</option></select></label>
+            <label>Default upgrade dari paket ini<select v-model="terms.upgrade_mode" :disabled="busy"><option value="pay_first">Bayar selisih prorata dahulu</option><option value="next_bill">Terapkan, selisih jatuh tempo berikutnya</option><option value="next_period">Periode berikutnya</option></select></label>
+            <p>Kebijakan pelanggan didahulukan untuk reaktivasi. Ketentuan yang telah dipin pada layanan aktif tetap tercatat.</p>
             <label class="check-row"><input v-model="terms.available" type="checkbox" :disabled="busy"> Tersedia untuk layanan baru</label>
             <p>Revisi lama tidak diubah. Pengaturan jaringan dan invoice belum dijalankan.</p>
             <div class="security-actions"><button type="submit" :disabled="busy">Simpan revisi</button><button type="button" class="secondary-button" :disabled="busy" @click="editor = false">Batal</button></div>

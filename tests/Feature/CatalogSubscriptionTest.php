@@ -33,7 +33,8 @@ final class CatalogSubscriptionTest extends TestCase
         $input = ['request_id' => (string) Str::uuid(), 'product_id' => $product, 'product_revision' => 1];
         $id = $this->postJson($path, [...$input, 'status' => 'active', 'activated_at' => now()->toISOString()])
             ->assertCreated()->assertJsonPath('data.status', 'pending_installation')
-            ->assertJsonPath('data.activated_at', null)->assertJsonPath('data.monthly_price_idr', 150000)->json('data.id');
+            ->assertJsonPath('data.activated_at', null)->assertJsonPath('data.monthly_price_idr', 150000)
+            ->assertJsonPath('data.postpaid_issuance', null)->assertJsonPath('data.upgrade_mode', 'pay_first')->json('data.id');
         $this->postJson($path, [...$input, 'request_id' => strtoupper($input['request_id']), 'product_id' => strtoupper($input['product_id'])])
             ->assertOk()->assertJsonPath('data.id', $id);
         $this->postJson($path, $input)->assertOk()->assertJsonPath('data.id', $id);
@@ -52,6 +53,32 @@ final class CatalogSubscriptionTest extends TestCase
         $this->postJson($path, ['request_id' => (string) Str::uuid(), 'product_id' => $product, 'product_revision' => 3])->assertConflict();
         $this->assertDatabaseCount('subscriptions', 2);
         $this->assertSame(2, DB::table('audit_events')->where('event', 'subscription.requested')->count());
+    }
+
+    public function test_subscription_responses_keep_billing_terms_from_the_pinned_revision(): void
+    {
+        $owner = $this->user('+6286200000206');
+        $org = $this->organization($owner);
+        $this->signIn($owner);
+        $base = "/api/v1/organizations/$org";
+        [$customer, $location] = $this->locationFixture($base);
+        $terms = [...$this->terms(), 'billing_mode' => 'postpaid', 'postpaid_issuance' => 'earned', 'upgrade_mode' => 'next_bill'];
+        $product = $this->postJson("$base/products", ['code' => 'pinned-billing-terms', ...$terms])->assertCreated()->json('data.id');
+        $path = "$base/customers/$customer/locations/$location/subscriptions";
+        $input = ['request_id' => (string) Str::uuid(), 'product_id' => $product, 'product_revision' => 1];
+        $first = $this->postJson($path, $input)->assertCreated()
+            ->assertJsonPath('data.postpaid_issuance', 'earned')->assertJsonPath('data.upgrade_mode', 'next_bill')->json('data.id');
+
+        $this->postJson("$base/products/$product/revisions", [...$terms, 'postpaid_issuance' => 'lead',
+            'upgrade_mode' => 'next_period', 'expected_revision' => 1])->assertCreated()->assertJsonPath('data.revision', 2);
+        $this->postJson($path, $input)->assertOk()->assertJsonPath('data.id', $first)
+            ->assertJsonPath('data.product_revision', 1)->assertJsonPath('data.postpaid_issuance', 'earned')
+            ->assertJsonPath('data.upgrade_mode', 'next_bill');
+        $second = $this->postJson($path, ['request_id' => (string) Str::uuid(), 'product_id' => $product, 'product_revision' => 2])
+            ->assertCreated()->assertJsonPath('data.postpaid_issuance', 'lead')->assertJsonPath('data.upgrade_mode', 'next_period')->json('data.id');
+        $listed = collect($this->getJson($path)->assertOk()->assertJsonCount(2, 'data.data')->json('data.data'))->keyBy('id');
+        $this->assertSame(['earned', 'next_bill'], [$listed[$first]['postpaid_issuance'], $listed[$first]['upgrade_mode']]);
+        $this->assertSame(['lead', 'next_period'], [$listed[$second]['postpaid_issuance'], $listed[$second]['upgrade_mode']]);
     }
 
     public function test_catalog_validation_and_cross_scope_guards(): void

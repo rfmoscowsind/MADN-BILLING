@@ -31,7 +31,7 @@ class AppServiceProvider extends ServiceProvider
 
             return [
                 Limit::perMinute(10)->by('login-ip:'.$request->ip()),
-                Limit::perMinute(5)->by('login-identity:'.$request->ip().':'.$identity),
+                Limit::perMinute(5)->by('login-identity:'.$identity),
             ];
         });
     }

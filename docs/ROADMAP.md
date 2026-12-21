@@ -28,7 +28,7 @@ Scope frozen 2026-12-15. This is a suggested implementation order, not release a
 - Capacity: representative current workload and target growth, measure p95/p99, CPU/RAM/storage IOPS, DB pool waits, queue age, collector jitter and missingness; no invented user capacity.
 - Backup: independent core/AAA/telemetry backup, WAL/PITR where appropriate, offsite, documented RPO/RTO, actual restore/reconciliation test. LXC split is not HA alone.
 - Migration: inventory legacy fields/read-only export, mapping with counts and balances, synthetic rehearsal, staged shadow read and explicit binding, sample reconcile, verified backup and rollback, pilot cohort then controlled cutover. Preserve existing IP/session/profile where possible; no mass reconnect. Stop on discrepancies. Existing database adoption requires explicit approval.
-- Release: inspect exact commit, migrations, config diff, test results, monitoring and rollback; deploy only after operator approval.
+- Release: inspect exact commit, migrations, config diff, test results, monitoring and rollback; production deployment requires final operator approval; the V2 isolated staging deployment is already authorized after its quality, backup and rollback gates.
 
 ## Task template for AI
 Title: [slice] one user-visible outcome.
@@ -39,5 +39,8 @@ Acceptance: concrete happy path, boundary/race/retry and negative tests.
 Deliver: smallest working diff, migrations if needed, API contract, UI states, test commands/results, rollback notes, known limitations.
 Status: planned / implemented / verified / deployed (independent). Never report success without evidence.
 
-## First task
+## Historical first task
+
+This bootstrap instruction is retained as history. The authorized V2 run uses the cumulative acceptance ledger and continues through M0–M3.1 and approved UI/staging gates; it does not stop at the original first slice.
+
 M0.1 only: inspect repo and choose supported Laravel/PG/Node versions compatible with environment; initialize minimal running application with real PostgreSQL test configuration, local setup instructions and CI checks. Do not create all domain models/controllers at once. M0.2 follows after review. No production credentials, no deployment, no dependency on legacy DB for initial tests.

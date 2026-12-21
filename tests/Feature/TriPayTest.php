@@ -990,6 +990,147 @@ final class TriPayTest extends TestCase
         $this->assertDatabaseCount('payment_refunds', 1);
     }
 
+    public function test_bound_customer_creates_and_refreshes_only_own_sanitized_checkout(): void
+    {
+        [$org, $base, $invoice, $input] = $this->checkoutFixture('+6286200000801');
+        $owner = auth()->user();
+        $portal = $this->user('+6286200000802');
+        $binding = $this->portalBindingFixture($org, $invoice, $portal);
+        [$otherSub] = $this->subscriptionFixture($base, 'portal-other');
+        $otherInvoice = $this->invoiceFixture($base, $otherSub);
+        $status = 'UNPAID';
+        $checkoutId = null;
+        Http::fake(function ($request) use (&$status, &$checkoutId) {
+            if (str_ends_with($request->url(), '/transaction/create')) {
+                $checkoutId = $request['merchant_ref'];
+            }
+
+            return Http::response(['success' => true, 'data' => $this->providerData($checkoutId, $status)]);
+        });
+        $this->signIn($portal);
+        $path = "/api/v1/me/portal/$binding/checkouts";
+        $this->getJson($path)->assertOk()->assertJsonPath('meta.sandbox', true)->assertJsonPath('meta.enabled', true)->assertJsonCount(0, 'data.data');
+        foreach (['api_key', 'private_key', 'merchant_code', 'channels'] as $setting) {
+            $configured = config('tripay.'.$setting);
+            config(['tripay.'.$setting => $setting === 'channels' ? [] : null]);
+            $this->getJson($path)->assertOk()->assertJsonPath('meta.enabled', false);
+            config(['tripay.'.$setting => $configured]);
+        }
+        $this->postJson($path, [...$input, 'invoice_ids' => [$otherInvoice]])->assertNotFound();
+        Http::assertNothingSent();
+        $response = $this->postJson($path, $input)->assertCreated()->assertJsonPath('data.status', 'unpaid')
+            ->assertJsonMissingPath('data.created_by')->assertJsonMissingPath('data.provider_reference')
+            ->assertJsonMissingPath('data.request_id')->assertJsonMissingPath('data.customer_id');
+        $id = $response->json('data.id');
+        $this->postJson($path, $input)->assertOk()->assertJsonPath('data.id', $id);
+        Http::assertSentCount(1);
+        $this->getJson($path)->assertOk()->assertJsonCount(1, 'data.data')->assertJsonMissingPath('data.data.0.provider_reference');
+        $status = 'PAID';
+        $this->postJson("$path/$id/refresh", [])->assertOk()->assertJsonPath('data.status', 'paid');
+        $this->postJson("$path/$id/refresh", [])->assertOk();
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertDatabaseCount('payment_allocations', 1);
+        $this->assertNull(DB::table('invoices')->where('id', $otherInvoice)->value('paid_at'));
+        $this->postJson("$path/$id/refresh", ['reference' => 'NOT-ALLOWED'])->assertUnprocessable();
+        $this->getJson("$base/payments/tripay")->assertNotFound();
+        $this->signIn($owner);
+        $customer = DB::table('customer_portal_bindings')->where('id', $binding)->value('customer_id');
+        $this->postJson("$base/customers/$customer/portal-bindings/$binding/release", ['reason' => 'Verified account unlink', 'confirmed' => true])->assertOk();
+        $this->signIn($portal);
+        $this->getJson($path)->assertNotFound();
+        $this->postJson("$path/$id/refresh", [])->assertNotFound();
+    }
+
+    public function test_portal_binding_revocation_during_checkout_never_returns_payment_details(): void
+    {
+        [$org, , $invoice, $input] = $this->checkoutFixture('+6286200000803');
+        $owner = auth()->user();
+        $portal = $this->user('+6286200000804');
+        $binding = $this->portalBindingFixture($org, $invoice, $portal);
+        Http::fake(function ($request) use ($binding, $owner) {
+            DB::table('customer_portal_bindings')->where('id', $binding)->update(['released_at' => now(), 'released_by' => $owner->id, 'release_reason' => 'Synthetic concurrent reviewed unlink']);
+
+            return Http::response(['success' => true, 'data' => $this->providerData($request['merchant_ref'], 'UNPAID')]);
+        });
+        $this->signIn($portal);
+        $this->postJson("/api/v1/me/portal/$binding/checkouts", $input)->assertNotFound()->assertJsonMissingPath('data');
+        $this->assertDatabaseCount('tripay_checkouts', 1);
+        $this->assertDatabaseCount('payments', 0);
+        $this->getJson("/api/v1/me/portal/$binding/checkouts")->assertNotFound();
+    }
+
+    public function test_callback_public_alias_uses_same_verified_settlement_without_login(): void
+    {
+        [, $base, $invoice, $input] = $this->checkoutFixture('+6286200000805');
+        $checkoutId = null;
+        $status = 'UNPAID';
+        Http::fake(function ($request) use (&$checkoutId, &$status) {
+            if (str_ends_with($request->url(), '/transaction/create')) {
+                $checkoutId = $request['merchant_ref'];
+            }
+
+            return Http::response(['success' => true, 'data' => $this->providerData($checkoutId, $status)]);
+        });
+        $id = $this->postJson("$base/payments/tripay", $input)->assertCreated()->json('data.id');
+        auth()->logout();
+        $body = json_encode(['merchant_ref' => $id, 'reference' => 'QA-VA-001', 'status' => 'PAID', 'is_closed_payment' => 1], JSON_THROW_ON_ERROR);
+        $headers = ['CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json', 'HTTP_X_CALLBACK_EVENT' => 'payment_status'];
+        $this->call('POST', '/payment/tripay/callback', [], [], [], [...$headers, 'HTTP_X_CALLBACK_SIGNATURE' => 'invalid'], $body)->assertForbidden();
+        $this->assertDatabaseCount('payments', 0);
+        $status = 'PAID';
+        for ($i = 0; $i < 2; $i++) {
+            $response = $this->call('POST', '/payment/tripay/callback', [], [], [], [...$headers, 'HTTP_X_CALLBACK_SIGNATURE' => hash_hmac('sha256', $body, 'synthetic-private-key')], $body)
+                ->assertOk()->assertJsonPath('success', true);
+            $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+        }
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertDatabaseCount('payment_allocations', 1);
+        $this->assertNotNull(DB::table('invoices')->where('id', $invoice)->value('paid_at'));
+        $this->getJson('/payment/tripay/callback')->assertMethodNotAllowed();
+    }
+
+    public function test_scoped_finance_checkout_inventory_and_refresh_follow_service_assignment(): void
+    {
+        [$org, $base, $invoice, $input] = $this->checkoutFixture('+6286200000806');
+        $owner = auth()->user();
+        $area = $this->postJson("$base/access-scopes", ['kind' => 'area', 'name' => 'Synthetic selected area'])->assertCreated()->json('data.id');
+        $subscription = DB::table('invoices')->where('id', $invoice)->value('subscription_id');
+        $location = DB::table('subscriptions')->where('id', $subscription)->value('location_id');
+        DB::table('service_locations')->where('id', $location)->update(['area_scope_id' => $area]);
+        $checkoutId = null;
+        Http::fake(function ($request) use (&$checkoutId) {
+            if (str_ends_with($request->url(), '/transaction/create')) {
+                $checkoutId = $request['merchant_ref'];
+            }
+
+            return Http::response(['success' => true, 'data' => $this->providerData($checkoutId, 'UNPAID')]);
+        });
+        $id = $this->postJson("$base/payments/tripay", $input)->assertCreated()->json('data.id');
+        $staff = $this->user('+6286200000807');
+        $role = $this->postJson("$base/roles", ['name' => 'Scoped finance', 'permissions' => ['billing.read', 'payments.read', 'payments.verify']])->assertCreated()->json('data.id');
+        $this->postJson("$base/members", ['user_id' => $staff->id, 'role_ids' => [$role], 'access_scope' => ['all' => false, 'area_ids' => [$area]]])->assertCreated();
+        $this->signIn($staff);
+        $this->getJson("$base/payments/tripay")->assertOk()->assertJsonCount(1, 'data.data');
+        $this->postJson("$base/payments/tripay/$id/refresh", [])->assertOk();
+        DB::table('service_locations')->where('id', $location)->update(['area_scope_id' => null]);
+        $this->getJson("$base/payments/tripay")->assertOk()->assertJsonCount(0, 'data.data');
+        $this->postJson("$base/payments/tripay/$id/refresh", [])->assertNotFound();
+        $this->postJson("$base/payments/tripay", $input)->assertNotFound();
+        $this->signIn($owner);
+        $this->getJson("$base/payments/tripay")->assertOk()->assertJsonCount(1, 'data.data');
+    }
+
+    private function portalBindingFixture(int $org, string $invoice, User $user): string
+    {
+        $sub = DB::table('invoices')->where('id', $invoice)->value('subscription_id');
+        $customer = DB::table('subscriptions')->where('id', $sub)->value('customer_id');
+
+        return $this->postJson("/api/v1/organizations/$org/customers/$customer/portal-bindings", [
+            'request_id' => (string) Str::uuid(), 'user_id' => $user->id, 'expected_customer_version' => 1,
+            'verification_reference' => 'synthetic-portal-payment', 'identity_and_ownership_verified' => true,
+        ])->assertCreated()->json('data.id');
+    }
+
     private function signedCallback(string $id, bool $valid = true, string $status = 'PAID', string $reference = 'QA-VA-001')
     {
         $body = json_encode(['merchant_ref' => $id, 'reference' => $reference, 'status' => $status, 'is_closed_payment' => 1], JSON_THROW_ON_ERROR);

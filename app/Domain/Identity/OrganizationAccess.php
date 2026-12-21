@@ -7,8 +7,7 @@ use Illuminate\Support\Facades\DB;
 
 final class OrganizationAccess
 {
-    // Owner-only mutations are deliberately not grantable until delegated administration is designed.
-    public const PERMISSIONS = ['organization.read', 'roles.read', 'members.read', 'audit.read', 'customers.read', 'customers.manage', 'catalog.read', 'catalog.manage', 'subscriptions.read', 'subscriptions.manage', 'orders.read', 'orders.manage', 'orders.approve', 'billing.read', 'billing.issue', 'payments.read', 'payments.verify', 'network.read', 'telemetry.read', 'network.manage', 'billing.configure', 'payments.refund', 'network.review', 'network.provision', 'network.credentials', 'network.activate', 'billing.holds', 'billing.discounts', 'billing.adjust', 'migration.import'];
+    public const PERMISSIONS = ['organization.read', 'roles.read', 'roles.manage', 'roles.create', 'roles.edit', 'roles.delete', 'members.read', 'members.manage', 'members.create', 'members.edit', 'members.delete', 'scopes.manage', 'audit.read', 'customers.read', 'customers.manage', 'customers.create', 'customers.edit', 'customers.bind', 'catalog.read', 'catalog.manage', 'catalog.create', 'catalog.edit', 'subscriptions.read', 'subscriptions.manage', 'subscriptions.create', 'subscriptions.assign', 'subscriptions.terminate', 'orders.read', 'orders.manage', 'orders.create', 'orders.edit', 'orders.approve', 'orders.cancel_approved', 'billing.read', 'billing.issue', 'payments.read', 'payments.verify', 'network.read', 'telemetry.read', 'network.manage', 'network.create', 'network.edit', 'network.delete', 'billing.configure', 'payments.refund', 'network.review', 'network.provision', 'network.credentials', 'network.activate', 'billing.holds', 'billing.discounts', 'billing.adjust', 'migration.import'];
 
     public static function membership(User $user, int $organizationId): object
     {
@@ -65,8 +64,32 @@ final class OrganizationAccess
     public static function requirePermission(User $user, int $organizationId, string $permission): object
     {
         $membership = self::membership($user, $organizationId);
-        abort_unless(in_array($permission, self::permissions($membership), true), 403);
+        $permissions = self::permissions($membership);
+        $method = request()->route()?->getActionMethod();
+        $action = match ($method) {
+            'store', 'create', 'createRole', 'addMember', 'storeLocation' => 'create',
+            'update', 'updateRole', 'updateMember', 'updateLocation', 'publish', 'cancel' => 'edit',
+            'deleteRole', 'removeMember', 'destroy' => 'delete', default => null,
+        };
+        $granular = $action !== null && str_ends_with($permission, '.manage')
+            ? substr($permission, 0, -strlen('manage')).$action : $permission;
+        abort_unless(in_array($permission, $permissions, true) || in_array($granular, $permissions, true), 403);
+        MembershipScope::guardRoute($membership);
 
         return $membership;
+    }
+
+    public static function grantable(object $membership): array
+    {
+        $permissions = self::permissions($membership);
+        foreach ($permissions as $permission) {
+            if (str_ends_with($permission, '.manage')) {
+                foreach (['create', 'edit', 'delete'] as $action) {
+                    $permissions[] = substr($permission, 0, -strlen('manage')).$action;
+                }
+            }
+        }
+
+        return array_values(array_intersect(self::PERMISSIONS, array_unique($permissions)));
     }
 }

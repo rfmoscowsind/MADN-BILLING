@@ -9,6 +9,17 @@ use Illuminate\Support\Facades\DB;
 
 final class IdentitySession
 {
+    /** Recheck a session after bounded external I/O using fresh account state. */
+    public static function current(Request $request): User
+    {
+        $user = User::find($request->user()?->id);
+        abort_unless($user && $request->session()->get('auth_version') === $user->auth_version
+            && ! self::isRevoked($user, $request->session()->getId())
+            && ($user->mfa_secret === null || $request->session()->get('mfa_authenticated') === true), 401);
+
+        return $user;
+    }
+
     public static function establish(Request $request, User $user, bool $mfa = false): void
     {
         Auth::login($user);
@@ -24,6 +35,24 @@ final class IdentitySession
             'auth_version' => $user->auth_version,
             'mfa_authenticated' => $mfa,
         ]);
+    }
+
+    // The caller records this decision, deletes the session and audits in one transaction.
+    public static function revoke(User $user, string $sessionId): int
+    {
+        DB::table('identity_session_revocations')->insertOrIgnore([
+            'session_ref' => hash('sha256', $sessionId),
+            'user_id' => $user->id,
+            'revoked_at' => now(),
+        ]);
+
+        return DB::table('sessions')->where('id', $sessionId)->where('user_id', $user->id)->delete();
+    }
+
+    public static function isRevoked(User $user, string $sessionId): bool
+    {
+        return DB::table('identity_session_revocations')->where('user_id', $user->id)
+            ->where('session_ref', hash('sha256', $sessionId))->exists();
     }
 
     // Must be called while the user row is locked in the same transaction.

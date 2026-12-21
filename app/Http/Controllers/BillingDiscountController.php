@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Domain\Identity\Audit;
+use App\Domain\Identity\MembershipScope;
 use App\Domain\Identity\OrganizationAccess as Access;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
@@ -16,6 +17,7 @@ final class BillingDiscountController
     public function index(Request $request, int $organization, string $subscription): JsonResponse
     {
         $this->authorize($request, $organization);
+        MembershipScope::requireResource($request->user(), $organization, 'subscription', $subscription);
         $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:100000']]);
         $this->subscription($organization, $subscription);
 
@@ -39,6 +41,7 @@ final class BillingDiscountController
         $limit = isset($input['cycle_limit']) ? (int) $input['cycle_limit'] : null;
         [$row, $created] = DB::transaction(function () use ($request, $organization, $subscription, $input, $key, $value, $limit): array {
             DB::table('organizations')->where('id', $organization)->lockForUpdate()->first();
+            MembershipScope::requireResource($request->user(), $organization, 'subscription', $subscription);
             $sub = $this->subscription($organization, $subscription);
             $old = DB::table('billing_discounts')->where('organization_id', $organization)->where('request_id', $key)->first();
             if ($old) {
@@ -47,7 +50,7 @@ final class BillingDiscountController
 
                 return [$old, false];
             }
-            abort_if($sub->status === 'cancelled' || $this->query($organization, $subscription)->whereNull('closed_at')->exists(), 409);
+            abort_if(in_array($sub->status, ['cancelled', 'terminating', 'terminated'], true) || $this->query($organization, $subscription)->whereNull('closed_at')->exists(), 409);
             abort_if($input['starts_on'] < now('Asia/Jakarta')->toDateString(), 422);
             $id = (string) Str::uuid();
             DB::table('billing_discounts')->insert([
@@ -69,6 +72,7 @@ final class BillingDiscountController
         $input = $request->validate(['reason' => ['required', 'string', 'max:500']]);
         $row = DB::transaction(function () use ($request, $organization, $subscription, $discount, $input): object {
             DB::table('organizations')->where('id', $organization)->lockForUpdate()->first();
+            MembershipScope::requireResource($request->user(), $organization, 'subscription', $subscription);
             $this->subscription($organization, $subscription);
             $query = $this->query($organization, $subscription)->where('id', $discount);
             $row = $query->lockForUpdate()->first();
@@ -81,7 +85,8 @@ final class BillingDiscountController
             $query->update(['closed_at' => now(), 'closed_by' => $request->user()->id, 'close_reason' => $input['reason']]);
             Audit::record('billing.discount_closed', $request->user()->id, $organization, $discount);
 
-            return $query->first();
+            // PostgreSQL updates can replace the builder's select list with ctid.
+            return $this->query($organization, $subscription)->where('id', $discount)->first();
         });
 
         return response()->json(['data' => $row]);

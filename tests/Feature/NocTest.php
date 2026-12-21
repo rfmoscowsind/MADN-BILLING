@@ -218,6 +218,18 @@ final class NocTest extends TestCase
             $this->assertSame('9007199254740993', $valid[0]['download_bytes']);
             $this->assertSame('1024', $valid[0]['upload_bytes']);
             $this->getJson($f['service'].'/traffic?'.$this->window(['source' => 'routeros']))->assertOk()->assertJsonCount(0, 'data.buckets');
+            $bucket = $sample->startOfMinute();
+            $insert('INSERT INTO telemetry.traffic_rollups
+                (organization_id,nas_id,source,subscriber_key,resolution_seconds,bucket_utc,samples,valid_intervals,repeated,first,gap,reset,unknown,first_counter_at,last_counter_at,download_bytes,upload_bytes)
+                VALUES (?,?,\'radius\',?,60,?,1,1,0,0,0,0,0,?,?,?,?)', [
+                $f['org'], $f['nas'], $subscriber, $bucket->toISOString(), $bucket->toISOString(),
+                $bucket->addSeconds(30)->toISOString(), '9007199254740993', '1024',
+            ]);
+            $rollupWindow = $this->window(['from' => $bucket->subMinute()->toISOString(),
+                'until' => $bucket->addMinutes(2)->toISOString(), 'resolution_seconds' => 60]);
+            $this->getJson($f['service'].'/traffic/rollups?'.$rollupWindow)->assertOk()->assertJsonCount(1, 'data.buckets')
+                ->assertJsonPath('data.interval_seconds', 60)->assertJsonPath('data.buckets.0.valid_intervals', 1)
+                ->assertJsonPath('data.buckets.0.download_bytes', '9007199254740993')->assertJsonPath('data.buckets.0.upload_bytes', '1024');
             $query = $this->window().'&limit=1';
             $first = $this->getJson($f['service'].'/history?'.$query)->assertOk()->assertJsonCount(1, 'data.items')
                 ->assertJsonPath('data.items.0.download_bytes', '9007199254740993')->json('data');
@@ -227,7 +239,7 @@ final class NocTest extends TestCase
             DB::table('observed_network_bindings')->where('id', $f['binding'])->update(['released_at' => now()]);
             $this->getJson($f['service'].'/history?'.$query)->assertNotFound();
         } finally {
-            foreach (['session_samples', 'polls', 'closed_session_evidence'] as $table) {
+            foreach (['traffic_rollups', 'session_samples', 'polls', 'closed_session_evidence'] as $table) {
                 $pdo->prepare('DELETE FROM telemetry.'.$table.' WHERE organization_id=?')->execute([$f['org']]);
             }
         }

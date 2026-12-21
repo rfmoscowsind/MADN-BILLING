@@ -85,6 +85,20 @@ See [CATALOG-SUBSCRIPTIONS.md](CATALOG-SUBSCRIPTIONS.md) and OpenAPI for impleme
 ## M1.1c installation order
 See [INSTALLATION-ORDERS.md](INSTALLATION-ORDERS.md) and OpenAPI. Approval only evaluates payment requirement; no provisioning or payment bypass endpoint.
 
+## Per-service automatic isolation exception
+
+`GET` and `PUT /organizations/{organization}/subscriptions/{subscription}/isolation-exception` read or configure an explicit exception to new automatic financial holds. Reads require `billing.read` and `subscriptions.read`; writes additionally require `billing.configure`, CSRF, a reason and the current version. An optional expiry date is inclusive in Asia/Jakarta. The decision preserves debt, existing holds and actual network state. See [billing and payments](BILLING-PAYMENTS.md) and OpenAPI for the complete request, response and expiry behavior.
+
+## Finance filters and CSV exports
+
+`GET /organizations/{organization}/invoices` accepts `status`, `due_from` and `due_to`. `GET /organizations/{organization}/payments` accepts `method`, `verified_from` and `verified_to`; verification dates include the whole selected Asia/Jakarta calendar day. Bounds can be supplied independently, and reversed ranges or invalid filters return `422`. Existing tenant permissions and 50-row pagination remain in effect, with filters retained in pagination links. The finance summary remains an all-time summary.
+
+The corresponding `/invoices/export` and `/payments/export` routes return UTF-8 CSV attachments under the same permissions and filters. They reject a `page` parameter and more than 10,000 matching rows with `422`; they never silently truncate an export. IDR values remain integer amounts and textual formula prefixes are neutralized for spreadsheet use. See [billing and payments](BILLING-PAYMENTS.md) for fixed columns and download behavior.
+
+## Initial billing anchor source
+
+Organization billing policy accepts optional `anchor_mode: configured | activation_day`. Existing policy updates preserve the mode when omitted; new policies default to configured. An explicit customer anchor override takes precedence. The activation mode resolves the day of the first verified activation in Asia/Jakarta and stores that integer day once, preserving month-end clamping and ordinary reconnect behavior. Existing accounts are unchanged. Subscription previews return the configured mode, resolved day and source without enrolling or billing a service. See [activation anchor](ACTIVATION-ANCHOR.md) for provenance, compatibility and rollback gates.
+
 ## M3.1 authorized NOC application
 
 See [NOC-APPLICATION.md](NOC-APPLICATION.md) and OpenAPI for the organization-scoped NAS observation, confirmed-binding usage and RADIUS history routes. They require explicit telemetry/network permissions and enforce the binding ownership interval. Generic unscoped telemetry and customer self-service routes above remain proposals. Source availability and production validation are separate from API implementation.
@@ -104,5 +118,9 @@ See [documented network topology](M3-GIS.md) and OpenAPI for the organization-sc
 ### Manual field evidence and incident indications
 
 `POST /network/topologies/{topology}/observations` records an immutable manual status or OPM measurement against the current revision. `GET` on that path reads current-revision evidence with an encrypted cursor bound to the organization, topology, revision, frozen time and private insertion high-water mark. `GET /network/topologies/{topology}/correlation` returns bounded incident indications with evidence IDs, normal counterevidence and explicit reported/normal/unobserved service groups. All three require `network.read`, `subscriptions.read` and `telemetry.read`; recording also requires `network.manage` and CSRF protection.
+
+### Collected session evidence on topology
+
+`GET /network/topologies/{topology}/telemetry-correlation?source=radius|routeros` connects current saved service assignments to the existing NOC bridge in one bounded batch. It reports attributable session samples, source-reported RADIUS Stops and unknown conditions separately, then groups coincident Stops across distinct topology branches as indications. It does not infer optical faults or write manual reports. `GET /noc/nas/{nas}/bindings/{binding}/topology` resolves the current saved mapping for a confirmed binding, or returns `data: null`. Both require `network.read`, `subscriptions.read` and `telemetry.read`, and revalidate scoped identity. See [M3-TELEMETRY-CORRELATION.md](M3-TELEMETRY-CORRELATION.md) and OpenAPI for time, identity, failure and response contracts.
 
 Status reports are visibly manual. OPM values require an explicit point/port, direction, wavelength and dBm. Latest status is selected before freshness and identity checks; unknown or changed-identity status cannot expose an older fault as current. Current indications use a 900-second freshness window, with at least two distinct child branches in a 300-second window for shared-path evidence. Terminal ownership changes suppress values and notes; private mapping/binding fingerprints are never returned. These endpoints do not poll devices or automatically create tickets. See [M3-OBSERVATIONS-CONTRACT.md](M3-OBSERVATIONS-CONTRACT.md) and OpenAPI for payloads, replay rules and error responses.

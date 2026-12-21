@@ -2,11 +2,13 @@
 import { computed, onMounted, ref } from 'vue';
 import { request } from './api';
 import { rupiah, timingLabel, orderLabels, type InstallationOrder, type Subscription, type Terms } from './catalog';
+import InstallationCancellationPanel from './InstallationCancellationPanel.vue';
 const props = defineProps<{ organization: { id: number; permissions: string[] }; subscriptionId: string; subscription?: Subscription; disabled: boolean }>();
 const emit = defineEmits<{ changed: [] }>();
 const base = '/organizations/' + props.organization.id;
 const path = base + '/subscriptions/' + props.subscriptionId + '/installation-order';
-const manage = computed(() => props.organization.permissions.includes('orders.manage'));
+const manage = computed(() => ['orders.manage', 'orders.edit'].some(p => props.organization.permissions.includes(p)));
+const create = computed(() => ['orders.manage', 'orders.create'].some(p => props.organization.permissions.includes(p)));
 const approve = computed(() => props.organization.permissions.includes('orders.approve'));
 const order = ref<InstallationOrder | null>(null);
 const loaded = ref(false);
@@ -29,7 +31,7 @@ async function load() {
     catch (e) { fail(e); } finally { loading.value = false; }
 }
 async function submit() {
-    if (busy.value || !manage.value || !props.subscription) return;
+    if (busy.value || !create.value || !props.subscription) return;
     loading.value = true; error.value = '';
     try {
         const result = await request<InstallationOrder>(path, 'POST', { installation_fee_idr: fee.value, installation_timing: timing.value, override_reason: override.value ? reason.value.trim() : null });
@@ -90,7 +92,7 @@ onMounted(() => void load());
         </template>
         <template v-else-if="loaded">
             <p>Belum ada order untuk layanan ini.</p>
-            <form v-if="manage && subscription?.status === 'pending_installation'" class="identity-form admin-editor" @submit.prevent="submit">
+            <form v-if="create && subscription?.status === 'pending_installation'" class="identity-form admin-editor" @submit.prevent="submit">
                 <p>Default mengikuti revisi paket {{ subscription.product_revision }}: {{ rupiah(subscription.installation_fee_idr) }} · {{ timingLabel(subscription.installation_timing) }}.</p>
                 <label>Biaya pemasangan (Rp)<input v-model.number="fee" type="number" min="0" max="1000000000000" step="1" required :disabled="busy"></label>
                 <label>Waktu pembayaran<select v-model="timing" :disabled="busy"><option value="free">Gratis</option><option value="before_install">Sebelum pemasangan</option><option value="after_install">Sesudah pemasangan</option></select></label>
@@ -99,5 +101,6 @@ onMounted(() => void load());
                 <button type="submit" :disabled="busy">Buat order pemasangan</button>
             </form>
         </template>
+        <InstallationCancellationPanel v-if="order && order.approved_at && (order.subscription_status === 'pending_installation' || order.status === 'cancelled')" :key="order.id" :organization="organization" :order="order" :disabled="busy" @changed="load(); emit('changed')" />
     </section>
 </template>

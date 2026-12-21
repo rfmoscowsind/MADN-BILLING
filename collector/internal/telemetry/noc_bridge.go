@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -11,22 +12,26 @@ import (
 )
 
 const MaxNOCRequestBytes = 8 << 10
+const MaxNOCTopologyRequestBytes = 128 << 10
 const MaxNOCResponseBytes = 256 << 10
 
 // NOCBridgeRequest is a private process protocol, not a public authorization
 // API. Laravel must resolve the current membership, NAS and verified service
 // binding before constructing it. Raw identities travel over stdin only.
 type NOCBridgeRequest struct {
-	Operation      string            `json:"operation"`
-	OrganizationID int64             `json:"organization_id"`
-	NASID          string            `json:"nas_id"`
-	Source         string            `json:"source"`
-	Username       string            `json:"username,omitempty"`
-	OwnershipStart *time.Time        `json:"ownership_start,omitempty"`
-	From           *time.Time        `json:"from,omitempty"`
-	Until          *time.Time        `json:"until,omitempty"`
-	Limit          int               `json:"limit,omitempty"`
-	Cursor         *NOCHistoryCursor `json:"cursor,omitempty"`
+	ResolutionSeconds int                         `json:"resolution_seconds,omitempty"`
+	Operation         string                      `json:"operation"`
+	OrganizationID    int64                       `json:"organization_id"`
+	NASID             string                      `json:"nas_id,omitempty"`
+	Source            string                      `json:"source"`
+	Username          string                      `json:"username,omitempty"`
+	OwnershipStart    *time.Time                  `json:"ownership_start,omitempty"`
+	From              *time.Time                  `json:"from,omitempty"`
+	Until             *time.Time                  `json:"until,omitempty"`
+	Limit             int                         `json:"limit,omitempty"`
+	Cursor            *NOCHistoryCursor           `json:"cursor,omitempty"`
+	AsOf              *time.Time                  `json:"as_of,omitempty"`
+	Bindings          []NOCTopologyBindingRequest `json:"bindings,omitempty"`
 }
 
 func (r NOCBridgeRequest) scope() NOCScope {
@@ -38,8 +43,38 @@ func (r NOCBridgeRequest) scope() NOCScope {
 // so ownership boundaries cannot silently round backwards.
 func DecodeNOCBridgeRequest(in io.Reader) (NOCBridgeRequest, error) {
 	var r NOCBridgeRequest
-	if Decode(in, MaxNOCRequestBytes, &r) != nil || r.scope().validate() != nil {
+	raw, err := io.ReadAll(io.LimitReader(in, MaxNOCTopologyRequestBytes+1))
+	if err != nil || len(raw) > MaxNOCTopologyRequestBytes || Decode(bytes.NewReader(raw), MaxNOCTopologyRequestBytes, &r) != nil {
 		return NOCBridgeRequest{}, ErrNOCScope
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return NOCBridgeRequest{}, ErrNOCScope
+	}
+	if r.Operation == "topology" {
+		if len(fields) != 5 || r.validateTopology() != nil {
+			return NOCBridgeRequest{}, ErrNOCScope
+		}
+		for _, key := range []string{"operation", "organization_id", "source", "as_of", "bindings"} {
+			if _, ok := fields[key]; !ok {
+				return NOCBridgeRequest{}, ErrNOCScope
+			}
+		}
+		return r, nil
+	}
+	if len(raw) > MaxNOCRequestBytes || r.scope().validate() != nil {
+		return NOCBridgeRequest{}, ErrNOCScope
+	}
+	if _, ok := fields["as_of"]; ok {
+		return NOCBridgeRequest{}, ErrNOCScope
+	}
+	if _, ok := fields["bindings"]; ok {
+		return NOCBridgeRequest{}, ErrNOCScope
+	}
+	if r.Operation != "rollups" {
+		if _, ok := fields["resolution_seconds"]; ok {
+			return NOCBridgeRequest{}, ErrNOCScope
+		}
 	}
 	if r.Operation == "health" {
 		if r.Username != "" || r.OwnershipStart != nil || r.From != nil ||
@@ -48,7 +83,7 @@ func DecodeNOCBridgeRequest(in io.Reader) (NOCBridgeRequest, error) {
 		}
 		return r, nil
 	}
-	if (r.Operation != "traffic" && r.Operation != "history") ||
+	if (r.Operation != "traffic" && r.Operation != "history" && r.Operation != "rollups") ||
 		!validIdentity(r.Username) || r.OwnershipStart == nil || r.From == nil || r.Until == nil {
 		return NOCBridgeRequest{}, ErrNOCScope
 	}
@@ -57,6 +92,12 @@ func DecodeNOCBridgeRequest(in io.Reader) (NOCBridgeRequest, error) {
 		return NOCBridgeRequest{}, ErrNOCScope
 	}
 	maximum := 24 * time.Hour
+	if r.Operation == "rollups" {
+		if !rollupResolution(r.ResolutionSeconds) {
+			return NOCBridgeRequest{}, ErrNOCScope
+		}
+		maximum = time.Duration(r.ResolutionSeconds) * 500 * time.Second
+	}
 	if r.Operation == "history" {
 		maximum = 7 * 24 * time.Hour
 		if r.Source != "radius" || r.Limit < 1 || r.Limit > 100 {
@@ -133,12 +174,24 @@ func RunNOCBridge(ctx context.Context, in io.Reader, out io.Writer, dsn, encoded
 		return err
 	}
 	var subscriber string
+	var targets []NOCTopologyTarget
 	if r.Operation != "health" {
 		key, e := base64.StdEncoding.DecodeString(encodedKey)
 		if e != nil || len(key) != 32 {
 			return errors.New("NOC identity configuration unavailable")
 		}
-		subscriber = opaque(key, Stream{OrganizationID: r.OrganizationID, NASID: r.NASID, Source: r.Source}, "subscriber", r.Username)
+		if r.Operation == "topology" {
+			targets = make([]NOCTopologyTarget, 0, len(r.Bindings))
+			for _, binding := range r.Bindings {
+				stream := Stream{OrganizationID: r.OrganizationID, NASID: binding.NASID, Source: r.Source}
+				targets = append(targets, NOCTopologyTarget{
+					Ref: binding.Ref, NASID: binding.NASID, SubscriberKey: opaque(key, stream, "subscriber", binding.Username),
+					OwnershipStart: binding.OwnershipStart, EvidenceStart: binding.EvidenceStart,
+				})
+			}
+		} else {
+			subscriber = opaque(key, Stream{OrganizationID: r.OrganizationID, NASID: r.NASID, Source: r.Source}, "subscriber", r.Username)
+		}
 	}
 	query, err := OpenNOC(ctx, dsn)
 	if err != nil {
@@ -153,11 +206,17 @@ func RunNOCBridge(ctx context.Context, in io.Reader, out io.Writer, dsn, encoded
 		var buckets []NOCTrafficBucket
 		buckets, err = query.Traffic(ctx, r.scope(), subscriber, *r.From, *r.Until)
 		data = nocTrafficResponse{Buckets: buckets, IntervalSeconds: 300}
+	case "rollups":
+		var buckets []NOCTrafficBucket
+		buckets, err = query.TrafficRollups(ctx, r.scope(), subscriber, *r.OwnershipStart, *r.From, *r.Until, r.ResolutionSeconds)
+		data = nocTrafficResponse{Buckets: buckets, IntervalSeconds: r.ResolutionSeconds}
 	case "history":
 		var page NOCHistoryPage
 		page, err = query.ClosedSessionsOwned(ctx, r.scope(), subscriber,
 			*r.OwnershipStart, *r.From, *r.Until, r.Limit, r.Cursor)
 		data = historyResponse(page)
+	case "topology":
+		data, err = query.Topology(ctx, r.OrganizationID, r.Source, *r.AsOf, targets)
 	}
 	if err != nil || ctx.Err() != nil {
 		return errors.New("NOC query unavailable")

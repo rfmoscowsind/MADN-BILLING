@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Domain\Billing\PaymentCorrections;
 use App\Domain\Identity\Audit;
 use App\Domain\Identity\OrganizationAccess as Access;
 use Carbon\CarbonImmutable;
@@ -21,17 +22,22 @@ final class PaymentExceptionController
             ->where('organization_id', $organization)
             ->selectRaw('organization_id, payment_id, SUM(amount_idr) AS refunded_idr, COUNT(*) AS refund_count, MAX(returned_on) AS last_returned_on')
             ->groupBy('organization_id', 'payment_id');
+        $corrections = DB::table('payment_corrections')->where('organization_id', $organization)
+            ->selectRaw('organization_id, payment_id, SUM(unallocated_idr) AS correction_returned_idr')->groupBy('organization_id', 'payment_id');
 
         return response()->json(['data' => DB::table('payments as p')
             ->leftJoinSub($refunds, 'r', function ($join): void {
                 $join->on('r.organization_id', '=', 'p.organization_id')->on('r.payment_id', '=', 'p.id');
             })->leftJoin('tripay_reversals as v', function ($join): void {
                 $join->on('v.organization_id', '=', 'p.organization_id')->on('v.payment_id', '=', 'p.id');
+            })->leftJoinSub($corrections, 'c', function ($join): void {
+                $join->on('c.organization_id', '=', 'p.organization_id')->on('c.payment_id', '=', 'p.id');
             })->where('p.organization_id', $organization)->where('p.unallocated_idr', '>', 0)
             ->orderByDesc('p.verified_at')->orderBy('p.id')
             ->select('p.*')
             ->selectRaw('CAST(COALESCE(r.refunded_idr, 0) AS BIGINT) AS refunded_idr')
-            ->selectRaw('CAST(p.unallocated_idr - COALESCE(r.refunded_idr, 0) - COALESCE(v.unallocated_idr, 0) AS BIGINT) AS remaining_idr')
+            ->selectRaw('CAST(p.unallocated_idr - COALESCE(r.refunded_idr, 0) - COALESCE(v.unallocated_idr, 0) - COALESCE(c.correction_returned_idr, 0) AS BIGINT) AS remaining_idr')
+            ->selectRaw('CAST(COALESCE(c.correction_returned_idr, 0) AS BIGINT) AS correction_returned_idr')
             ->selectRaw('CAST(COALESCE(r.refund_count, 0) AS BIGINT) AS refund_count')
             ->selectRaw('COALESCE(v.unallocated_idr, 0) AS reversed_idr')
             ->addSelect('r.last_returned_on')
@@ -42,6 +48,7 @@ final class PaymentExceptionController
                 'remaining_idr' => (int) $row->remaining_idr,
                 'refund_count' => (int) $row->refund_count,
                 'reversed_idr' => (int) $row->reversed_idr,
+                'correction_returned_idr' => (int) $row->correction_returned_idr,
             ])]);
     }
 
@@ -135,9 +142,9 @@ final class PaymentExceptionController
 
                 return [$existing, false];
             }
-            abort_if(DB::table('invoice_adjustments')->where('organization_id', $organization)->where('reference', $reference)->exists(), 409);
-            $refunded = (int) (clone $refunds)->where('payment_id', $receipt->id)->sum('amount_idr');
-            abort_if($refunded + $amount > (int) $receipt->unallocated_idr, 409);
+            abort_if(PaymentCorrections::referenceUsed($organization, $reference), 409);
+            $balances = PaymentCorrections::balances($receipt);
+            abort_if($amount > $balances['unallocated_remaining_idr'] || $amount > $balances['principal_remaining_idr'], 409);
             $id = (string) Str::uuid();
             DB::table('payment_refunds')->insert([
                 'id' => $id, 'organization_id' => $organization, 'payment_id' => $receipt->id,

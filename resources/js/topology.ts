@@ -69,6 +69,46 @@ export type TopologyCorrelation = {
     counts: { mapped_services: number; reported_services: number; normal_services: number; unobserved_services: number; fresh_statuses: number; stale_statuses: number; inapplicable_statuses: number };
 };
 
+export type TelemetrySource = 'radius' | 'routeros';
+export type TelemetrySignal = 'session_observed' | 'session_end_reported' | 'unknown';
+export type TelemetryReason = 'session_observed' | 'session_end_reported' | 'inactive_service' | 'unbound_service'
+    | 'missing_poll' | 'stale_poll' | 'incomplete_poll' | 'error_poll' | 'invalid_poll'
+    | 'missing_session_evidence' | 'stale_session_evidence' | 'invalid_session_evidence'
+    | 'pre_identity_evidence' | 'conflicting_session_evidence' | 'evidence_limit_exceeded';
+export type TopologyTelemetryService = {
+    component_id: string; subscription_id: string; binding_id: string | null; nas_id: string | null;
+    signal: TelemetrySignal; quality: 'observed' | 'reported' | 'unknown' | 'conflict';
+    reason: TelemetryReason; freshness: 'fresh' | 'stale' | 'missing' | 'invalid';
+    applicability: 'current' | 'unbound' | 'inactive'; observed_at: string | null; received_at: string | null;
+    evidence_id: string | null; terminate_cause: string | null;
+};
+export type TopologyTelemetryPoll = {
+    nas_id: string; state: 'missing' | 'complete' | 'partial' | 'error';
+    reason: '' | 'timeout' | 'unavailable' | 'invalid' | 'incomplete';
+    freshness: 'missing' | 'fresh' | 'stale'; observation_status: 'observed' | 'unknown';
+    observed_at: string | null; received_at: string | null; reported_rows: number | null;
+};
+export type TopologyTelemetryIndication = {
+    id: string; kind: 'shared_session_end_indication' | 'terminal_session_end';
+    component_id: string; enclosure_id: string; evidence_ids: string[];
+    first_observed_at: string; last_observed_at: string;
+    mapped_service_ids: string[]; reported_service_ids: string[]; observed_service_ids: string[]; unknown_service_ids: string[];
+    conclusion: 'indication';
+};
+export type TopologyTelemetryCorrelation = {
+    topology_id: string; version: number; as_of: string; source: TelemetrySource;
+    freshness_seconds: number; coincidence_seconds: number;
+    services: TopologyTelemetryService[]; polls: TopologyTelemetryPoll[]; candidates: TopologyTelemetryIndication[];
+    candidate_count: number; candidates_truncated: boolean;
+    counts: { mapped_services: number; active_services: number; queried_services: number; session_observed_services: number; session_end_reported_services: number; unknown_services: number };
+};
+export type NocTopologyMapping = {
+    topology_id: string; version: number; topology_name: string; component_id: string; enclosure_id: string;
+};
+export type TopologyOpenRequest = NocTopologyMapping & {
+    organization_id: number; nas_id: string; binding_id: string; subscription_id: string; source: TelemetrySource;
+};
+
 export const enclosureLabels: Record<EnclosureKind, string> = { olt: 'OLT', odc: 'ODC', odp: 'ODP', customer: 'Lokasi pelanggan', joint: 'Sambungan / joint' };
 export const nodeLabels: Record<TopologyNode['kind'], string> = { root: 'PON', splitter: 'Splitter', terminal: 'Terminal' };
 

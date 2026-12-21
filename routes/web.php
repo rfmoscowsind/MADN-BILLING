@@ -1,29 +1,42 @@
 <?php
 
+use App\Http\Controllers\AccessScopeController;
+use App\Http\Controllers\AccountRecoveryController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BillingController;
 use App\Http\Controllers\BillingDiscountController;
 use App\Http\Controllers\BillingPolicyController;
 use App\Http\Controllers\CatalogController;
+use App\Http\Controllers\CompensationController;
 use App\Http\Controllers\CpeController;
 use App\Http\Controllers\CustomerController;
+use App\Http\Controllers\CustomerLifecycleController;
+use App\Http\Controllers\FinanceReportController;
 use App\Http\Controllers\IdentitySecurityController;
 use App\Http\Controllers\InstallationOrderController;
 use App\Http\Controllers\InvoiceAdjustmentController;
 use App\Http\Controllers\LegacyImportController;
+use App\Http\Controllers\NasInventoryController;
 use App\Http\Controllers\NetworkPlanController;
+use App\Http\Controllers\NetworkProfileController;
 use App\Http\Controllers\NocController;
 use App\Http\Controllers\ObservedBindingController;
 use App\Http\Controllers\OpticalController;
 use App\Http\Controllers\OrganizationController;
+use App\Http\Controllers\PaymentCorrectionController;
 use App\Http\Controllers\PaymentExceptionController;
+use App\Http\Controllers\PlanChangeController;
+use App\Http\Controllers\PortalBindingController;
+use App\Http\Controllers\PortalController;
 use App\Http\Controllers\ProviderReversalController;
 use App\Http\Controllers\ProvisioningController;
 use App\Http\Controllers\ProvisioningPreviewController;
 use App\Http\Controllers\ServiceHoldController;
 use App\Http\Controllers\SubscriptionController;
+use App\Http\Controllers\TelemetryRetentionController;
 use App\Http\Controllers\TopologyController;
 use App\Http\Controllers\TopologyObservationController;
+use App\Http\Controllers\TopologyTelemetryController;
 use App\Http\Controllers\TriPayController;
 use App\Http\Middleware\IdentitySessionValid;
 use App\Http\Middleware\NoStore;
@@ -37,9 +50,21 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
 
     Route::post('/auth/mfa/verify', [AuthController::class, 'challenge'])->middleware('throttle:auth-factor');
     Route::post('/auth/reset-password', [IdentitySecurityController::class, 'resetPassword'])->middleware('throttle:auth-factor');
+    Route::post('/auth/recover-account', [AccountRecoveryController::class, 'complete'])->middleware('throttle:auth-factor');
 
     Route::middleware(['auth', IdentitySessionValid::class, 'throttle:120,1'])->group(function (): void {
         Route::get('/me', [AuthController::class, 'me']);
+        Route::post('/identity-recovery/assist', [AccountRecoveryController::class, 'issue'])->middleware('throttle:auth-factor');
+        Route::get('/me/portal', [PortalController::class, 'index']);
+        Route::prefix('me/portal/{binding}')->whereUuid('binding')->group(function (): void {
+            Route::get('/services', [PortalController::class, 'services']);
+            Route::get('/invoices', [PortalController::class, 'invoices']);
+            Route::get('/payments', [PortalController::class, 'payments']);
+            Route::get('/services/{subscription}/usage', [PortalController::class, 'usage'])->whereUuid('subscription')->middleware('throttle:60,1,portal-usage-');
+            Route::get('/checkouts', [TriPayController::class, 'portalIndex']);
+            Route::post('/checkouts', [TriPayController::class, 'portalStore'])->middleware('throttle:10,1,portal-checkout-');
+            Route::post('/checkouts/{checkout}/refresh', [TriPayController::class, 'portalRefresh'])->whereUuid('checkout')->middleware('throttle:20,1,portal-checkout-refresh-');
+        });
         Route::post('/auth/logout', [AuthController::class, 'logout']);
         Route::get('/me/sessions', [AuthController::class, 'sessions']);
         Route::delete('/me/sessions/{session}', [AuthController::class, 'revokeSession']);
@@ -54,6 +79,38 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
 
         Route::prefix('organizations/{organization}')->whereNumber('organization')->group(function (): void {
             Route::get('/', [OrganizationController::class, 'show']);
+            Route::get('/access-scopes', [AccessScopeController::class, 'index']);
+            Route::post('/access-scopes', [AccessScopeController::class, 'store']);
+            Route::put('/subscriptions/{subscription}/assignment', [AccessScopeController::class, 'assign'])->whereUuid('subscription');
+            Route::get('/subscriptions/{subscription}/assignment-options', [AccessScopeController::class, 'assignees'])->whereUuid('subscription');
+            Route::get('/customers/{customer}/portal-bindings', [PortalBindingController::class, 'index'])->whereUuid('customer');
+            Route::post('/customers/{customer}/portal-bindings', [PortalBindingController::class, 'store'])->whereUuid('customer');
+            Route::post('/customers/{customer}/portal-bindings/{binding}/release', [PortalBindingController::class, 'release'])->whereUuid('customer')->whereUuid('binding');
+            Route::get('/subscriptions/{subscription}/plan-changes', [PlanChangeController::class, 'index'])->whereUuid('subscription');
+            Route::get('/subscriptions/{subscription}/plan-change-options', [PlanChangeController::class, 'options'])->whereUuid('subscription');
+            Route::post('/subscriptions/{subscription}/plan-changes/preview', [PlanChangeController::class, 'preview'])->whereUuid('subscription');
+            Route::post('/subscriptions/{subscription}/plan-changes/{change}/rollback', [PlanChangeController::class, 'rollback'])->whereUuid('subscription')->whereUuid('change');
+            Route::post('/subscriptions/{subscription}/plan-changes', [PlanChangeController::class, 'store'])->whereUuid('subscription');
+            Route::post('/subscriptions/{subscription}/plan-changes/{change}/cancel', [PlanChangeController::class, 'cancel'])->whereUuid('subscription')->whereUuid('change');
+            Route::get('/billing/compensations', [CompensationController::class, 'index']);
+            Route::post('/billing/compensations/preview', [CompensationController::class, 'preview']);
+            Route::post('/billing/compensations', [CompensationController::class, 'store']);
+            Route::get('/settings/compensation', [CompensationController::class, 'policy']);
+            Route::put('/settings/compensation', [CompensationController::class, 'savePolicy']);
+            Route::get('/telemetry/retention', [TelemetryRetentionController::class, 'show']);
+            Route::put('/telemetry/retention', [TelemetryRetentionController::class, 'update']);
+            Route::get('/finance/report', [FinanceReportController::class, 'report']);
+            Route::get('/finance/cohorts/{cohort}', [FinanceReportController::class, 'cohort'])->whereIn('cohort', ['due_today', 'due_soon', 'grace', 'overdue', 'isolation']);
+            Route::get('/payments/{payment}/corrections', [PaymentCorrectionController::class, 'index'])->whereUuid('payment');
+            Route::post('/payments/{payment}/corrections', [PaymentCorrectionController::class, 'store'])->whereUuid('payment');
+            Route::get('/installation-orders/{order}/cancellation', [CustomerLifecycleController::class, 'cancellation'])->whereUuid('order');
+            Route::post('/installation-orders/{order}/cancel-approved', [CustomerLifecycleController::class, 'cancelApproved'])->whereUuid('order');
+            Route::post('/installation-cancellations/{cancellation}/refunds', [CustomerLifecycleController::class, 'refundCancellation'])->whereUuid('cancellation');
+            Route::post('/installation-cancellations/{cancellation}/release-network', [CustomerLifecycleController::class, 'releaseCancelledNetwork'])->whereUuid('cancellation');
+            Route::get('/subscriptions/{subscription}/termination', [CustomerLifecycleController::class, 'termination'])->whereUuid('subscription');
+            Route::post('/subscriptions/{subscription}/termination', [CustomerLifecycleController::class, 'terminate'])->whereUuid('subscription');
+            Route::post('/subscriptions/{subscription}/termination/complete', [CustomerLifecycleController::class, 'completeTermination'])->whereUuid('subscription');
+            Route::post('/subscriptions/{subscription}/termination/ont-return', [CustomerLifecycleController::class, 'recordOntReturn'])->whereUuid('subscription');
             Route::get('/roles', [OrganizationController::class, 'roles']);
             Route::post('/roles', [OrganizationController::class, 'createRole']);
             Route::patch('/roles/{role}', [OrganizationController::class, 'updateRole'])->whereNumber('role');
@@ -87,6 +144,8 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::put('/settings/billing', [BillingPolicyController::class, 'save']);
             Route::get('/customers/{customer}/billing-policy', [BillingPolicyController::class, 'customer'])->whereUuid('customer');
             Route::put('/customers/{customer}/billing-policy', [BillingPolicyController::class, 'saveCustomer'])->whereUuid('customer');
+            Route::get('/subscriptions/{subscription}/isolation-exception', [BillingPolicyController::class, 'isolationException'])->whereUuid('subscription');
+            Route::put('/subscriptions/{subscription}/isolation-exception', [BillingPolicyController::class, 'saveIsolationException'])->whereUuid('subscription');
             Route::get('/payments/exceptions', [PaymentExceptionController::class, 'index']);
             Route::post('/payments/exceptions', [PaymentExceptionController::class, 'record']);
             Route::post('/payments/{payment}/refund', [PaymentExceptionController::class, 'refund'])->whereUuid('payment');
@@ -104,6 +163,7 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::post('/subscriptions/{subscription}/billing-preview', [BillingController::class, 'previewSubscription'])->whereUuid('subscription');
             Route::get('/subscriptions/{subscription}/postpaid-forecast', [BillingController::class, 'postpaidForecast'])->whereUuid('subscription');
             Route::get('/invoices', [BillingController::class, 'invoices']);
+            Route::get('/invoices/export', [BillingController::class, 'exportInvoices']);
             Route::post('/installation-orders/{order}/invoice', [BillingController::class, 'issueInstallation'])->whereUuid('order');
             Route::get('/payments/tripay', [TriPayController::class, 'index']);
             Route::post('/payments/tripay', [TriPayController::class, 'store']);
@@ -111,17 +171,20 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::get('/payments/tripay/{checkout}/reversal', [ProviderReversalController::class, 'show'])->whereUuid('checkout');
             Route::post('/payments/tripay/{checkout}/reversal', [ProviderReversalController::class, 'resolve'])->whereUuid('checkout');
             Route::get('/payments', [BillingController::class, 'payments']);
+            Route::get('/payments/export', [BillingController::class, 'exportPayments']);
             Route::post('/payments/verify', [BillingController::class, 'verify']);
             Route::get('/finance/summary', [BillingController::class, 'summary']);
-            Route::prefix('noc')->middleware('throttle:60,1')->group(function (): void {
+            Route::prefix('noc')->middleware('throttle:60,1,noc-')->group(function (): void {
                 Route::get('/nas', [NocController::class, 'nas']);
                 Route::get('/nas/{nas}/health', [NocController::class, 'health'])->whereUuid('nas');
                 Route::get('/nas/{nas}/bindings', [NocController::class, 'bindings'])->whereUuid('nas');
                 Route::get('/nas/{nas}/bindings/{binding}/traffic', [NocController::class, 'traffic'])->whereUuid('nas')->whereUuid('binding');
+                Route::get('/nas/{nas}/bindings/{binding}/traffic/rollups', [NocController::class, 'rollups'])->whereUuid('nas')->whereUuid('binding');
                 Route::get('/nas/{nas}/bindings/{binding}/history', [NocController::class, 'history'])->whereUuid('nas')->whereUuid('binding');
+                Route::get('/nas/{nas}/bindings/{binding}/topology', [NocController::class, 'topology'])->whereUuid('nas')->whereUuid('binding');
                 Route::get('/nas/{nas}/bindings/{binding}/cpe', [CpeController::class, 'show'])->whereUuid('nas')->whereUuid('binding');
             });
-            Route::post('/network/optical/calculate', [OpticalController::class, 'calculate'])->middleware('throttle:30,1');
+            Route::post('/network/optical/calculate', [OpticalController::class, 'calculate'])->middleware('throttle:30,1,optical-');
             Route::prefix('network/topologies')->middleware('throttle:30,1,topology-')->group(function (): void {
                 Route::get('/', [TopologyController::class, 'index']);
                 Route::post('/', [TopologyController::class, 'store']);
@@ -133,12 +196,20 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
                 Route::get('/{topology}/observations', [TopologyObservationController::class, 'index'])->whereUuid('topology');
                 Route::post('/{topology}/observations', [TopologyObservationController::class, 'store'])->whereUuid('topology');
                 Route::get('/{topology}/correlation', [TopologyObservationController::class, 'correlation'])->whereUuid('topology');
+                Route::get('/{topology}/telemetry-correlation', [TopologyTelemetryController::class, 'show'])->whereUuid('topology');
             });
             Route::get('/network/pools/{pool}/availability', [NetworkPlanController::class, 'availability'])->whereUuid('pool');
+            Route::get('/network/nas/{nas}/capabilities', [ProvisioningController::class, 'capabilities'])->whereUuid('nas');
+            Route::get('/network/nas/{nas}/inventory', [NasInventoryController::class, 'show'])->whereUuid('nas');
+            Route::post('/network/nas/{nas}/discovery', [NasInventoryController::class, 'discover'])->whereUuid('nas')->middleware('throttle:10,1,nas-discovery-');
+            Route::get('/network/profile-operations', [NetworkProfileController::class, 'index']);
+            Route::post('/network/mappings/{mapping}/profile-preview', [NetworkProfileController::class, 'preview'])->whereUuid('mapping');
+            Route::post('/network/profile-operations/{operation}/confirm', [NetworkProfileController::class, 'confirm'])->whereUuid('operation');
             Route::get('/network/{resource}', [NetworkPlanController::class, 'index'])->whereIn('resource', ['domains', 'nas', 'pools', 'mappings', 'intents', 'outbox', 'exclusions', 'ipv6-pools', 'ipv6-reservations']);
             Route::post('/network/{resource}', [NetworkPlanController::class, 'create'])->whereIn('resource', ['domains', 'nas', 'pools', 'mappings', 'exclusions', 'ipv6-pools', 'ipv6-reservations']);
             Route::post('/subscriptions/{subscription}/network-intent', [NetworkPlanController::class, 'prepare'])->whereUuid('subscription');
             Route::post('/network/intents/{intent}/queue', [ProvisioningController::class, 'queue'])->whereUuid('intent');
+            Route::post('/network/intents/{intent}/ipv6', [ProvisioningController::class, 'enableIpv6'])->whereUuid('intent');
             Route::post('/network/intents/{intent}/credentials', [ProvisioningController::class, 'credentials'])->whereUuid('intent')->middleware('throttle:network-credential');
             Route::post('/network/intents/{intent}/confirm-installation', [ProvisioningController::class, 'confirm'])->whereUuid('intent');
             Route::get('/network/intents/{intent}/manifest', [ProvisioningPreviewController::class, 'show'])->whereUuid('intent');
@@ -150,6 +221,7 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::get('/migration/imports', [LegacyImportController::class, 'index']);
             Route::post('/migration/imports', [LegacyImportController::class, 'stage']);
             Route::post('/migration/imports/billingnew', [LegacyImportController::class, 'stageBillingNew']);
+            Route::post('/migration/imports/billingnew/review', [LegacyImportController::class, 'reviewBillingNew']);
             Route::get('/migration/imports/{batch}', [LegacyImportController::class, 'show'])->whereUuid('batch');
             Route::get('/migration/imports/{batch}/reconciliation', [LegacyImportController::class, 'reconciliation'])->whereUuid('batch');
             Route::post('/migration/imports/{batch}/commit', [LegacyImportController::class, 'commit'])->whereUuid('batch');

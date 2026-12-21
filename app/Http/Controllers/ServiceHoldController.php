@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Domain\Billing\ServiceHolds;
 use App\Domain\Identity\Audit;
+use App\Domain\Identity\MembershipScope;
 use App\Domain\Identity\OrganizationAccess as Access;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -16,6 +17,7 @@ final class ServiceHoldController
     {
         Access::requirePermission($request->user(), $organization, 'billing.read');
         Access::requirePermission($request->user(), $organization, 'subscriptions.read');
+        MembershipScope::requireResource($request->user(), $organization, 'subscription', $subscription);
         $this->subscription($organization, $subscription);
 
         return response()->json(['data' => DB::table('service_holds')->where('organization_id', $organization)->where('subscription_id', $subscription)->orderByDesc('created_at')->paginate(50)]);
@@ -27,6 +29,7 @@ final class ServiceHoldController
         $data = $request->validate(['kind' => ['required', Rule::in(['cuti', 'manual', 'security'])], 'reason' => ['required', 'string', 'max:500']]);
         [$row, $created] = DB::transaction(function () use ($request, $organization, $subscription, $data): array {
             DB::table('organizations')->where('id', $organization)->lockForUpdate()->first();
+            MembershipScope::requireResource($request->user(), $organization, 'subscription', $subscription);
             $sub = $this->subscription($organization, $subscription, true);
             abort_unless($sub->status === 'active', 409);
             $existing = ServiceHolds::open($organization, $subscription)->where('kind', $data['kind'])->first();
@@ -49,6 +52,7 @@ final class ServiceHoldController
         $data = $request->validate(['reason' => ['required', 'string', 'max:500']]);
         $row = DB::transaction(function () use ($request, $organization, $subscription, $hold, $data): object {
             DB::table('organizations')->where('id', $organization)->lockForUpdate()->first();
+            MembershipScope::requireResource($request->user(), $organization, 'subscription', $subscription);
             $sub = $this->subscription($organization, $subscription, true);
             $query = DB::table('service_holds')->where('organization_id', $organization)->where('subscription_id', $subscription)->where('id', $hold);
             $row = $query->lockForUpdate()->first();
@@ -63,7 +67,10 @@ final class ServiceHoldController
             Audit::record('service.hold_released', $request->user()->id, $organization, $hold);
             ServiceHolds::desired($organization, $sub);
 
-            return $query->first();
+            // PostgreSQL updates can replace the builder's select list with ctid.
+            // Read through a fresh tenant-scoped builder for the public response.
+            return DB::table('service_holds')->where('organization_id', $organization)
+                ->where('subscription_id', $subscription)->where('id', $hold)->first();
         });
 
         return response()->json(['data' => $row]);
@@ -75,7 +82,9 @@ final class ServiceHoldController
 
         $request->validate(['page' => ['sometimes', 'integer', 'min:1', 'max:100000']]);
 
-        return response()->json(['data' => DB::table('billing_review_items')->where('organization_id', $organization)->whereNull('resolved_at')->orderByDesc('created_at')->orderBy('id')->paginate(50)]);
+        return response()->json(['data' => DB::table('billing_review_items')->where('organization_id', $organization)
+            ->whereIn('subscription_id', MembershipScope::subscriptionIds($request->user(), $organization))
+            ->whereNull('resolved_at')->orderByDesc('created_at')->orderBy('id')->paginate(50)]);
     }
 
     private function subscription(int $organization, string $subscription, bool $lock = false): object

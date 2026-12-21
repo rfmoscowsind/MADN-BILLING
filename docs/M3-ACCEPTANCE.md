@@ -1,5 +1,7 @@
 # M3 application acceptance — 18 December 2026
 
+This is a historical application-slice report. See [the 20 December cumulative QA report](QA-FULL-COMPLETION-20261220.md) for newer TimescaleDB, Go race, restore and compatibility evidence; older pending items below describe this report's original checkpoint.
+
 This review covers the authorized NOC workspace, cached CPE snapshot reader and optical scenario calculator. It records isolated QA of the application source. Publication, deployment, live-device acceptance and completion of the broader M3 roadmap remain separate states.
 
 ## Implemented scope

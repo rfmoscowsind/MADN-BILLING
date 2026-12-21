@@ -43,7 +43,8 @@ final class TriPay
         $client = Http::acceptJson()->withToken(config('tripay.api_key'))->connectTimeout(3)->timeout(10)
             ->withOptions(['allow_redirects' => false]);
         try {
-            $response = $method === 'POST' ? $client->asForm()->post($base.$path, $payload) : $client->get($base.$path, $payload);
+            // Tripay create-transaction expects a JSON body; form-encoded nested order_items are rejected.
+            $response = $method === 'POST' ? $client->post($base.$path, $payload) : $client->get($base.$path, $payload);
             $data = $response->json();
         } catch (Throwable) {
             abort(503, 'Gateway unavailable.');

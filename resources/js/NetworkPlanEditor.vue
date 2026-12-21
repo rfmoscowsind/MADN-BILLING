@@ -7,7 +7,7 @@ const emit=defineEmits<{changed:[]}>();
 const name=ref('');const domain=ref('');const nas=ref('');const pool=ref('');const network=ref('');const externalPool=ref('');
 const authority=ref<'local'|'radius'>('local');const allocation=ref<'fixed'|'dynamic_pppoe'>('fixed');
 const product=ref('');const revision=ref(1);const localProfile=ref('');const radiusGroup=ref('');
-const subscription=ref('');const mapping=ref('');const accessMode=ref<'pppoe_fixed'|'pppoe_dynamic'|'ipoe_fixed'>('pppoe_fixed');const address=ref('');const username=ref('');const mac=ref('');const circuit=ref('');
+const subscription=ref('');const mapping=ref('');const accessMode=ref<'pppoe_fixed'|'pppoe_dynamic'|'ipoe_fixed'|'static_fixed'>('pppoe_fixed');const address=ref('');const username=ref('');const mac=ref('');const circuit=ref('');
 const delegationLength=ref(56);const reservationKind=ref<'delegated'|'excluded'>('delegated');const intentId=ref('');const reason=ref('');
 const loading=ref(false);const error=ref('');const notice=ref('');
 const busy=computed(()=>props.disabled||loading.value);
@@ -27,8 +27,8 @@ async function save(){
         case 'intents':
             path=base+'/subscriptions/'+subscription.value.trim()+'/network-intent';
             body={nas_id:nas.value.trim(),pool_id:pool.value.trim(),mapping_id:mapping.value.trim(),access_mode:accessMode.value,
-                ip_address:accessMode.value==='pppoe_dynamic'?null:address.value.trim(),pppoe_username:accessMode.value==='ipoe_fixed'?null:username.value.trim(),
-                mac_address:accessMode.value==='ipoe_fixed'?mac.value.trim():null,circuit_id:accessMode.value==='ipoe_fixed'?circuit.value.trim():null};break;
+                ip_address:accessMode.value==='pppoe_dynamic'?null:address.value.trim(),pppoe_username:['ipoe_fixed','static_fixed'].includes(accessMode.value)?null:username.value.trim(),
+                mac_address:['ipoe_fixed','static_fixed'].includes(accessMode.value)?mac.value.trim():null,circuit_id:['ipoe_fixed','static_fixed'].includes(accessMode.value)?circuit.value.trim():null};break;
     }
     loading.value=true;error.value='';notice.value='';
     try{await request(path,'POST',body);notice.value='Rencana tersimpan. Tidak ada konfigurasi perangkat yang ditulis.';emit('changed');}
@@ -62,15 +62,15 @@ async function save(){
                 <label>Alasan / bukti pengecekan<input v-model="reason" required maxlength="250" :disabled="busy"></label>
                 <p>Reservasi tidak mengaktifkan IPv6 atau membuat DHCPv6-PD.</p>
             </template>
-            <template v-if="resource==='mappings'"><label>ID NAS<input v-model="nas" required maxlength="36" :disabled="busy"></label><div class="catalog-pair"><label>ID produk<input v-model="product" required maxlength="36" :disabled="busy"></label><label>Revisi produk<input v-model.number="revision" type="number" min="1" max="2147483647" required :disabled="busy"></label></div><label>Profil lokal existing<input v-model="localProfile" required maxlength="100" :disabled="busy"></label><label>Group RADIUS existing<input v-model="radiusGroup" required maxlength="100" :disabled="busy"></label></template>
+            <template v-if="resource==='mappings'"><label>ID NAS<input v-model="nas" required maxlength="36" :disabled="busy"></label><div class="catalog-pair"><label>ID produk<input v-model="product" required maxlength="36" :disabled="busy"></label><label>Revisi produk<input v-model.number="revision" type="number" min="1" max="2147483647" required :disabled="busy"></label></div><label>Nama profil lokal<input v-model="localProfile" required maxlength="100" :disabled="busy"></label><label>Nama group RADIUS<input v-model="radiusGroup" required maxlength="100" :disabled="busy"></label></template>
             <template v-if="resource==='intents'">
                 <p>Gunakan ID layanan dengan order pemasangan yang telah disetujui dan gate biaya terpenuhi.</p>
                 <label>ID subscription<input v-model="subscription" required maxlength="36" :disabled="busy"></label>
                 <label>ID NAS<input v-model="nas" required maxlength="36" :disabled="busy"></label><label>ID pool<input v-model="pool" required maxlength="36" :disabled="busy"></label><label>ID mapping<input v-model="mapping" required maxlength="36" :disabled="busy"></label>
-                <label>Mode akses<select v-model="accessMode" :disabled="busy"><option value="pppoe_fixed">PPPoE fixed IP</option><option value="pppoe_dynamic">PPPoE dynamic IP</option><option value="ipoe_fixed">IPoE fixed (reservasi saja)</option></select></label>
+                <label>Mode akses<select v-model="accessMode" :disabled="busy"><option value="pppoe_fixed">PPPoE fixed IP</option><option value="pppoe_dynamic">PPPoE dynamic IP</option><option value="ipoe_fixed">IPoE fixed · VLAN khusus</option><option value="static_fixed">Static IP · VLAN khusus</option></select></label>
                 <label v-if="accessMode!=='pppoe_dynamic'">IP reservasi<input v-model="address" required maxlength="15" :disabled="busy"></label>
-                <label v-if="accessMode!=='ipoe_fixed'">Username PPPoE<input v-model="username" required maxlength="64" :disabled="busy"></label>
-                <template v-else><label>MAC perangkat<input v-model="mac" required maxlength="17" placeholder="02:00:00:00:00:01" :disabled="busy"></label><label>Identitas circuit tepercaya<input v-model="circuit" required maxlength="120" :disabled="busy"></label><p>Aktivasi IPoE belum tersedia. Reservasi ini tidak membuktikan anti-spoof atau mengubah DHCP.</p></template>
+                <label v-if="accessMode==='pppoe_fixed'||accessMode==='pppoe_dynamic'">Username PPPoE<input v-model="username" required maxlength="64" :disabled="busy"></label>
+                <template v-else><label>MAC perangkat<input v-model="mac" required maxlength="17" placeholder="02:00:00:00:00:01" :disabled="busy"></label><label>Identitas circuit tepercaya<input v-model="circuit" required maxlength="120" :disabled="busy"></label><p>Aktivasi memerlukan circuit VLAN khusus dan kemampuan NAS yang telah diverifikasi. Reservasi dilanjutkan dengan provisioning nonaktif dan verifikasi jaringan sebelum billing dimulai.</p></template>
             </template>
             <button type="submit" :disabled="busy">{{loading?'Menyimpan…':'Simpan rencana'}}</button>
         </form>

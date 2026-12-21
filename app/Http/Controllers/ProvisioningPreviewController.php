@@ -2,11 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Domain\Identity\MembershipScope;
 use App\Domain\Identity\OrganizationAccess as Access;
+use App\Domain\Network\CircuitAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use RuntimeException;
 
 final class ProvisioningPreviewController
 {
@@ -14,13 +17,13 @@ final class ProvisioningPreviewController
     {
         Access::requirePermission($request->user(), $organization, 'network.read');
 
-        return response()->json(['data' => $this->manifest($organization, $intent)]);
+        return response()->json(['data' => $this->manifest($request, $organization, $intent)]);
     }
 
     public function compare(Request $request, int $organization, string $intent): JsonResponse
     {
         Access::requirePermission($request->user(), $organization, 'network.read');
-        $manifest = $this->manifest($organization, $intent);
+        $manifest = $this->manifest($request, $organization, $intent);
         $input = $request->validate([
             'observations' => ['present', 'array', 'list', 'max:2'],
             'observations.*' => ['required', 'array:target,version,username,ip_address,pool_name,profile,disabled,observed_at'],
@@ -63,7 +66,7 @@ final class ProvisioningPreviewController
         return response()->json(['data' => ['preview_only' => true, 'applied_verified' => false, 'rows' => $rows]]);
     }
 
-    private function manifest(int $organization, string $intent): array
+    private function manifest(Request $request, int $organization, string $intent): array
     {
         $row = DB::table('network_intents as i')->join('network_profile_mappings as m', function ($join): void {
             $join->on('m.organization_id', '=', 'i.organization_id')->on('m.nas_id', '=', 'i.nas_id')->on('m.id', '=', 'i.mapping_id');
@@ -71,10 +74,23 @@ final class ProvisioningPreviewController
             'i.*', 'm.local_profile', 'm.radius_group',
         ]);
         abort_unless($row, 404);
+        MembershipScope::requireResource($request->user(), $organization, 'subscription', $row->subscription_id);
 
-        if ($row->access_mode === 'ipoe_fixed') {
+        if (CircuitAccess::applies($row)) {
+            $blocked = null;
+            try {
+                CircuitAccess::configuration($row);
+            } catch (RuntimeException) {
+                $blocked = 'dedicated_circuit_capability_not_verified';
+            }
+            $common = ['version' => $row->version, 'username' => $row->mac_address, 'ip_address' => $row->ip_address,
+                'pool_name' => null, 'profile' => $row->local_profile, 'disabled' => $row->desired_state === 'disabled'];
+
             return ['intent_id' => $row->id, 'nas_id' => $row->nas_id, 'auth_authority' => $row->auth_authority, 'plan_only' => true,
-                'targets' => [], 'blocked_reason' => 'ipoe_trusted_circuit_adapter_not_verified'];
+                'access_mode' => $row->access_mode, 'circuit_id' => $row->circuit_id, 'blocked_reason' => $blocked,
+                'targets' => [['target' => 'mikrotik_local', ...$common, 'projection' => 'dedicated_vlan_queue_guard'],
+                    ['target' => 'radius', ...$common, 'disabled' => true, 'projection' => 'non_authoritative_metadata']],
+            ];
         }
 
         $common = [

@@ -38,5 +38,8 @@ Keep separate:
 - Ticket: open, assigned, in progress, waiting, resolved, closed, reopened.
 Transitions require transaction, permission, preconditions and audit. Names are proposed contract; implement only states needed per slice.
 
-## Telemetry defaults proposed, validate first
-Status/traffic 30–60s, optics 5m, ACS 5–15m, inventory 15–60m, RADIUS interim 5m plus events. Raw 30d, 5m 90d, hourly 1y, daily 3y, monthly long-term; confirm storage and retention rules. Aggregate before deleting raw; financial retention separate.
+## Approved telemetry retention
+
+The V2 owner decisions replace the original proposed retention figures. Standard retains raw data for 30 days, minute aggregates for 90 days, hourly aggregates for 12 calendar months and daily aggregates for two calendar years. Hemat uses 7/30 days, six months and one year; Extended uses 90/180 days, 24 months and five years. A calendar cutoff clamps month-end and leap-day boundaries. Aggregate coverage, configured storage capacity and an actual matching restored backup gate raw purge; financial, audit and independent session-closure history are outside that purge scope.
+
+Polling cadence remains a per-source operational setting that requires measured device behavior: proposed status/traffic 30–60 seconds, optics five minutes, ACS 5–15 minutes, inventory 15–60 minutes, and RADIUS interim five minutes plus events. These proposed rates are not observed capacity claims.

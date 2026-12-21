@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Domain\Identity\Audit;
+use App\Domain\Identity\MembershipScope;
 use App\Domain\Identity\OrganizationAccess as Access;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -21,20 +22,22 @@ final class OrganizationController
 
     public function roles(Request $request, int $organization): JsonResponse
     {
-        Access::requirePermission($request->user(), $organization, 'roles.read');
+        $actor = Access::requirePermission($request->user(), $organization, 'roles.read');
 
         return response()->json([
             'data' => $this->rolesQuery($organization)->orderBy('id')->paginate(50)->through(fn ($row) => $this->roleData($row)),
-            'meta' => ['grantable_permissions' => Access::PERMISSIONS],
+            'meta' => ['grantable_permissions' => Access::grantable($actor)],
         ]);
     }
 
     public function createRole(Request $request, int $organization): JsonResponse
     {
-        Access::owner($request->user(), $organization);
+        Access::requirePermission($request->user(), $organization, 'roles.manage');
         $data = $this->roleInput($request, $organization);
 
         $id = DB::transaction(function () use ($request, $organization, $data) {
+            $actor = $this->lockActor($request, $organization);
+            $this->assertGrant($actor, $data['permissions']);
             $id = DB::table('organization_roles')->insertGetId([
                 'organization_id' => $organization,
                 'name' => $data['name'],
@@ -52,14 +55,20 @@ final class OrganizationController
 
     public function updateRole(Request $request, int $organization, int $role): JsonResponse
     {
-        Access::owner($request->user(), $organization);
+        Access::requirePermission($request->user(), $organization, 'roles.manage');
         abort_unless($this->rolesQuery($organization)->where('id', $role)->exists(), 404);
         $data = $this->roleInput($request, $organization, $role);
 
         DB::transaction(function () use ($request, $organization, $role, $data): void {
+            $actor = $this->lockActor($request, $organization);
+            $existing = $this->manageableRole($actor, $organization, $role);
+            $this->assertGrant($actor, $data['permissions']);
+            abort_if(isset($data['expected_version']) && (int) $data['expected_version'] !== (int) $existing->version, 409);
+            abort_if(! $actor->is_owner && ! isset($data['expected_version']), 422);
             $updated = $this->rolesQuery($organization)->where('id', $role)->update([
                 'name' => $data['name'],
                 'permissions' => json_encode($data['permissions'], JSON_THROW_ON_ERROR),
+                'version' => (int) $existing->version + 1,
                 'updated_at' => now(),
             ]);
             abort_unless($updated, 404);
@@ -71,8 +80,10 @@ final class OrganizationController
 
     public function deleteRole(Request $request, int $organization, int $role): JsonResponse
     {
-        Access::owner($request->user(), $organization);
+        Access::requirePermission($request->user(), $organization, 'roles.manage');
         DB::transaction(function () use ($request, $organization, $role): void {
+            $actor = $this->lockActor($request, $organization);
+            $this->manageableRole($actor, $organization, $role);
             abort_unless($this->rolesQuery($organization)->where('id', $role)->delete(), 404);
             Audit::record('role.deleted', $request->user()->id, $organization, (string) $role);
         });
@@ -82,12 +93,12 @@ final class OrganizationController
 
     public function members(Request $request, int $organization): JsonResponse
     {
-        Access::requirePermission($request->user(), $organization, 'members.read');
+        $actor = Access::requirePermission($request->user(), $organization, 'members.read');
 
-        $members = DB::table('organization_memberships as m')
+        $query = DB::table('organization_memberships as m')
             ->join('users as u', 'm.user_id', '=', 'u.id')
-            ->where('m.organization_id', $organization)
-            ->orderBy('m.id')->paginate(50, ['m.id', 'm.user_id', 'm.is_owner', 'u.name']);
+            ->where('m.organization_id', $organization);
+        $members = MembershipScope::restrictMembers($query, $actor)->orderBy('m.id')->paginate(50, ['m.id', 'm.user_id', 'm.is_owner', 'm.access_scope', 'm.version', 'u.name']);
 
         $assignments = DB::table('membership_roles as mr')
             ->join('organization_roles as r', function ($join): void {
@@ -100,6 +111,7 @@ final class OrganizationController
             ->groupBy('membership_id');
 
         return response()->json(['data' => $members->through(function ($member) use ($assignments) {
+            $member->access_scope = json_decode($member->access_scope, true, 512, JSON_THROW_ON_ERROR);
             $member->roles = $assignments->get($member->id, collect())->map(fn ($role) => [
                 'id' => $role->id,
                 'name' => $role->name,
@@ -111,15 +123,20 @@ final class OrganizationController
 
     public function addMember(Request $request, int $organization): JsonResponse
     {
-        Access::owner($request->user(), $organization);
+        Access::requirePermission($request->user(), $organization, 'members.manage');
         $data = $request->validate(['user_id' => ['required', 'uuid'], ...$this->roleAssignmentRules()]);
 
         $id = DB::transaction(function () use ($request, $organization, $data) {
+            $actor = $this->lockActor($request, $organization);
+            $scope = isset($data['access_scope']) ? MembershipScope::validate($data['access_scope'], $organization) : MembershipScope::of($actor);
+            abort_unless(MembershipScope::contains(MembershipScope::of($actor), $scope), 403);
+            $this->assertRolesGrantable($actor, $organization, $data['role_ids']);
             abort_unless(DB::table('users')->where('id', $data['user_id'])->whereNotNull('phone_verified_at')->exists(), 404);
             $id = DB::table('organization_memberships')->insertGetId([
                 'organization_id' => $organization,
                 'user_id' => $data['user_id'],
                 'is_owner' => false,
+                'access_scope' => json_encode($scope, JSON_THROW_ON_ERROR),
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
@@ -134,14 +151,23 @@ final class OrganizationController
 
     public function updateMember(Request $request, int $organization, int $membership): JsonResponse
     {
-        Access::owner($request->user(), $organization);
+        Access::requirePermission($request->user(), $organization, 'members.manage');
         $data = $request->validate($this->roleAssignmentRules());
 
         DB::transaction(function () use ($request, $organization, $membership, $data): void {
-            $row = DB::table('organization_memberships')->where('organization_id', $organization)->where('id', $membership)->lockForUpdate()->first();
+            $actor = $this->lockActor($request, $organization);
+            $row = $this->manageableMember($actor, $organization, $membership);
             abort_unless($row, 404);
             abort_if($row->is_owner, 409, 'Owner membership cannot be edited.');
+            $this->assertRolesGrantable($actor, $organization, $data['role_ids']);
+            $scope = isset($data['access_scope']) ? MembershipScope::validate($data['access_scope'], $organization) : MembershipScope::of($row);
+            abort_unless(MembershipScope::contains(MembershipScope::of($actor), $scope), 403);
+            abort_if(isset($data['expected_version']) && (int) $data['expected_version'] !== (int) $row->version, 409);
+            abort_if(! $actor->is_owner && ! isset($data['expected_version']), 422);
             $this->replaceRoles($organization, $membership, $data['role_ids']);
+            DB::table('organization_memberships')->where('id', $membership)->update([
+                'access_scope' => json_encode($scope, JSON_THROW_ON_ERROR), 'version' => (int) $row->version + 1, 'updated_at' => now(),
+            ]);
             Audit::record('membership.roles_updated', $request->user()->id, $organization, (string) $membership, ['role_ids' => $data['role_ids']]);
         });
 
@@ -150,9 +176,10 @@ final class OrganizationController
 
     public function removeMember(Request $request, int $organization, int $membership): JsonResponse
     {
-        Access::owner($request->user(), $organization);
+        Access::requirePermission($request->user(), $organization, 'members.manage');
         DB::transaction(function () use ($request, $organization, $membership): void {
-            $row = DB::table('organization_memberships')->where('organization_id', $organization)->where('id', $membership)->lockForUpdate()->first();
+            $actor = $this->lockActor($request, $organization);
+            $row = $this->manageableMember($actor, $organization, $membership);
             abort_unless($row, 404);
             abort_if($row->is_owner, 409, 'Owner membership cannot be removed.');
             DB::table('organization_memberships')->where('id', $membership)->where('organization_id', $organization)->delete();
@@ -181,7 +208,7 @@ final class OrganizationController
 
     private function roleData(object $row): array
     {
-        return ['id' => $row->id, 'name' => $row->name, 'permissions' => json_decode($row->permissions, true, 512, JSON_THROW_ON_ERROR)];
+        return ['id' => $row->id, 'name' => $row->name, 'version' => (int) $row->version, 'permissions' => json_decode($row->permissions, true, 512, JSON_THROW_ON_ERROR)];
     }
 
     private function roleInput(Request $request, int $organization, ?int $role = null): array
@@ -193,6 +220,7 @@ final class OrganizationController
 
         return $request->validate([
             'name' => ['required', 'string', 'max:100', $unique],
+            'expected_version' => ['sometimes', 'integer', 'min:1', 'max:2147483646'],
             'permissions' => ['present', 'array', 'list', 'max:'.count(Access::PERMISSIONS)],
             'permissions.*' => ['required', 'string', 'distinct', Rule::in(Access::PERMISSIONS)],
         ]);
@@ -200,7 +228,59 @@ final class OrganizationController
 
     private function roleAssignmentRules(): array
     {
-        return ['role_ids' => ['present', 'array', 'list', 'max:50'], 'role_ids.*' => ['required', 'integer', 'min:1', 'distinct']];
+        return ['role_ids' => ['present', 'array', 'list', 'max:50'], 'role_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+            'expected_version' => ['sometimes', 'integer', 'min:1', 'max:2147483646'], ...MembershipScope::rules()];
+    }
+
+    private function lockActor(Request $request, int $organization): object
+    {
+        DB::table('organizations')->where('id', $organization)->lockForUpdate()->first();
+
+        return Access::requirePermission($request->user(), $organization,
+            in_array($request->route()?->getActionMethod(), ['createRole', 'updateRole', 'deleteRole'], true) ? 'roles.manage' : 'members.manage');
+    }
+
+    private function assertGrant(object $actor, array $permissions): void
+    {
+        abort_unless(array_diff($permissions, Access::grantable($actor)) === [], 403);
+    }
+
+    private function assertRolesGrantable(object $actor, int $organization, array $roles): void
+    {
+        $rows = $this->rolesQuery($organization)->whereIn('id', $roles)->get();
+        abort_unless($rows->count() === count($roles), 422);
+        foreach ($rows as $role) {
+            $this->assertGrant($actor, json_decode($role->permissions, true, 512, JSON_THROW_ON_ERROR));
+        }
+    }
+
+    private function manageableMember(object $actor, int $organization, int $id): object
+    {
+        $row = DB::table('organization_memberships')->where('organization_id', $organization)->where('id', $id)->lockForUpdate()->first();
+        abort_unless($row, 404);
+        abort_if($row->is_owner, 409);
+        if (! $actor->is_owner) {
+            abort_if((int) $actor->id === (int) $row->id, 403);
+            abort_unless(MembershipScope::contains(MembershipScope::of($actor), MembershipScope::of($row)), 403);
+            $this->assertGrant($actor, Access::permissions($row));
+        }
+
+        return $row;
+    }
+
+    private function manageableRole(object $actor, int $organization, int $role): object
+    {
+        $row = $this->rolesQuery($organization)->where('id', $role)->lockForUpdate()->first();
+        abort_unless($row, 404);
+        if (! $actor->is_owner) {
+            $this->assertGrant($actor, json_decode($row->permissions, true, 512, JSON_THROW_ON_ERROR));
+            $members = DB::table('membership_roles')->where('organization_id', $organization)->where('role_id', $role)->pluck('membership_id');
+            foreach ($members as $id) {
+                $this->manageableMember($actor, $organization, (int) $id);
+            }
+        }
+
+        return $row;
     }
 
     private function replaceRoles(int $organization, int $membership, array $roleIds): void

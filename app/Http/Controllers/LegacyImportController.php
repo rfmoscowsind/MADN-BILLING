@@ -6,6 +6,7 @@ use App\Domain\Identity\Audit;
 use App\Domain\Identity\OrganizationAccess as Access;
 use App\Domain\Identity\Registration;
 use App\Domain\Migration\BillingNewBatchPlanner;
+use App\Domain\Migration\BillingNewReadiness;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -14,6 +15,19 @@ use Illuminate\Support\Str;
 
 final class LegacyImportController
 {
+    public function reviewBillingNew(Request $request, int $organization): JsonResponse
+    {
+        $this->authorize($request, $organization, true);
+        abort_if(strlen($request->getContent()) > 524288, 413);
+        try {
+            $report = (new BillingNewReadiness)->review($request->all());
+        } catch (\InvalidArgumentException) {
+            abort(422, 'Invalid or unapproved snapshot fields.');
+        }
+
+        return response()->json(['data' => $report]);
+    }
+
     public function index(Request $request, int $organization): JsonResponse
     {
         $this->authorize($request, $organization);

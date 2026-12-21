@@ -84,6 +84,9 @@ func (r *Readers) Close() {
 	}
 }
 func (r *Readers) Poll(ctx context.Context, t Target) (Observation, error) {
+	if stream, configured := r.streams[t.NASID]; !configured || stream != t.Stream {
+		return Observation{}, errors.New("poll stream mismatch")
+	}
 	if t.Router != nil {
 		if a := r.router[t.NASID]; a != nil {
 			return a.Poll(ctx, t)

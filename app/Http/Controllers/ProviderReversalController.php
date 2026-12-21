@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Domain\Billing\InvoiceCorrection;
+use App\Domain\Billing\PaymentCorrections;
 use App\Domain\Billing\TriPay;
 use App\Domain\Identity\Audit;
 use App\Domain\Identity\OrganizationAccess as Access;
@@ -81,6 +82,8 @@ final class ProviderReversalController
             abort_if((clone $events)->where(fn ($q) => $q->where('payment_id', $receipt->id)->orWhere('evidence_reference', $reference))->exists(), 409);
             abort_if(DB::table('payment_refunds')->where('organization_id', $organization)->where('payment_id', $receipt->id)->exists(), 409,
                 'Existing external refunds need separate reconciliation.');
+            abort_unless(PaymentCorrections::balances($receipt)['principal_remaining_idr'] === $receipt->amount_idr
+                && ! PaymentCorrections::referenceUsed($organization, $reference), 409, 'Existing corrections require manual line-level reconciliation.');
             $allocations = DB::table('payment_allocations')->where('organization_id', $organization)->where('payment_id', $receipt->id)->get()->keyBy('invoice_id');
             $invoices = DB::table('invoices')->where('organization_id', $organization)->whereIn('id', $allocations->keys())->orderBy('id')->lockForUpdate()->get();
             $unallocated = (int) $receipt->unallocated_idr;

@@ -31,7 +31,7 @@ final class BillingPolicyRefundTest extends TestCase
         $override = ['anchor_day' => 20, 'resume_mode' => 'rolling', 'expected_version' => 0];
         $this->putJson("$base/customers/$customer/billing-policy", $override)->assertConflict();
         $policy = ['anchor_day' => 10, 'lead_days' => 7, 'grace_days' => 3, 'rounding' => 'half_up', 'resume_mode' => 'fixed_prorata', 'expected_version' => 0];
-        $this->putJson("$base/settings/billing", [...$policy, 'resume_mode' => 'rolling'])->assertUnprocessable();
+        $this->putJson("$base/settings/billing", [...$policy, 'resume_mode' => 'unsupported_resume'])->assertUnprocessable();
         $this->putJson("$base/settings/billing", $policy)->assertOk()->assertJsonPath('data.version', 1);
         $this->putJson("$base/settings/billing", $policy)->assertConflict();
         $this->putJson("$base/customers/$customer/billing-policy", $override)->assertOk()->assertJsonPath('data.version', 1);

@@ -9,6 +9,9 @@ final class InvoiceCorrection
     // Recompute from the original issued cycle, never from a client-supplied discount or price.
     public static function preview(int $organization, object $invoice): array
     {
+        if ($invoice->kind === 'plan_change') {
+            return SubscriptionChanges::correction($organization, $invoice);
+        }
         $cycle = DB::table('billing_cycles')->where('organization_id', $organization)->where('invoice_id', $invoice->id)->first();
         abort_unless($invoice->kind === 'recurring' && $cycle && $cycle->amount_idr === $invoice->amount_idr, 409);
         $pauses = DB::table('billing_pauses')->where('organization_id', $organization)->where('subscription_id', $invoice->subscription_id);
@@ -46,6 +49,19 @@ final class InvoiceCorrection
         if ($cycle->cutoff_on !== null) {
             $inputs['excluded_intervals'][] = ['start' => $cycle->cutoff_on, 'end' => $cycle->period_end];
         }
+        // A verified downgrade may occur after the advance invoice was issued.
+        // Keep that invoice's face value and snapshot; calculate its credit from
+        // the applied history and the actual remaining service days.
+        $subscription = DB::table('subscriptions')->where('organization_id', $organization)->where('id', $invoice->subscription_id)->first();
+        $terms = SubscriptionChanges::termsAt($organization, $subscription, $cycle->period_start);
+        $inputs['monthly_price_idr'] = min((int) $inputs['monthly_price_idr'], (int) $terms->monthly_price_idr);
+        $inputs['plan_reduction_idr'] = SubscriptionChanges::downgradeReduction($organization, $invoice->subscription_id,
+            $cycle->period_start, $cycle->period_end, $inputs['rounding'], $inputs);
+        $inputs['compensation_idr'] = (int) ($inputs['compensation_idr'] ?? 0) + Compensation::reconciledAmount($organization, $invoice->id);
+        $new = BillingCalendar::preview($inputs);
+        $compensations = Compensation::reconciliation($organization, $invoice->id, $new['total_idr'],
+            (int) $inputs['monthly_price_idr'], $new['period_days'], $new['chargeable_days'], $inputs['rounding']);
+        $inputs['compensation_idr'] += array_sum(array_column($compensations, 'amount_idr'));
         $new = BillingCalendar::preview($inputs);
         abort_unless($new['period_start'] === $cycle->period_start && $new['period_end_exclusive'] === $cycle->period_end
             && $new['total_idr'] <= $invoice->net_idr, 409, 'Correction would increase an issued amount.');
@@ -72,7 +88,7 @@ final class InvoiceCorrection
             'current_net_idr' => $invoice->net_idr, 'corrected_idr' => $new['total_idr'], 'delta_idr' => $delta,
             'issuance_basis' => $new['issuance_basis'],
             'kind' => $delta === 0 ? 'no_change' : ($invoice->paid_at ? 'refund' : 'credit'),
-            'calculation' => $new,
+            'calculation' => $new, 'compensations' => $compensations,
         ];
     }
 }

@@ -136,6 +136,11 @@ final class ProvisioningTest extends TestCase
             'request_id' => (string) Str::uuid(), 'invoice_ids' => [$invoice->id], 'method' => 'cash',
             'reference' => 'QA-RECURRING', 'amount_idr' => $invoice->amount_idr, 'confirmed' => true,
         ])->assertCreated();
+        // This is the original financial-hold debt. Its own ongoing pause must
+        // not deadlock collection/restoration; the unchanged amount is collected
+        // and the interruption review remains for the verified final refund.
+        $this->assertDatabaseHas('invoices', ['id' => $invoice->id, 'amount_idr' => 125806, 'credited_idr' => 0]);
+        $this->assertDatabaseHas('billing_review_items', ['invoice_id' => $invoice->id, 'reason' => 'prepaid_period_interrupted', 'resolved_at' => null]);
         $this->assertSame(1, DB::table('service_holds')->where('subscription_id', $sub)->whereNull('released_at')->count());
         $this->assertDatabaseHas('service_holds', ['id' => $cuti, 'released_at' => null]);
         $this->assertDatabaseHas('network_intents', ['id' => $id, 'desired_state' => 'restricted']);
@@ -1594,7 +1599,7 @@ final class ProvisioningTest extends TestCase
         $this->travelBack();
     }
 
-    public function test_ipoe_reserves_mac_and_circuit_but_cannot_queue_ppp_or_activate(): void
+    public function test_ipoe_reserves_mac_and_circuit_but_waits_for_verified_circuit_capability(): void
     {
         $owner = $this->user('+6286200000912');
         $org = $this->organization($owner);
@@ -1613,9 +1618,9 @@ final class ProvisioningTest extends TestCase
         $this->postJson($path, [...$input, 'circuit_id' => null])->assertUnprocessable();
         $id = $this->postJson($path, $input)->assertCreated()->assertJsonPath('data.mac_address', '02:aa:00:00:00:01')->json('data.id');
         $this->postJson($path, $input)->assertOk()->assertJsonPath('data.id', $id);
-        $this->assertDatabaseCount('provisioning_outbox', 0);
-        $this->getJson("$base/network/intents/$id/manifest")->assertOk()->assertJsonCount(0, 'data.targets')
-            ->assertJsonPath('data.blocked_reason', 'ipoe_trusted_circuit_adapter_not_verified');
+        $this->assertDatabaseCount('provisioning_outbox', 2);
+        $this->getJson("$base/network/intents/$id/manifest")->assertOk()->assertJsonCount(2, 'data.targets')
+            ->assertJsonPath('data.blocked_reason', 'dedicated_circuit_capability_not_verified');
         $this->postJson("$base/network/intents/$id/queue", ['expected_version' => 1])->assertConflict();
         $this->postJson("$base/network/intents/$id/confirm-installation", ['expected_version' => 1, 'note' => 'QA', 'first_period' => 'prorata'])->assertConflict();
         [$customer, $location] = $this->locationFixture($base);
@@ -1632,7 +1637,8 @@ final class ProvisioningTest extends TestCase
         $this->postJson($secondPath, [...$input, 'mac_address' => '02:AA:00:00:00:02', 'circuit_id' => 'qa-port/vlan-101'])->assertConflict();
         $this->postJson($secondPath, [...$input, 'ip_address' => '192.168.100.6', 'mac_address' => '02:AA:00:00:00:02', 'circuit_id' => 'qa-port/vlan-101'])->assertCreated();
         $this->assertDatabaseCount('network_credentials', 0);
-        $this->assertDatabaseCount('provisioning_outbox', 0);
+        $this->assertDatabaseCount('provisioning_outbox', 4);
+        $this->assertSame(4, DB::table('provisioning_outbox')->where('status', 'blocked')->count());
         $this->assertDatabaseHas('subscriptions', ['id' => $sub, 'status' => 'pending_installation']);
         Http::assertNothingSent();
     }

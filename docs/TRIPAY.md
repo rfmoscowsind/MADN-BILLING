@@ -14,3 +14,38 @@ Unknown create outcome (`create_outcome_unknown`) stays fail-closed and blocks d
 ## Operator-reconciled full-principal reversal
 
 Feature flag TRIPAY_REVERSAL_RESOLUTION_ENABLED defaults false; do not enable outside isolated QA until merchant sandbox and operator review. For an existing recorded receipt and independently matching provider REFUND detail, the authorized operator must verify the external settlement evidence of an exact full principal reversal, enter its reference/date and explicitly confirm. This records an immutable correction event; it never sends money. REFUND status alone is insufficient. Clean fully allocated receipts create one linked manual-only replacement receivable per original invoice, with explicit due date. Clean fully unallocated receipts reduce outstanding unallocated principal without creating a duplicate invoice. Original payments, allocations and paid_at are preserved. Replacement invoices are not new billed revenue; separate recovery, reversal and effective allocation totals avoid double-counting. Gateway fees remain historical, not claimed refunded. No partial/mixed reversal, prior monetary adjustments/refunds, unearned or unreconciled service periods, missing payment receipts or conflicting provider terms are resolved automatically. They stay in review. New gateway checkout for replacement invoices is blocked until separately verified. Exact replay is idempotent; later stale callbacks cannot undo a recorded reversal. Pending installation stays gated until its replacement debt is paid; no automatic isolation or network writes for an already-active service, and existing independent holds remain. Later monetary corrections to reversed original invoices require separate reconciliation. This is a conservative supported case, not a complete provider chargeback/fee policy or a live integration test.
+
+## Sandbox live verification — 2026-12-20 (isolated staging CT162, merchant T31532)
+
+Performed against the real Tripay sandbox API (`https://tripay.co.id/api-sandbox`) and the public callback route (`https://madnnet.my.id/payment/tripay/callback`) with synthetic staging invoices only. No real money. `TRIPAY_SANDBOX=true`, channel `BRIVA` with the fee borne by the customer (Rp 4,250).
+
+### Create-transaction payload fix
+
+Tripay's `POST /transaction/create` expects a JSON body; nested `order_items` sent as form data are rejected with HTTP 400 `order items must be an array`. The client previously used `Http::asForm()`, so every real create failed and the checkout was parked as `review_required` / `create_outcome_unknown`. Fixed by sending the POST body as JSON (`$client->post(...)`). Focused regression after the fix: `TriPayTest` 30 tests / 870 assertions and `TriPay|Reversal|Finance|Payment` 48 tests / 1,388 assertions, all green.
+
+### Results (all against the real sandbox, staging ledger inspected after each step)
+
+| Case | Expected | Observed |
+| --- | --- | --- |
+| Create transaction (BRIVA) | 201, `unpaid`, provider reference, `fee_customer=4250`, `total=104250` | Passed — checkout `e8a417bc…`, ref `DEV-T31532431545ERLZ1` |
+| Transaction detail / refresh | 200, terms still match, no state change | Passed |
+| Signed PAID callback from provider | 200, one payment 100000 + fee 4250, one allocation, invoice `paid_at` set | Passed — payment `67567dff…`, allocation 100000, invoice `134e6b64…` paid |
+| Duplicate PAID callback (replay) | 200, idempotent, no second payment | Passed — payments stayed 1, allocations 1 |
+| Invalid signature | 403, no state change | Passed |
+| Wrong `X-Callback-Event` | 403 | Passed |
+| Invalid status value | 422 | Passed |
+| Unknown `merchant_ref` | 404 | Passed |
+| Reference conflict (signed callback, other reference) | 409, `review_required` / `provider_reference_conflict`, ledger untouched | Passed — checkout `013a732e…` |
+| Amount mismatch (provider detail amount 90,000 vs checkout principal 100,000) | `review_required` / `provider_terms_mismatch`, no payment | Passed — checkout `c1b9314f…`, ref `DEV-T315324315522IUW8` |
+| FAILED status from provider | `failed`, invoice stays open, no payment | Passed — checkout `b68b33e3…` |
+| EXPIRED status from provider | `expired`, no payment | Passed — checkout `5b220f88…` |
+| REFUND status from provider on a paid receipt | `review_required` / `provider_reversal`, audit `tripay.provider_reversal_reported` + `tripay.provider_reversal_detected`, payment/allocation/invoice `paid_at` unchanged | Passed — checkout `e8a417bc…` now `review_required` / `provider_reversal` |
+| Finance reconciliation (`/finance/summary`, `/finance/report` vs ledger) | summary: invoiced 500000, received 100000, allocated 100000, unallocated_open 0, gateway_fee 4250, customer_paid 104250; DB payments 1 / 100000 / 4250 / 0, allocations 1 / 100000, invoices 5 (1 paid) | Matches |
+
+### Reversal handling in practice
+
+A signed REFUND callback (and the authoritative detail `REFUND`) moves the checkout to `review_required` / `provider_reversal`. Nothing else changes: the payment row, its allocation and the invoice `paid_at` stay as they were, and the state is never auto-cleared by a later `PAID` detail. Resolution stays manual: `TRIPAY_REVERSAL_RESOLUTION_ENABLED` is still `false` on staging, so `POST /payments/tripay/{checkout}/reversal` answers 403; enabling it is an operator decision for isolated QA only. When enabled, the operator supplies `principal_idr`, `evidence_reference`, `reversed_on`, optional `replacement_due_on`, `note` and `confirmed=true`; the server re-reads the provider detail, requires `REFUND` plus matching terms and an exact full-principal receipt, records one immutable `tripay_reversals` row and (for fully allocated receipts) one linked manual-only replacement receivable. REFUND status alone is not sufficient evidence of money movement.
+
+### Not covered here
+
+Partial or mixed reversals, prior monetary corrections/refunds, provider fee refund policy, live (non-sandbox) merchant validation, and production cutover remain open and stay fail-closed.

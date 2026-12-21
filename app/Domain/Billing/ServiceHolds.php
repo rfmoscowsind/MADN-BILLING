@@ -16,6 +16,15 @@ final class ServiceHolds
         return DB::table('service_holds')->where('organization_id', $organization)->where('subscription_id', $subscription)->whereNull('released_at');
     }
 
+    public static function financialIsolationExempt(int $organization, string $subscription, ?string $asOf = null): bool
+    {
+        $today = $asOf ?? now('Asia/Jakarta')->toDateString();
+
+        return DB::table('billing_isolation_exceptions')->where('organization_id', $organization)
+            ->where('subscription_id', $subscription)->where('enabled', true)
+            ->where(fn ($query) => $query->whereNull('expires_on')->orWhere('expires_on', '>=', $today))->exists();
+    }
+
     // Caller holds organization and subscription locks.
     public static function add(int $organization, object $sub, string $kind, string $reason, ?string $actor): bool
     {
@@ -58,15 +67,39 @@ final class ServiceHolds
     public static function unreviewedDebt(int $organization, string $subscription): Builder
     {
         return DB::table('invoices')->where('organization_id', $organization)->where('subscription_id', $subscription)
-            ->where('kind', 'recurring')->whereNull('paid_at')->whereNull('waived_at')
+            ->where(function ($query): void {
+                $query->where('kind', 'recurring')->orWhere(function ($query): void {
+                    $query->where('kind', 'plan_change')->whereExists(function ($query): void {
+                        $query->selectRaw('1')->from('subscription_plan_changes as c')->whereColumn('c.organization_id', 'invoices.organization_id')
+                            ->whereColumn('c.invoice_id', 'invoices.id')->where('c.status', 'applied');
+                    });
+                });
+            })->whereNull('paid_at')->whereNull('waived_at')
             ->whereNotExists(function ($query): void {
                 $query->selectRaw('1')->from('billing_review_items')->whereColumn('billing_review_items.organization_id', 'invoices.organization_id')
                     ->whereColumn('billing_review_items.invoice_id', 'invoices.id')->whereNull('resolved_at');
             });
     }
 
+    public static function overdueDebt(int $organization, string $subscription, string $on): Builder
+    {
+        return self::unreviewedDebt($organization, $subscription)->where(function ($query) use ($on): void {
+            $query->where('isolation_eligible_on', '<=', $on)->orWhere(function ($query) use ($on): void {
+                $query->where('kind', 'plan_change')->whereExists(function ($query) use ($on): void {
+                    $query->selectRaw('1')->from('billing_accounts as a')->whereColumn('a.organization_id', 'invoices.organization_id')
+                        ->whereColumn('a.subscription_id', 'invoices.subscription_id')
+                        ->whereRaw('invoices.due_on + a.grace_days + 1 <= CAST(? AS date)', [$on]);
+                });
+            });
+        });
+    }
+
     public static function desired(int $organization, object $sub): void
     {
+        // Debt collection may continue after termination; payment never reopens it.
+        if ($sub->status !== 'active') {
+            return;
+        }
         $intent = DB::table('network_intents')->where('organization_id', $organization)->where('id', $sub->activation_intent_id)->lockForUpdate()->first();
         abort_unless($intent && $intent->activation_verified_at, 409);
         $state = self::open($organization, $sub->id)->exists() ? 'restricted' : 'enabled';
@@ -91,6 +124,7 @@ final class ServiceHolds
                 'id' => (string) Str::uuid(), 'organization_id' => $organization, 'subscription_id' => $subscription,
                 'start_on' => $today->toDateString(), 'created_at' => now(),
             ]);
+            SubscriptionChanges::interrupted($organization, $subscription, $today->toDateString());
             // Preserve already-issued prepaid invoices and explicitly flag their potential credits for review.
             $terms = DB::table('subscriptions as s')->join('product_revisions as r', function ($join): void {
                 $join->on('r.organization_id', '=', 's.organization_id')->on('r.product_id', '=', 's.product_id')->on('r.revision', '=', 's.product_revision');

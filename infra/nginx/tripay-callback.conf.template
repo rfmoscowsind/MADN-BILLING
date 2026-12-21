@@ -1,0 +1,35 @@
+# Include only in the approved domain's server block after substituting the
+# three private deployment values. Do not put this in a global server include.
+# Keep the domain's existing root location and other applications unchanged.
+location = /payment/tripay/callback {
+    if ($request_method != POST) { return 405; }
+
+    client_max_body_size 16k;
+    client_body_timeout 10s;
+    proxy_connect_timeout 3s;
+    proxy_send_timeout 15s;
+    proxy_read_timeout 25s;
+    proxy_next_upstream off;
+    proxy_cache off;
+    proxy_buffering on;
+
+    proxy_ssl_verify on;
+    proxy_ssl_verify_depth 2;
+    proxy_ssl_server_name on;
+    proxy_ssl_name ${MADN_STAGING_TLS_NAME};
+    proxy_ssl_trusted_certificate ${MADN_STAGING_TRUST_FILE};
+
+    proxy_set_header Host ${MADN_STAGING_TLS_NAME};
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header Cookie "";
+    proxy_set_header Authorization "";
+    proxy_hide_header Set-Cookie;
+    add_header Cache-Control "no-store" always;
+
+    # Preserve the request body and signature/event headers unchanged. The
+    # application verifies the signature and reconciles the stored transaction.
+    proxy_pass https://${MADN_STAGING_ADDRESS}/payment/tripay/callback;
+}

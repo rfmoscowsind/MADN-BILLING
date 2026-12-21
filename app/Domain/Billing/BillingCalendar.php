@@ -55,11 +55,12 @@ final class BillingCalendar
         $chargeable = self::chargeableDays($input, $start, $end);
 
         $round = fn (int $numerator, int $denominator) => intdiv($numerator + ($input['rounding'] === 'half_up' ? intdiv($denominator, 2) : 0), $denominator);
-        $subtotal = $round((int) $input['monthly_price_idr'] * $chargeable, $days);
+        $subtotal = max(0, $round((int) $input['monthly_price_idr'] * $chargeable, $days) - (int) ($input['plan_reduction_idr'] ?? 0));
         $discount = $input['discount_kind'] === 'percent_bps'
             ? $round($subtotal * (int) $input['discount_value'], 10000)
             : (int) $input['discount_value'];
         $discount = min($discount, $subtotal);
+        $compensation = min($subtotal - $discount, (int) ($input['compensation_idr'] ?? 0));
         $issue = self::issueDate($start, $due, $activation, $input['billing_mode'], (int) $input['lead_days'], $input['postpaid_issuance'] ?? 'earned');
 
         return [
@@ -69,7 +70,7 @@ final class BillingCalendar
             'due_on' => $due->toDateString(),
             'isolation_eligible_on' => $due->addDays((int) $input['grace_days'] + 1)->toDateString(),
             'period_days' => $days, 'chargeable_days' => $chargeable,
-            'subtotal_idr' => $subtotal, 'discount_idr' => $discount, 'total_idr' => $subtotal - $discount,
+            'subtotal_idr' => $subtotal, 'discount_idr' => $discount, 'total_idr' => $subtotal - $discount - $compensation,
             'preview_only' => true,
         ];
     }

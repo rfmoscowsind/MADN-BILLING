@@ -1,4 +1,8 @@
-# Local development — M0.1
+# Local development — M0.1 historical baseline
+
+> This file preserves the original local-development instructions. The current cumulative project state is the M0–M3.1 V2 candidate, QA-verified and deployed to private staging. See [current completeness status](COMPLETENESS-STATUS-20261221.md) and [cumulative QA](QA-FULL-COMPLETION-20261220.md); do not interpret the historical M0.1 status notes below as the current project state.
+
+Run builds and tests inside an authorized isolated LXC. The older slice notes below preserve their original scope; current cumulative results and remaining gates are in [QA-FULL-COMPLETION-20261220.md](QA-FULL-COMPLETION-20261220.md).
 
 Prerequisites: PHP 8.4 with PDO PostgreSQL and Laravel extensions, Composer 2, Node 22.12+ (Node 22 current patch), npm, isolated PostgreSQL 17. Do not connect to production or legacy data. Laravel 13 is the selected framework; see https://laravel.com/docs/13.x/releases. Vue 3, Vite 8, TypeScript. The upstream Laravel skeleton files come from laravel/laravel revision 9a374465724e2e6d2d6c93ed4a607748dedafc89; see THIRD_PARTY_NOTICES.md.
 
@@ -46,7 +50,7 @@ M1.1a: [customer accounts and service locations](CUSTOMERS.md). Apply the new mi
 
 M1.1b/c: [versioned catalog and subscriptions](CATALOG-SUBSCRIPTIONS.md), [installation quote and commercial gate](INSTALLATION-ORDERS.md). Run new migrations only in authorized QA; no actual payment, activation or provisioning endpoints. Product revision and order state tests use synthetic local PostgreSQL.
 
-M1.2/M1.3 and M2 initial slices: [billing/payment](BILLING-PAYMENTS.md), [network planning](NETWORK-PLANNING.md). Continue all modules in cumulative feat/m1-billing branch; one final integration PR to main after review. Do not deploy individual stacked branches. No actual network changes or production release authorization.
+M1.2/M1.3 and M2 initial slices: [billing/payment](BILLING-PAYMENTS.md), [network planning](NETWORK-PLANNING.md). Use the current cumulative branch specified below. Do not deploy individual stacked branches. No actual network changes or production release authorization.
 
 ## Integration branch and eventual deployment
-All feature history is cumulative: main -> feat/m0-foundation -> feat/m0-identity -> feat/m1-customer -> feat/m1-billing. Continue development in feat/m1-billing, including M2; do not create more feature branches by default. Existing PR1–3 are review checkpoints, not separate deployable applications. One cumulative draft PR to main; never merge or deploy without approved release gates. After approval, deploy one exact integrated commit to staging, verify backup/restore and run ordered Laravel migrations against the authorized core database, build from lockfiles, restart only the relevant application services, smoke test, then explicitly authorize production. Independent AAA and telemetry database deployments remain future work. No GitHub Actions; isolated local QA CT157.
+Feature history remains cumulative. The current authorized development branch is `feat/m3-topology-telemetry`, with existing draft PR #6 based on `feat/m3-gis-topology`. Verify the remote HEAD and other agents' changes before editing or publishing; do not create another branch, force-push, retarget the PR, merge or deploy without the applicable approval. Earlier branch/PR references are historical checkpoints, not separate deployable applications. After separate release approval, deploy one exact integrated commit to the authorized environment, verify coordinated backup/restore, run ordered core migrations, build from lockfiles, restart only relevant services and smoke test. AAA and telemetry have separate schema and recovery procedures. Synthetic restore acceptance does not authorize their deployment. No GitHub Actions; all builds and tests remain in isolated LXC QA.

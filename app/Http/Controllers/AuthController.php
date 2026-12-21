@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Domain\Identity\Audit;
 use App\Domain\Identity\IdentitySession;
+use App\Domain\Identity\MembershipScope;
 use App\Domain\Identity\OrganizationAccess;
 use App\Domain\Identity\Registration;
 use App\Domain\Identity\Totp;
@@ -97,7 +98,10 @@ final class AuthController
 
     public function logout(Request $request): JsonResponse
     {
-        Audit::record('identity.logged_out', $request->user()->id);
+        DB::transaction(function () use ($request): void {
+            IdentitySession::revoke($request->user(), $request->session()->getId());
+            Audit::record('identity.logged_out', $request->user()->id);
+        });
         Auth::logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
@@ -128,7 +132,7 @@ final class AuthController
         DB::transaction(function () use ($request, $session): void {
             $target = $this->activeSessions($request)->first(fn ($row) => hash_equals(hash('sha256', $row->id), $session));
             abort_unless($target, 404);
-            $deleted = DB::table('sessions')->where('id', $target->id)->where('user_id', $request->user()->id)->delete();
+            $deleted = IdentitySession::revoke($request->user(), $target->id);
             abort_unless($deleted, 404);
             Audit::record('identity.session_revoked', $request->user()->id);
         });
@@ -138,9 +142,15 @@ final class AuthController
 
     private function activeSessions(Request $request)
     {
-        return DB::table('sessions')->where('user_id', $request->user()->id)
+        $sessions = DB::table('sessions')->where('user_id', $request->user()->id)
             ->where('last_activity', '>=', now()->subMinutes((int) config('session.lifetime'))->timestamp)
             ->orderByDesc('last_activity')->orderBy('id')->limit(100)->get(['id', 'last_activity']);
+
+        $revoked = DB::table('identity_session_revocations')->where('user_id', $request->user()->id)
+            ->whereIn('session_ref', $sessions->map(fn ($row) => hash('sha256', $row->id)))
+            ->pluck('session_ref')->flip();
+
+        return $sessions->reject(fn ($row) => $revoked->has(hash('sha256', $row->id)))->values();
     }
 
     private function identityResponse(Request $request, int $status = 200): JsonResponse
@@ -150,7 +160,7 @@ final class AuthController
             ->join('organizations as o', 'm.organization_id', '=', 'o.id')
             ->where('m.user_id', $user->id)
             ->orderBy('o.id')
-            ->get(['m.id', 'm.organization_id', 'm.is_owner', 'o.name', 'o.slug', 'o.mfa_required'])
+            ->get(['m.id', 'm.organization_id', 'm.is_owner', 'm.access_scope', 'o.name', 'o.slug', 'o.mfa_required'])
             ->filter(fn ($m) => $user->phone_verified_at !== null && (! $m->mfa_required || $user->mfa_secret !== null))
             ->values()
             ->map(fn ($m) => [
@@ -160,6 +170,7 @@ final class AuthController
                 'is_owner' => (bool) $m->is_owner,
                 'mfa_required' => (bool) $m->mfa_required,
                 'permissions' => OrganizationAccess::permissions($m),
+                'access_scope' => MembershipScope::of($m),
             ]);
 
         return response()->json([
@@ -171,6 +182,8 @@ final class AuthController
                 'phone_verified' => $user->phone_verified_at !== null,
                 'mfa_enabled' => $user->mfa_secret !== null,
                 'mfa_required' => OrganizationAccess::requiresMfa($user),
+                'recovery_operator' => $user->phone_verified_at !== null && $user->mfa_secret !== null
+                    && DB::table('identity_recovery_operators')->where('user_id', $user->id)->whereNull('revoked_at')->exists(),
                 'organizations' => $memberships,
             ],
             'meta' => ['csrf_token' => $request->session()->token()],
