@@ -1,8 +1,8 @@
 # PR #8 — rebased M3.2 integration QA
 
-**Date:** 21 December 2026  
-**Branch:** `feat/m3-device-adapter-fixtures-v2-20261221`  
-**Code/test head:** `0f90096a60480c5b574955f937a0c7e71efbda34`  
+**Date:** 21 December 2026
+**Branch:** `feat/m3-device-adapter-fixtures-v2-20261221`
+**Code/test head:** `0f90096a60480c5b574955f937a0c7e71efbda34`
 **Base:** cumulative PR #6 head `ed6593662da4e7cbecc47623f53ddb32d76d0b67`
 
 All tests ran in isolated CT157 QA databases. No staging or production database, customer device, payment provider transaction, or production network was used.
