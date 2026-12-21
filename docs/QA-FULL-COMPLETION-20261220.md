@@ -4,7 +4,7 @@
 
 ## V2 as-built verification
 
-The deployed **application/artifact SHA is `a57079abf6bb7f2ac59d050a3a987eb74aa49f8a`**. This documentation-only update does not rebuild, redeploy, change application source or repeat broad QA. A later documentation HEAD must not be reported as the installed application SHA.
+The active staging **application SHA is `e6d621cbcc721a9ddecea82287c597c2d8d9b463`**. It contains the one-file Tripay JSON-payload correction in `app/Domain/Billing/TriPay.php`; the NOC/collector binary remains the matching unchanged `a57079abf6bb7f2ac59d050a3a987eb74aa49f8a` build. Later documentation-only branch heads must not be reported as installed application SHAs.
 
 | Final gate | Observed result |
 | --- | --- |
@@ -14,13 +14,13 @@ The deployed **application/artifact SHA is `a57079abf6bb7f2ac59d050a3a987eb74aa4
 | Actual AAA upgrade | Fresh backup actually restored before additive 10 → 12 table upgrade. Original schema/data/ACLs and sequence state preserved; new tables empty. Authentication daemon remained inactive. |
 | Actual staging browser | Eight cases passed through the existing owner's real sign-in: pinned HTTPS and exact build assets, secure session/CSRF, six desktop and mobile navigation sections, dark mode, logout and revoked-session rejection. 51 API responses; no page/server/asset errors or business writes. Actual empty states were retained. |
 | Enabled FPM NOC read path | Active global configuration, no per-request overrides; packaged reader used verified TLS and returned missing/unknown state in 34.507 ms. No observation or customer data was fabricated. |
-| Public callback routing | Activation 19 checks, actual rollback 5 checks plus old-path GET 404, reapply 19 checks passed. POST and exactly 16,384-byte POST returned expected disabled-provider 503; GET 405; 16,385-byte POST 413. No Set-Cookie, no-store, and unchanged public root/noncallback API status and body hashes. |
+| Public callback routing | Callback-only activation 19 checks, actual rollback 5 checks plus old-path GET 404, and reapply 19 checks passed. The earlier disabled-provider POST 503/size-limit checks remain historical evidence. Current sandbox-enabled staging GET returns 405 and a synthetic invalid-signature POST returns 403 without Set-Cookie. No valid callback/payment was generated during the 21 December audit. |
 
 The telemetry workload retained its 301-second context, 10-second drain bound and six-minute Go test timeout, with `fsync`, `synchronous_commit`, `full_page_writes` and JIT enabled. Source, workload and assertions were unchanged. The finite synthetic result does not establish a production subscriber capacity, multi-device fan-out limit or long-running service-level objective.
 
 Earlier failed load trials remain evidence: storage/resource contention exceeded the original bound; a subsequent isolated run reached its quality phase but found a missing JIT library. Correcting the owned runtime dependency and resource placement allowed the same complete workload to pass. Success is not attributed to the WAL-buffer adjustment alone. The first staging-browser attempt used an incorrect same-origin CSRF expectation; the installed Laravel 13 [origin verification and token fallback](https://laravel.com/php/docs/13.x/csrf#origin-verification) justified correcting only the private helper, retaining the required 419 fallback check and preserving the failed result. An auxiliary callback rollback probe also failed an unclassified status assumption; its log was retained, and a subsequent bounded verified-TLS GET established the old 404 response. No failure was silently converted into a pass.
 
-**Open live/production gates:** rotated sandbox credentials and actual provider transactions/callback reconciliation; independent CHR approval and actual PPPoE/RADIUS/IPoE/IPv6 device acceptance; reviewed production mappings, pilot selection and final cutover approval. The callback is deployed with TriPay disabled, so 503 is expected readiness behavior, not a provider transaction success. Private administration and internal services remain private. Detailed receipts, inventories and failed-run artifacts remain outside this repository.
+**Open live/production gates:** independently verify sandbox credential rotation before production, configure and validate the production merchant/callback separately, obtain independent CHR active-session approval, and complete device-specific PPPoE/RADIUS/AAA/IPoE/IPv6, CPE/OLT and GIS/PON acceptance. Review production mappings, pilot selection and final cutover approval. TriPay is enabled in sandbox mode only; sandbox tests are not production acceptance. Private administration and internal services remain private. Detailed receipts, inventories and failed-run artifacts remain outside this repository.
 
 ## Historical pre-V2 report
 
