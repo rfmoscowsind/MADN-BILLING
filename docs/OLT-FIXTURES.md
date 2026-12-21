@@ -48,3 +48,29 @@ sufficient rollback; no persistent state exists.
 Tests: run the CPE feature suites and TestOLTFixture Go tests in the
 authorized isolated LXC, with synthetic data. This documentation does not
 assert live compatibility.
+
+## Public vendor/API documentation cross-check (21 December 2026)
+
+The public documentation confirms management capabilities, not the exact
+candidate OIDs above:
+
+- VSOL's [V1600GS product page](https://www.vsol.id/products/single-pon-gpon-olt)
+  describes the single-PON product. The [V1600GS web manual v1.0](https://www.vsolbr.com.br/wp-content/uploads/2026/11/EnglishGPON-OLT-V1600GS-R-WEB-User-Manual_V1.0.pdf)
+  documents SNMPv1/v2 and SNMPv3 management configuration, ONU inventory and
+  traffic views. It does not certify the enterprise/index/value layout used
+  by this fixture for the exact installed firmware.
+- HSGQ's [official OLT download index](https://www.hsgq.com/OLT-dc280351.html)
+  lists a G01 datasheet. This public listing alone does not provide a verified
+  G01ID firmware-specific MIB or prove that the fixture's enterprise/index
+  mapping matches an installed unit.
+- GenieACS's [official NBI API reference](https://docs.genieacs.com/en/latest/api-reference.html)
+  documents GET device queries with parameter projection. It separately
+  documents POST device tasks (including parameter refresh), so this MVP's
+  cache-only reader must stay on the GET path and must not enqueue refresh
+  tasks.
+
+The public references do not close live acceptance. Exact installed hardware,
+firmware, sysObjectID, per-PON indexing, SNMP access mode, optical units,
+scaling, direction and zero/unavailable sentinels still require an independently
+authorized, bounded read-only sample. No OID or device identity should be
+inferred from a vendor family name or fixture test.
