@@ -209,7 +209,7 @@ func TestRadiusSyntheticReadOnlyIntegration(t *testing.T) {
 	start := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Minute)
 	updated := start.Add(30 * time.Second)
 	// Exact NAS scoping, stopped records excluded, missing timestamp not refreshed.
-	_, e = conn.Exec(ctx, "INSERT INTO public.radacct(acctuniqueid,username,nasipaddress,acctstarttime,acctupdatetime,acctstoptime,acctsessiontime,acctinputoctets,acctoutputoctets) VALUES ('a','qa-private-name','192.0.2.1',$1,$2,NULL,30,123,456),('b','qa-other-nas','192.0.2.2',$1,$2,NULL,30,100,200),('c','qa-stopped','192.0.2.1',$1,$2,$2,30,100,200),('d','qa-missing-update','192.0.2.1',$1,NULL,NULL,30,100,200)", start, updated)
+	_, e = conn.Exec(ctx, "INSERT INTO public.radacct(acctuniqueid,acctsessionid,username,nasipaddress,acctstarttime,acctupdatetime,acctstoptime,acctsessiontime,acctinputoctets,acctoutputoctets) VALUES ('a','sess-a','qa-private-name','192.0.2.1',$1,$2,NULL,30,123,456),('b','sess-b','qa-other-nas','192.0.2.2',$1,$2,NULL,30,100,200),('c','sess-c','qa-stopped','192.0.2.1',$1,$2,$2,30,100,200),('d','sess-d','qa-missing-update','192.0.2.1',$1,NULL,NULL,30,100,200)", start, updated)
 	check(t, e)
 	t.Setenv("QA_RADIUS_DSN", dsn)
 	stream := example(time.Now()).Stream
