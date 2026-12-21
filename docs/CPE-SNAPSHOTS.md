@@ -21,7 +21,7 @@ Successful responses use `{ "data": { ... } }`. Missing devices return a success
 | `MADN_CPE_ENABLED` | Explicitly enable the cached reader in an authorized environment |
 | `MADN_PROVISIONING_ORGANIZATION_ID` | Existing organization scope setting; must equal the requested organization and stored binding organization |
 | `MADN_ACS_READ_JSON` | HTTPS NBI origin; optional complete Basic-auth pair and readable CA file; no URL credentials, query, fragment or path prefix |
-| `MADN_CPE_PROFILES_JSON` | Dictionary keyed by exact NAS UUID; verified parameter paths and explicit WAN scope |
+| `MADN_CPE_PROFILES_JSON` | Dictionary keyed by exact NAS UUID; legacy profile or exact binding profiles |
 | `cpe.freshness_seconds` | Server-side configuration, default 900; valid range 60–3600 seconds |
 
 Keep transport credentials in private runtime configuration. The existing organization variable's name does not imply permission to enable provisioning writes. This implementation supports the one configured ACS organization; an unmatched organization fails closed.
@@ -49,6 +49,55 @@ The following is the **synthetic test profile**, not a model compatibility claim
 ```
 
 A single profile applies to every eligible binding on that NAS. Enable `single_pppoe` only where the configured paths and WAN semantics have been verified for the relevant devices. A mixed fleet or ambiguous multi-WAN topology needs a validated mapping before it can report WAN status. `unsupported` can expose verified generic metadata while keeping WAN fields null and unsupported; it still requires fresh serial and username correlation. Omit an unverified NAS profile to prevent its ACS read entirely.
+
+## Mixed device fleets and explicit WAN selection
+
+For a NAS with differing devices or WAN paths, use a NAS entry containing only a
+`bindings` dictionary keyed by the confirmed, unreleased binding UUID. Each
+entry has the existing `wan_scope` and `paths`, plus exact, operator-verified
+`expected_model` and `expected_firmware`. The following is a synthetic example
+(no claim of compatibility with a particular vendor):
+
+```json
+{
+  "00000000-0000-4000-8000-000000000815": {
+    "bindings": {
+      "00000000-0000-4000-8000-000000000816": {
+        "wan_scope": "single_pppoe",
+        "expected_model": "QA Model A",
+        "expected_firmware": "qa-1.0",
+        "paths": {
+          "serial": "Device.Info.Serial",
+          "model": "Device.Info.Model",
+          "firmware": "Device.Info.Firmware",
+          "username": "Device.WAN.4.Username",
+          "wan_mode": "Device.WAN.4.ConnectionType",
+          "wan_status": "Device.WAN.4.ConnectionStatus"
+        }
+      }
+    }
+  }
+}
+```
+
+Different binding UUIDs can select different exact WAN instances on the same
+NAS. In this form, `single_pppoe` means one explicitly selected, verified PPP
+connection for that binding, not that the device physically has only one WAN.
+Mode/status paths, when supplied, must share the username path's exact parent.
+The old NAS-wide profile still works for verified homogeneous fleets; the two
+forms cannot be mixed for one NAS. There is no first-WAN fallback, wildcard,
+automatic model discovery, or fallback after a binding is released/recreated.
+An absent or invalid configured binding fails before contacting NBI (503).
+A stale, missing or different model/firmware observation produces unknown
+correlation and null values; matching the selected model/firmware never
+substitutes for fresh exact serial, PPP username and Inform evidence. The
+selected WAN is read with the existing single bounded GET and response schema.
+
+These private mappings are configuration, not a new approval workflow or
+automatic CPE onboarding system. Do not populate them from historical examples
+without authorized validation. Remove obsolete mapping entries on rebind.
+Rollback: disable the cached reader and restore the prior configuration/code.
+No migration or public API shape changes.
 
 ## Read boundary
 
@@ -92,9 +141,9 @@ The Broadband Forum [TR-098 data model](https://cwmp-data-models.broadband-forum
 
 Use the authorized isolated LXC and synthetic fixtures for all tests/builds. `CpeSnapshotTest` covers exact identity/query projection, a changed dynamic IP, disabled/configuration gates, strict and future dates, stale identity, mismatch, per-field quality, bridge/unsupported WAN, integer bounds, malformed/duplicate/wrong-device responses, redirect/compression rejection, generic errors and chunked body limits. Controller tests must exercise authentication, each permission, cross-organization/NAS/service scope, active binding and subscription checks, and release/identity change during the read. Record actual commands and results separately; fixtures do not prove real endpoint or device behavior.
 
-Before live enablement, verify the deployed GenieACS version and HTTPS/read-only access policy, exact device model and firmware, cached parameter shape/types/timestamps, stable identity correlation, configured WAN topology and absence of accidental task endpoints. Validate behavior using an explicitly authorized scoped read. These items are gates, not completed device checks. Multi-WAN selection, Wi-Fi/diagnostic capability and OLT optics remain outside this slice.
+Before live enablement, verify the deployed GenieACS version and HTTPS/read-only access policy, exact device model and firmware, cached parameter shape/types/timestamps, stable identity correlation, configured WAN topology and absence of accidental task endpoints. Validate behavior using an explicitly authorized scoped read. These items are gates, not completed device checks. Automatic multi-WAN discovery/selection, Wi-Fi/diagnostic capability and live OLT optics remain outside this slice. Explicit verified binding-scoped WAN selection is supported as described above.
 
-OLT support requires actual model/firmware evidence, matching vendor documentation or MIBs, scoped OLT/PON/ONU identity, and verified optical direction, units, scaling and unavailable-value sentinels. No universal OID, OEM equivalence or optical measurement is inferred from a product family name. This slice adds no OLT connection or write capability.
+OLT support requires actual model/firmware evidence, matching vendor documentation or MIBs, scoped OLT/PON/ONU identity, and verified optical direction, units, scaling and unavailable-value sentinels. No universal OID, OEM equivalence or optical measurement is inferred from a product family name. This slice adds no OLT connection or write capability. See [OLT-FIXTURES.md](OLT-FIXTURES.md) for the separate fixture-only candidate decoder.
 
 Rollback is to set `MADN_CPE_ENABLED=false` and restore the previous application/configuration version as needed. No business data, device configuration or collector history is changed by the snapshot reader.
 

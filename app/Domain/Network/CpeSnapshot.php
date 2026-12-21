@@ -173,6 +173,25 @@ class CpeSnapshot
             throw new RuntimeException('CPE snapshot unavailable');
         }
         $profile = config('cpe.profiles')[$binding->nas_id] ?? null;
+        // Mixed fleets use one explicitly approved WAN path per immutable binding.
+        $bindingScoped = is_array($profile) && array_key_exists('bindings', $profile);
+        if ($bindingScoped) {
+            if (array_keys($profile) !== ['bindings'] || ! is_array($profile['bindings'])
+                || ! is_string($binding->id ?? null)
+                || ! preg_match('/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/D', $binding->id)) {
+                throw new RuntimeException('CPE snapshot unavailable');
+            }
+            $profile = $profile['bindings'][$binding->id] ?? null;
+            if (! is_array($profile)
+                || array_diff(array_keys($profile), ['wan_scope', 'paths', 'expected_model', 'expected_firmware'])
+                || ! $this->boundedString($profile['expected_model'] ?? null, 128)
+                || ! $this->boundedString($profile['expected_firmware'] ?? null, 128)
+                || ! isset($profile['paths']['model'], $profile['paths']['firmware'])) {
+                throw new RuntimeException('CPE snapshot unavailable');
+            }
+        } elseif (is_array($profile) && (array_key_exists('expected_model', $profile) || array_key_exists('expected_firmware', $profile))) {
+            throw new RuntimeException('CPE snapshot unavailable');
+        }
         $ttl = config('cpe.freshness_seconds');
         if (! is_array($profile) || ! in_array($profile['wan_scope'] ?? null, ['single_pppoe', 'unsupported'], true)
             || ! is_array($profile['paths'] ?? null) || ! is_int($ttl) || $ttl < 60 || $ttl > 3600) {
@@ -192,6 +211,14 @@ class CpeSnapshot
         }
         if (count(array_unique($paths)) !== count($paths)) {
             throw new RuntimeException('CPE snapshot unavailable');
+        }
+        if ($bindingScoped && $profile['wan_scope'] === 'single_pppoe') {
+            $wan = substr($paths['username'], 0, strrpos($paths['username'], '.'));
+            foreach (['wan_mode', 'wan_status'] as $field) {
+                if (isset($paths[$field]) && substr($paths[$field], 0, strrpos($paths[$field], '.')) !== $wan) {
+                    throw new RuntimeException('CPE snapshot unavailable');
+                }
+            }
         }
 
         return [$transport, $profile, $ttl];
@@ -235,6 +262,14 @@ class CpeSnapshot
         }
         if ($serial['quality'] !== 'fresh' || $username['quality'] !== 'fresh') {
             return $result;
+        }
+        if (isset($profile['expected_model'])) {
+            foreach (['model', 'firmware'] as $name) {
+                $identity = $this->field($row, $profile['paths'][$name], $name, $ttl, $now);
+                if ($identity['quality'] !== 'fresh' || $identity['value'] !== $profile['expected_'.$name]) {
+                    return $result;
+                }
+            }
         }
         $result['correlation'] = 'matched';
         $result['state'] = $profile['wan_scope'] === 'single_pppoe' ? 'observed' : 'unknown';
