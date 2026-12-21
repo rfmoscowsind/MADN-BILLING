@@ -1,4 +1,6 @@
-# V2 implementation checkpoint
+# Historical V2 implementation checkpoint — superseded 21 December 2026
+
+> This checkpoint records an earlier incomplete QA state and is retained as historical evidence. It is superseded by [the cumulative V2 QA report](QA-FULL-COMPLETION-20261220.md) and [the current completeness status](COMPLETENESS-STATUS-20261221.md). Do not use the old pending/failing checklist below as the current release status.
 
 The V2 implementation extends the cumulative `feat/m3-topology-telemetry` branch from `aefd3899c1df8b0069f15b5012b0b6f8d82f784e`. It remains a draft development candidate. The acceptance ledger is in `FULL-COMPLETION-V2.md`; “implemented” there describes source availability, not a passing final release gate.
 
