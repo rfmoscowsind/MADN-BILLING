@@ -221,6 +221,69 @@ final class ProvisioningTest extends TestCase
         $adapter->apply($intent, 'synthetic', 'existing-qa-group', true);
     }
 
+    public function test_binding_panel_exposes_none_for_pppoe_and_none_acs_olt_for_device_sources(): void
+    {
+        $html = file_get_contents(resource_path('js/ObservedBindingPanel.vue'));
+        $this->assertIsString($html);
+        $this->assertStringContainsString("pppoeSource=ref<'nas'|'none'>", $html);
+        $this->assertStringContainsString("deviceSource=ref<'none'|'acs'|'olt'>", $html);
+        $this->assertStringContainsString('<label>Sumber PPPoE<select', $html);
+        $this->assertStringContainsString('<label>Sumber perangkat<select', $html);
+        $this->assertStringContainsString('ACS / GenieACS', $html);
+        $this->assertStringContainsString('OLT — adapter belum tersedia', $html);
+        $this->assertStringContainsString('OLT dapat dipilih, tetapi belum ada adapter live', $html);
+        $this->assertStringContainsString('reviewed.value=input', $html);
+        $this->assertStringContainsString('...reviewed.value', $html);
+    }
+
+    public function test_observed_binding_accepts_no_sources_and_acs_only_and_rejects_unavailable_olt(): void
+    {
+        $owner = $this->user('+6286200000811');
+        $org = $this->organization($owner);
+        $this->signIn($owner);
+        $base = "/api/v1/organizations/$org";
+        [$noneSub] = $this->subscriptionFixture($base);
+        [$acsSub] = $this->subscriptionFixture($base, 'acs-only');
+        [$nasSub, $nasProduct] = $this->subscriptionFixture($base, 'nas-only');
+        $net = $this->networkFixture($base, $nasProduct);
+        config(['network.enabled' => false, 'network.discovery_enabled' => true, 'network.organization_id' => $org,
+            'network.targets' => [$net['nas_id'] => ['url' => 'https://nas.qa.test', 'username' => 'qa', 'password' => 'synthetic']],
+            'network.acs' => ['url' => 'https://acs.qa.test', 'paths' => ['serial' => 'Device.Serial', 'username' => 'Device.Username', 'ip_address' => 'Device.IP']]]);
+        Http::fake(function ($request) {
+            if (str_starts_with($request->url(), 'https://acs.qa.test/devices')) {
+                return Http::response([['_id' => 'qa-device-none-ppp', '_lastInform' => now()->toIso8601String(),
+                    'Device' => ['Serial' => ['_value' => 'QA-ACS-ONLY', '_timestamp' => now()->toIso8601String()]]]]);
+            }
+            if (str_starts_with($request->url(), 'https://nas.qa.test/rest/ppp/active')) {
+                return Http::response([['name' => 'qa-nas-only', 'address' => '192.0.2.44', 'service' => 'pppoe']]);
+            }
+
+            return Http::response([], 404);
+        });
+        $path = "$base/network/bindings";
+        $this->postJson("$path/discover", ['pppoe_source' => 'none', 'device_source' => 'none'])->assertOk()
+            ->assertJsonPath('data.serial', null)->assertJsonPath('data.username', null);
+        $none = $this->postJson($path, ['pppoe_source' => 'none', 'device_source' => 'none', 'subscription_id' => $noneSub,
+            'note' => 'Verified service ownership', 'confirmed' => true, 'expected_serial' => null, 'expected_username' => null, 'expected_ip' => null])
+            ->assertCreated()->assertJsonPath('data.pppoe_source', 'none')->assertJsonPath('data.device_source', 'none');
+        $this->assertDatabaseHas('observed_network_bindings', ['id' => $none->json('data.id'), 'nas_id' => null, 'observed_at' => null]);
+        $acsInput = ['pppoe_source' => 'none', 'device_source' => 'acs', 'kind' => 'serial', 'value' => 'QA-ACS-ONLY'];
+        $this->postJson("$path/discover", $acsInput)->assertOk()->assertJsonPath('data.serial', 'QA-ACS-ONLY')
+            ->assertJsonPath('data.username', null)->assertJsonPath('data.ip_address', null);
+        $this->postJson($path, [...$acsInput, 'subscription_id' => $acsSub, 'note' => 'ACS-only evidence', 'confirmed' => true,
+            'expected_serial' => 'QA-ACS-ONLY', 'expected_username' => null, 'expected_ip' => null])->assertCreated()
+            ->assertJsonPath('data.pppoe_source', 'none')->assertJsonPath('data.device_source', 'acs');
+        $nasInput = ['pppoe_source' => 'nas', 'device_source' => 'none', 'nas_id' => $net['nas_id'], 'kind' => 'username', 'value' => 'qa-nas-only'];
+        $this->postJson("$path/discover", $nasInput)->assertOk()->assertJsonPath('data.username', 'qa-nas-only')
+            ->assertJsonPath('data.serial', null)->assertJsonPath('data.acs_device_id', null);
+        $this->postJson($path, [...$nasInput, 'subscription_id' => $nasSub, 'note' => 'PPPoE-only evidence', 'confirmed' => true,
+            'expected_serial' => null, 'expected_username' => 'qa-nas-only', 'expected_ip' => '192.0.2.44'])->assertCreated()
+            ->assertJsonPath('data.pppoe_source', 'nas')->assertJsonPath('data.device_source', 'none');
+        $this->postJson("$path/discover", ['pppoe_source' => 'none', 'device_source' => 'olt'])->assertStatus(503);
+        $this->assertDatabaseCount('network_intents', 0);
+        $this->assertDatabaseCount('provisioning_outbox', 0);
+    }
+
     public function test_observed_binding_requires_fresh_acs_and_nas_agreement_and_preserves_network(): void
     {
         $owner = $this->user('+6286200000802');

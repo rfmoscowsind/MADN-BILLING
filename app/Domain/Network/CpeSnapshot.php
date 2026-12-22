@@ -22,11 +22,11 @@ class CpeSnapshot
 
     // The controller owns membership/NAS/subscription authorization and must
     // recheck the active binding after this bounded external read completes.
-    public function read(int $organization, object $binding): array
+    public function read(int $organization, object $binding, ?string $profileNas = null): array
     {
         $sink = null;
         try {
-            [$transport, $profile, $ttl] = $this->configuration($organization, $binding);
+            [$transport, $profile, $ttl] = $this->configuration($organization, $binding, $profileNas);
             $deadline = hrtime(true) + 5_000_000_000;
             $paths = $profile['paths'];
             if ($profile['wan_scope'] !== 'single_pppoe') {
@@ -143,17 +143,19 @@ class CpeSnapshot
         ]);
     }
 
-    private function configuration(int $organization, object $binding): array
+    private function configuration(int $organization, object $binding, ?string $profileNas): array
     {
+        $hasPppoe = ($binding->pppoe_source ?? 'nas') === 'nas';
+        $profileNas = $binding->nas_id ?? $profileNas;
         if (config('cpe.enabled') !== true || $organization < 1
             || (int) config('network.organization_id') !== $organization
             || (int) ($binding->organization_id ?? 0) !== $organization
             || ! property_exists($binding, 'released_at') || $binding->released_at !== null
-            || ! is_string($binding->nas_id ?? null)
-            || ! preg_match('/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/D', $binding->nas_id)
+            || ! is_string($profileNas)
+            || ! preg_match('/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/D', $profileNas)
             || ! $this->boundedString($binding->acs_device_id ?? null, 255)
             || ! $this->boundedString($binding->serial ?? null, 128)
-            || ! $this->boundedString($binding->pppoe_username ?? null, 64)) {
+            || ($hasPppoe && ! $this->boundedString($binding->pppoe_username ?? null, 64))) {
             throw new RuntimeException('CPE snapshot unavailable');
         }
         if (! extension_loaded('curl') || ! function_exists('curl_init') || ! function_exists('curl_exec')) {
@@ -172,7 +174,7 @@ class CpeSnapshot
                 || str_contains($transport['username'], ':') || ! $this->boundedString($transport['password'], 4096)))) {
             throw new RuntimeException('CPE snapshot unavailable');
         }
-        $profile = config('cpe.profiles')[$binding->nas_id] ?? null;
+        $profile = config('cpe.profiles')[$profileNas] ?? null;
         // Mixed fleets use one explicitly approved WAN path per immutable binding.
         $bindingScoped = is_array($profile) && array_key_exists('bindings', $profile);
         if ($bindingScoped) {
@@ -198,7 +200,7 @@ class CpeSnapshot
             throw new RuntimeException('CPE snapshot unavailable');
         }
         $paths = $profile['paths'];
-        if (! isset($paths['serial'], $paths['username']) || count($paths) > 8
+        if (! isset($paths['serial']) || ($hasPppoe && ! isset($paths['username'])) || count($paths) > 8
             || array_diff(array_keys($paths), ['serial', 'username', ...self::FIELDS])) {
             throw new RuntimeException('CPE snapshot unavailable');
         }
@@ -251,16 +253,17 @@ class CpeSnapshot
 
             return $result;
         }
+        $hasPppoe = ($binding->pppoe_source ?? 'nas') === 'nas';
         $serial = $this->field($row, $profile['paths']['serial'], 'serial', $ttl, $now);
-        $username = $this->field($row, $profile['paths']['username'], 'username', $ttl, $now);
+        $username = $hasPppoe ? $this->field($row, $profile['paths']['username'], 'username', $ttl, $now) : null;
         if (($serial['quality'] === 'fresh' && $serial['value'] !== $binding->serial)
-            || ($username['quality'] === 'fresh' && $username['value'] !== $binding->pppoe_username)) {
+            || ($hasPppoe && $username['quality'] === 'fresh' && $username['value'] !== $binding->pppoe_username)) {
             $result['state'] = 'identity_mismatch';
             $result['correlation'] = 'mismatch';
 
             return $result;
         }
-        if ($serial['quality'] !== 'fresh' || $username['quality'] !== 'fresh') {
+        if ($serial['quality'] !== 'fresh' || ($hasPppoe && $username['quality'] !== 'fresh')) {
             return $result;
         }
         if (isset($profile['expected_model'])) {

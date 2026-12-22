@@ -368,6 +368,7 @@ final class TriPayController
         // Authoritative detail is fetched outside the ledger transaction, never inferred from callback status.
         $data = TriPay::detail($reference);
         DB::transaction(function () use ($organization, $id, $reference, $data): void {
+            DB::statement("SET LOCAL TIME ZONE 'UTC'");
             $this->lock($organization);
             $row = $this->checkout($organization, $id);
             abort_if($row->provider_reference !== null && $row->provider_reference !== $reference, 409, 'Provider reference mismatch.');

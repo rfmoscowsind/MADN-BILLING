@@ -142,7 +142,8 @@ final class PortalController
         $observed = DB::table('observed_network_bindings as n')->join('subscriptions as s', function ($join): void {
             $join->on('s.organization_id', '=', 'n.organization_id')->on('s.id', '=', 'n.subscription_id');
         })->where('n.organization_id', $organization)->where('n.subscription_id', $subscription)->where('s.customer_id', $customer)
-            ->whereNull('n.released_at')->first(['n.id', 'n.nas_id', 'n.pppoe_username', 'n.created_at as ownership_start', DB::raw("'observed' as ownership_source")]);
+            ->whereNull('n.released_at')->where('n.pppoe_source', 'nas')->whereNotNull('n.pppoe_username')
+            ->first(['n.id', 'n.nas_id', 'n.pppoe_username', 'n.created_at as ownership_start', DB::raw("'observed' as ownership_source")]);
         if ($observed) {
             return $observed;
         }

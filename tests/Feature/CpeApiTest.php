@@ -114,6 +114,32 @@ final class CpeApiTest extends TestCase
         $this->readCpe($f['service'].'/cpe')->assertNotFound()->assertDontSee('previous-device-result');
     }
 
+    public function test_acs_only_binding_is_visible_on_nas_scoped_cpe_route(): void
+    {
+        $f = $this->fixture();
+        DB::table('observed_network_bindings')->where('id', $f['binding'])->update([
+            'nas_id' => null, 'pppoe_source' => 'none', 'device_source' => 'acs',
+            'pppoe_username' => null, 'observed_ip' => null, 'observed_at' => null,
+        ]);
+        config([
+            'cpe.enabled' => true, 'cpe.freshness_seconds' => 900,
+            'network.organization_id' => $f['org'], 'network.acs' => ['url' => 'https://acs.qa.test'],
+            'cpe.profiles' => [$f['nas'] => ['wan_scope' => 'unsupported', 'paths' => [
+                'serial' => 'Device.Info.Serial',
+            ]]],
+        ]);
+        $stamp = now()->subSeconds(15)->toISOString();
+        Http::fake(['https://acs.qa.test/*' => Http::response([[
+            '_id' => 'QA-DEVICE', '_lastInform' => $stamp,
+            'Device' => ['Info' => ['Serial' => ['_value' => 'QA-SERIAL', '_timestamp' => $stamp]]],
+        ]])]);
+        $this->readCpe($f['service'].'/cpe')->assertOk()
+            ->assertJsonPath('data.correlation', 'matched')->assertJsonPath('data.state', 'unknown');
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request): bool => $request->method() === 'GET'
+            && str_starts_with($request->url(), 'https://acs.qa.test/devices?'));
+    }
+
     public function test_disabled_cpe_is_unavailable_and_sends_no_request(): void
     {
         $f = $this->fixture();

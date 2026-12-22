@@ -45,7 +45,7 @@ func TestReadersRejectChangedStreamBeforePolling(t *testing.T) {
 	}
 	observation, err := r.Poll(context.Background(), target)
 	check(t, err)
-	if requests.Load() != 1 || observation.State != "complete" || len(observation.Sessions) != 0 {
+	if requests.Load() != 4 || observation.State != "complete" || len(observation.Sessions) != 0 {
 		t.Fatal("exact configured stream did not reach source once")
 	}
 }

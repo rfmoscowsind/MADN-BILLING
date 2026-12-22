@@ -8,7 +8,7 @@ use RuntimeException;
 
 final class GenieAcs
 {
-    public function find(int $organization, string $kind, string $value): array
+    public function find(int $organization, string $kind, string $value, bool $includePppoe = true): array
     {
         $config = config('network.acs');
         $paths = $config['paths'] ?? [];
@@ -21,7 +21,7 @@ final class GenieAcs
             || (isset($config['ca_file']) && (! is_string($config['ca_file']) || ! is_readable($config['ca_file'])))) {
             throw new RuntimeException('acs_not_configured');
         }
-        foreach (['serial', 'username', 'ip_address'] as $field) {
+        foreach ($includePppoe ? ['serial', 'username', 'ip_address'] : ['serial'] as $field) {
             if (! is_string($paths[$field] ?? null) || ! preg_match('/^[A-Za-z][A-Za-z0-9_.-]+$/D', $paths[$field])) {
                 throw new RuntimeException('acs_paths_not_configured');
             }
@@ -32,7 +32,7 @@ final class GenieAcs
         }
         $response = $client->get(rtrim($url, '/').'/devices', [
             'query' => json_encode([$paths[$kind].'._value' => $value], JSON_THROW_ON_ERROR),
-            'projection' => implode(',', ['_id', '_lastInform', ...array_values($paths)]),
+            'projection' => implode(',', ['_id', '_lastInform', ...($includePppoe ? array_values($paths) : [$paths['serial']])]),
             'limit' => 2,
         ]);
         $rows = $response->json();
@@ -45,7 +45,8 @@ final class GenieAcs
             throw new RuntimeException('acs_stale');
         }
         $timestamps = [strtotime($row['_lastInform'])];
-        foreach (['serial', 'username', 'ip_address'] as $field) {
+        $fields = $includePppoe ? ['serial', 'username', 'ip_address'] : ['serial'];
+        foreach ($fields as $field) {
             $param = data_get($row, $paths[$field]);
             if (! is_array($param) || ! is_string($param['_value'] ?? null) || ! $this->fresh($param['_timestamp'] ?? null)) {
                 throw new RuntimeException('acs_parameter_stale');
@@ -54,10 +55,12 @@ final class GenieAcs
             $timestamps[] = strtotime($param['_timestamp']);
         }
         if ($result[$kind] !== $value || ! preg_match('/^[A-Za-z0-9._-]{1,128}$/D', $result['serial'])
-            || ! preg_match('/^[a-z0-9][a-z0-9._@-]{0,63}$/D', $result['username'])
-            || ! filter_var($result['ip_address'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+            || ($includePppoe && (! preg_match('/^[a-z0-9][a-z0-9._@-]{0,63}$/D', $result['username'])
+                || ! filter_var($result['ip_address'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)))) {
             throw new RuntimeException('acs_identity_mismatch');
         }
+        $result['username'] ??= null;
+        $result['ip_address'] ??= null;
         // Keep the oldest source evidence timestamp across reads and lock waits.
         $result['observed_at'] = CarbonImmutable::createFromTimestampUTC(min($timestamps))->toIso8601String();
 

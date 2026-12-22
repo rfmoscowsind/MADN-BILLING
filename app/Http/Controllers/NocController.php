@@ -215,7 +215,7 @@ final class NocController
     {
         return DB::table('observed_network_bindings as b')->join('subscriptions as s', function ($join): void {
             $join->on('s.organization_id', '=', 'b.organization_id')->on('s.id', '=', 'b.subscription_id');
-        })->where('b.organization_id', $organization)->where('b.nas_id', $nas)
+        })->where('b.organization_id', $organization)->where('b.nas_id', $nas)->where('b.pppoe_source', 'nas')
             ->whereNull('b.released_at')->whereNotIn('s.status', ['cancelled', 'terminated'])
             ->whereIn('b.subscription_id', MembershipScope::subscriptionIds($request->user(), $organization));
     }

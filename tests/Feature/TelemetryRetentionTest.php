@@ -33,6 +33,6 @@ final class TelemetryRetentionTest extends TestCase
         $this->getJson('/api/v1/organizations/'.($org + 1000).'/telemetry/retention')->assertNotFound();
         $this->assertSame(2, DB::table('audit_events')->where('event', 'telemetry.retention_configured')->count());
         $this->assertDatabaseCount('invoices', 0);
-        $this->assertDatabaseCount('payments',0);
+        $this->assertDatabaseCount('payments', 0);
     }
 }

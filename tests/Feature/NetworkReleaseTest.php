@@ -137,6 +137,6 @@ final class NetworkReleaseTest extends TestCase
         $mapping = $this->postJson("$base/network/mappings", ['nas_id' => $nas, 'product_id' => $product, 'product_revision' => 1, 'local_profile' => 'release-qa', 'radius_group' => 'release-qa'])->assertCreated()->json('data.id');
         $id = $this->postJson("$base/subscriptions/$sub/network-intent", ['nas_id' => $nas, 'pool_id' => $pool, 'mapping_id' => $mapping, 'ip_address' => '192.0.2.10', 'pppoe_username' => 'release-qa'])->assertCreated()->json('data.id');
 
-        return [$user, $org, $base, $sub, DB::table('network_intents')->where('id',$id)->first()];
+        return [$user, $org, $base, $sub, DB::table('network_intents')->where('id', $id)->first()];
     }
 }

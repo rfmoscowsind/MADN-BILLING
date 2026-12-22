@@ -347,7 +347,7 @@ final class NetworkPlanController
                 ->whereNotExists(function ($query) use ($pool): void {
                     $query->selectRaw('1')->from('network_intents as i')->whereColumn('i.organization_id', 'observed_network_bindings.organization_id')
                         ->whereColumn('i.subscription_id', 'observed_network_bindings.subscription_id')->whereColumn('i.pppoe_username', 'observed_network_bindings.pppoe_username')
-                        ->whereColumn('i.nas_id', 'observed_network_bindings.nas_id')->where('i.pool_id', $pool->id)->where('i.access_mode', 'pppoe_dynamic');
+                        ->whereColumn('i.nas_id', 'observed_network_bindings.nas_id')->where('i.pool_id', $pool->id)->where('i.access_mode', 'pppoe_dynamic')->where('observed_network_bindings.pppoe_source', 'nas');
                 })->exists() : $observed->where('observed_ip', $input['ip_address'])->exists(), 409);
             $id = (string) Str::uuid();
             DB::table('network_intents')->insert([

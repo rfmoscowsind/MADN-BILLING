@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"net/http"
@@ -28,24 +29,42 @@ func routerTestCA(t *testing.T, server *httptest.Server) string {
 func TestRouterReadOnlyTLSAndDirection(t *testing.T) {
 	t.Setenv("QA_ROUTER_USER", "fixture-user")
 	t.Setenv("QA_ROUTER_PASSWORD", "fixture-password")
-	var requests atomic.Int32
+	var requests, interfaceReads atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		u, p, ok := r.BasicAuth()
-		if r.Method != "GET" || r.URL.Path != "/rest/ppp/active" || r.URL.Query().Get("service") != "pppoe" || r.URL.Query().Get(".proplist") != ".id,name,service,session-id,uptime,bytes" || !ok || u != "fixture-user" || p != "fixture-password" {
+		if r.Method != http.MethodGet || !ok || u != "fixture-user" || p != "fixture-password" {
 			t.Error("unexpected RouterOS request")
-			w.WriteHeader(400)
+			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		fmt.Fprint(w, "[{\".id\":\"*1\",\"name\":\"qa/raw subscriber\",\"service\":\"pppoe\",\"session-id\":\"S1\",\"uptime\":\"1w2d03:04:05\",\"bytes\":\"9000/500\"},{\".id\":\"*2\",\"name\":\"not-pppoe\",\"service\":\"l2tp\",\"session-id\":\"S2\"}]")
+		switch r.URL.Path {
+		case "/rest/ppp/active":
+			if r.URL.Query().Get("service") != "pppoe" || r.URL.Query().Get(".proplist") != "name,service,session-id,uptime" {
+				t.Error("unexpected active query")
+			}
+			fmt.Fprint(w, `[{"name":"qa/raw subscriber","service":"pppoe","session-id":"S1","uptime":"1w2d03:04:05"}]`)
+		case "/rest/interface":
+			if r.URL.Query().Get(".proplist") != ".id,name,type,dynamic,running,rx-byte,tx-byte" {
+				t.Error("unexpected interface query")
+			}
+			n := interfaceReads.Add(1)
+			tx, rx := "8900", "400"
+			if n%2 == 0 {
+				tx, rx = "9000", "500"
+			}
+			fmt.Fprintf(w, `[{".id":"*if1","name":"<pppoe-qa/raw subscriber>","type":"pppoe-in","dynamic":"true","running":"true","tx-byte":"%s","rx-byte":"%s"}]`, tx, rx)
+		default:
+			t.Errorf("unexpected RouterOS path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
 	}))
 	defer server.Close()
-	ca := routerTestCA(t, server)
-	target := Target{Stream: example(time.Now()).Stream}
-	cfg := RouterTarget{Origin: server.URL, UsernameEnv: "QA_ROUTER_USER", PasswordEnv: "QA_ROUTER_PASSWORD", CAFile: ca, CountersVerified: true}
+	cfg := RouterTarget{Origin: server.URL, UsernameEnv: "QA_ROUTER_USER", PasswordEnv: "QA_ROUTER_PASSWORD", CAFile: routerTestCA(t, server)}
 	reader, e := NewRouterReader(cfg, qaKey())
 	check(t, e)
 	defer reader.client.CloseIdleConnections()
+	target := Target{Stream: example(time.Now()).Stream}
 	a, e := reader.Poll(context.Background(), target)
 	check(t, e)
 	if a.State != "complete" || len(a.Sessions) != 1 {
@@ -53,7 +72,7 @@ func TestRouterReadOnlyTLSAndDirection(t *testing.T) {
 	}
 	row := a.Sessions[0]
 	if !same(row.DownloadBytes, ptr(9000)) || !same(row.UploadBytes, ptr(500)) || !same(row.UptimeSeconds, ptr(788645)) {
-		t.Fatalf("counter or uptime normalization failed")
+		t.Fatalf("counter direction or uptime normalization failed: state=%s down=%v up=%v uptime=%v", a.State, row.DownloadBytes, row.UploadBytes, row.UptimeSeconds)
 	}
 	if len(row.SessionKey) != 64 || len(row.SubscriberKey) != 64 || strings.Contains(row.SubscriberKey, "subscriber") {
 		t.Fatal("raw identity persisted")
@@ -76,8 +95,8 @@ func TestRouterReadOnlyTLSAndDirection(t *testing.T) {
 	defer reader2.client.CloseIdleConnections()
 	b, e = reader2.Poll(context.Background(), target)
 	check(t, e)
-	if b.Sessions[0].DownloadBytes != nil || b.Sessions[0].UploadBytes != nil {
-		t.Fatal("unverified counters emitted")
+	if !same(b.Sessions[0].DownloadBytes, ptr(9000)) || !same(b.Sessions[0].UploadBytes, ptr(500)) {
+		t.Fatal("production counter path incorrectly gated")
 	}
 	cfg.CAFile = ""
 	unknown, e := NewRouterReader(cfg, qaKey())
@@ -86,8 +105,40 @@ func TestRouterReadOnlyTLSAndDirection(t *testing.T) {
 	if _, e = unknown.Poll(context.Background(), target); e == nil {
 		t.Fatal("untrusted TLS accepted")
 	}
-	if requests.Load() != 4 {
-		t.Fatal("untrusted certificate reached application")
+	if requests.Load() != 16 {
+		t.Fatalf("unexpected request count: %d", requests.Load())
+	}
+}
+
+func TestRouterInterfaceCounterJoinRejectsResetsAndReuse(t *testing.T) {
+	active := []byte(`[{"name":"alice","service":"pppoe","session-id":"s1","uptime":"1m0s"}]`)
+	activeLater := []byte(`[{"name":"alice","service":"pppoe","session-id":"s1","uptime":"1m10s"}]`)
+	iface := func(id, tx, rx, dynamic, running string) []byte {
+		return []byte(`[{".id":"` + id + `","name":"<pppoe-alice>","type":"pppoe-in","dynamic":"` + dynamic + `","running":"` + running + `","tx-byte":"` + tx + `","rx-byte":"` + rx + `"}]`)
+	}
+	base, next := iface("*if1", "100", "200", "true", "true"), iface("*if1", "170", "260", "true", "true")
+	got, err := mergeRouterInterfaceCounters(active, base, next, activeLater)
+	check(t, err)
+	var rows []map[string]json.RawMessage
+	check(t, json.Unmarshal(got, &rows))
+	var pair string
+	check(t, json.Unmarshal(rows[0]["bytes"], &pair))
+	if pair != "170/260" {
+		t.Fatalf("wrong raw RouterOS TX/RX pair: %s", pair)
+	}
+	for name, tc := range map[string]struct{ ab, ib, ia, aa []byte }{
+		"session replacement":   {active, base, next, []byte(`[{"name":"alice","service":"pppoe","session-id":"s2","uptime":"1m10s"}]`)},
+		"interface replacement": {active, base, iface("*if2", "170", "260", "true", "true"), activeLater},
+		"counter regression":    {active, base, iface("*if1", "99", "260", "true", "true"), activeLater},
+		"not dynamic":           {active, iface("*if1", "100", "200", "false", "true"), next, activeLater},
+		"not running":           {active, base, iface("*if1", "170", "260", "true", "false"), activeLater},
+		"missing rx":            {active, base, []byte(`[{".id":"*if1","name":"<pppoe-alice>","type":"pppoe-in","dynamic":"true","running":"true","tx-byte":"170"}]`), activeLater},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := mergeRouterInterfaceCounters(tc.ab, tc.ib, tc.ia, tc.aa); err == nil {
+				t.Fatal("accepted discontinuous or incomplete sample")
+			}
+		})
 	}
 }
 
@@ -118,7 +169,7 @@ func TestRouterRejectsUnsafeOriginAndRedirect(t *testing.T) {
 	}
 }
 func TestRouterMalformedPartialMissingAndOverflow(t *testing.T) {
-	a := &RouterReader{key: qaKey(), countersVerified: true}
+	a := &RouterReader{key: qaKey()}
 	stream := example(time.Now()).Stream
 	at := time.Now()
 	for _, body := range []string{"null", "{}", "{\"error\":400}", "[", "[null,null]"} {
@@ -209,7 +260,7 @@ func TestRadiusSyntheticReadOnlyIntegration(t *testing.T) {
 	start := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Minute)
 	updated := start.Add(30 * time.Second)
 	// Exact NAS scoping, stopped records excluded, missing timestamp not refreshed.
-	_, e = conn.Exec(ctx, "INSERT INTO public.radacct(acctuniqueid,acctsessionid,username,nasipaddress,acctstarttime,acctupdatetime,acctstoptime,acctsessiontime,acctinputoctets,acctoutputoctets) VALUES ('a','sess-a','qa-private-name','192.0.2.1',$1,$2,NULL,30,123,456),('b','sess-b','qa-other-nas','192.0.2.2',$1,$2,NULL,30,100,200),('c','sess-c','qa-stopped','192.0.2.1',$1,$2,$2,30,100,200),('d','sess-d','qa-missing-update','192.0.2.1',$1,NULL,NULL,30,100,200)", start, updated)
+	_, e = conn.Exec(ctx, "INSERT INTO public.radacct(acctuniqueid,acctsessionid,username,nasipaddress,acctstarttime,acctupdatetime,acctstoptime,acctsessiontime,acctinputoctets,acctoutputoctets) VALUES ('a','qa-session-a','qa-private-name','192.0.2.1',$1,$2,NULL,30,123,456),('b','qa-session-b','qa-other-nas','192.0.2.2',$1,$2,NULL,30,100,200),('c','qa-session-c','qa-stopped','192.0.2.1',$1,$2,$2,30,100,200),('d','qa-session-d','qa-missing-update','192.0.2.1',$1,NULL,NULL,30,100,200)", start, updated)
 	check(t, e)
 	t.Setenv("QA_RADIUS_DSN", dsn)
 	stream := example(time.Now()).Stream

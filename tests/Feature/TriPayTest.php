@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Domain\Billing\TriPay;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -46,12 +47,19 @@ final class TriPayTest extends TestCase
         $this->signedCallback($id)->assertOk();
         $this->assertDatabaseCount('payments', 0);
         $status = 'PAID';
+        DB::statement("SET LOCAL TIME ZONE 'Asia/Jakarta'");
         $this->signedCallback($id)->assertOk()->assertJsonPath('success', true);
         $this->signedCallback($id)->assertOk();
         $this->assertDatabaseCount('payments', 1);
         $this->assertDatabaseCount('payment_allocations', 1);
         $this->assertDatabaseHas('payments', ['method' => 'tripay', 'amount_idr' => 100000, 'gateway_fee_idr' => 4000, 'verified_by' => null]);
-        $this->assertNotNull(DB::table('invoices')->where('id', $invoice)->value('paid_at'));
+        $now = now('UTC')->timestamp;
+        foreach ([DB::table('payments')->where('request_id', $id)->value('verified_at'),
+            DB::table('tripay_checkouts')->where('id', $id)->value('updated_at'),
+            DB::table('invoices')->where('id', $invoice)->value('paid_at')] as $timestamp) {
+            $this->assertNotNull($timestamp);
+            $this->assertLessThanOrEqual(5, abs(CarbonImmutable::parse($timestamp)->utc()->timestamp - $now));
+        }
         $this->getJson("$base/finance/summary")->assertOk()->assertJsonPath('data.allocated_idr', 100000)
             ->assertJsonPath('data.gateway_fee_idr', 4000)->assertJsonPath('data.customer_paid_idr', 104000);
         $this->assertSame(1, DB::table('installation_orders')->where('organization_id', $org)->where('status', 'ready_for_provisioning')->count());

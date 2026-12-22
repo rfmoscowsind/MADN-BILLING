@@ -103,7 +103,7 @@ func TestClosedHistoryIntegration(t *testing.T) {
 	}
 	insert := func(id, ip string, stop *time.Time, cause string) {
 		t.Helper()
-		_, e := src.Exec(ctx, "INSERT INTO public.radacct(acctuniqueid,acctsessionid,username,nasipaddress,acctstarttime,acctupdatetime,acctstoptime,acctsessiontime,acctinputoctets,acctoutputoctets,acctterminatecause) VALUES($1,$1,'qa-history-subscriber',$2::inet,$3,$4,$4,60,123,456,$5)", id, ip, from.Add(-time.Hour), stop, cause)
+		_, e := src.Exec(ctx, "INSERT INTO public.radacct(acctuniqueid,acctsessionid,username,nasipaddress,acctstarttime,acctupdatetime,acctstoptime,acctsessiontime,acctinputoctets,acctoutputoctets,acctterminatecause) VALUES($1,'qa-session-' || $1,'qa-history-subscriber',$2::inet,$3,$4,$4,60,123,456,$5)", id, ip, from.Add(-time.Hour), stop, cause)
 		check(t, e)
 	}
 	for i, id := range []string{"history-a", "history-b", "history-c", "history-d", "history-e"} {
