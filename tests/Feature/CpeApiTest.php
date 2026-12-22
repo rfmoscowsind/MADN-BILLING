@@ -23,7 +23,7 @@ final class CpeApiTest extends TestCase
     {
         parent::setUp();
         $this->assertSame('pgsql', DB::connection()->getDriverName());
-        $this->assertSame('madn_test', DB::connection()->getDatabaseName());
+        $this->assertSame(getenv('PR8_TEST_DATABASE') ?: 'madn_test', DB::connection()->getDatabaseName());
         Http::preventStrayRequests();
     }
 

@@ -20,7 +20,7 @@ final class BillingNewReadinessTest extends TestCase
     {
         parent::setUp();
         $this->assertSame('pgsql', DB::connection()->getDriverName());
-        $this->assertSame('madn_test', DB::connection()->getDatabaseName());
+        $this->assertSame(getenv('PR8_TEST_DATABASE') ?: 'madn_test', DB::connection()->getDatabaseName());
     }
 
     public function test_review_lists_missing_fields_without_guessing_or_exposing_contacts(): void
@@ -132,6 +132,47 @@ final class BillingNewReadinessTest extends TestCase
             $this->assertDatabaseCount('legacy_imports', $before);
         } finally {
             (new Filesystem)->deleteDirectory($root);
+        }
+    }
+
+    public function test_unmatched_admin_review_is_quarantined_and_restricted_members_cannot_read_or_stage_it(): void
+    {
+        $owner = $this->identityUser();
+        $org = $this->identityOrg($owner);
+        $this->identitySignIn($owner);
+        $base = "/api/v1/organizations/$org";
+        $path = "$base/migration/imports/billingnew/review";
+        $input = $this->snapshot();
+        $input['customers'][0]['access_type'] = 'static';
+        $input['customers'][0]['segment'] = null;
+        $input['customers'][0]['site_label'] = null;
+        $input['customers'][0]['site_address'] = null;
+        $input['customers'][] = [...$input['customers'][0], 'id' => 2, 'nama' => 'Another private synthetic name', 'nomor_hpwa' => '+6287123456790', 'paket_id' => 999, 'access_type' => 'pppoe'];
+        $input['expected_totals'] = ['customers' => 2, 'locations' => 2, 'services' => 2, 'open_items' => 0, 'opening_idr' => 0];
+        $tables = ['customer_accounts', 'service_locations', 'subscriptions', 'invoices', 'legacy_imports', 'legacy_import_keys', 'network_intents', 'billing_accounts', 'provisioning_outbox', 'observed_network_bindings', 'payments', 'installation_orders'];
+        $before = array_map(fn ($table) => DB::table($table)->count(), array_combine($tables, $tables));
+        $report = $this->postJson($path, $input)->assertOk()->assertJsonPath('data.status', 'review_required')->assertJsonPath('data.ready_for_planning', false)->assertJsonPath('data.source_totals.services', 2)->assertJsonPath('data.blocked_services', 2)->json('data');
+        $this->assertContains('static_adoption_review', $report['services'][0]['blockers']);
+        $this->assertContains('product_mapping_required', $report['services'][1]['blockers']);
+        $json = json_encode($report, JSON_THROW_ON_ERROR);
+        $this->assertStringNotContainsString('Another private synthetic name', $json);
+        $this->assertStringNotContainsString('+6287123456790', $json);
+        foreach ($tables as $table) {
+            $this->assertDatabaseCount($table, $before[$table]);
+        }
+        $this->postJson("$base/migration/imports/billingnew", $input)->assertUnprocessable();
+        foreach ($tables as $table) {
+            $this->assertDatabaseCount($table, $before[$table]);
+        }
+        $area = $this->areaFixture($org);
+        $staff = $this->identityUser();
+        $this->memberFixture($org, $staff, ['customers.read', 'subscriptions.read', 'catalog.read', 'billing.read', 'network.read', 'customers.manage', 'subscriptions.manage', 'billing.issue', 'network.manage', 'network.review', 'migration.import'], ['all' => false, 'area_ids' => [$area]]);
+        $this->identitySignIn($staff);
+        $this->postJson($path, $input)->assertForbidden();
+        $this->getJson("$base/migration/imports")->assertForbidden();
+        $this->postJson("$base/migration/imports/billingnew", $input)->assertForbidden();
+        foreach ($tables as $table) {
+            $this->assertDatabaseCount($table, $before[$table]);
         }
     }
 

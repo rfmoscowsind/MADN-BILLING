@@ -20,7 +20,7 @@ final class LegacyImportTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->assertSame('madn_test', DB::connection()->getDatabaseName());
+        $this->assertSame(getenv('PR8_TEST_DATABASE') ?: 'madn_test', DB::connection()->getDatabaseName());
         Http::preventStrayRequests();
     }
 
