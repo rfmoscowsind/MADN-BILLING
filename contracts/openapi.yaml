@@ -24045,8 +24045,8 @@
         }
       },
       "post": {
-        "summary": "Create or act on diagnostic reports",
-        "description": "Organization-scoped diagnostic reports operation handled by store. Requires authenticated session and the permission documented in docs/API.md for this module.",
+        "summary": "Create a bounded portal diagnostic report",
+        "description": "Creates customer observations and optionally reads one uniquely mapped ONU through the authorized read-only OLT adapter. The adapter is GET-only; no device write is performed. Missing configuration, mapping or read data does not fail the report. Optics are observations, not a diagnosis.",
         "parameters": [
           {
             "name": "binding",

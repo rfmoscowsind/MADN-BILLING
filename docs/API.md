@@ -161,3 +161,8 @@ The organization-scoped voucher product, batch, voucher, redemption and trial-po
 ## Lampiran tiket
 
 `POST /api/v1/organizations/{organization}/tickets/{ticket}/attachments` (multipart file, maks 5 MB, allowlist png/jpg/jpeg/webp/pdf/txt dengan verifikasi magic bytes), `GET …/tickets/{ticket}/attachments`, dan unduhan privat `GET …/ticket-attachments/{attachment}` (`Content-Disposition: attachment`, `nosniff`, `no-store`). Lampiran `internal` hanya untuk pemegang `helpdesk.internal`. Lihat [HELPDESK-NOTIFICATIONS.md](HELPDESK-NOTIFICATIONS.md).
+
+
+## Portal diagnostic optics
+
+`POST /me/portal/{binding}/services/{subscription}/diagnostic-reports` tetap menerima hanya observasi pelanggan yang dibatasi; tidak ada field diagnosis atau optik input. Dengan OLT HTTPS yang dikonfigurasi untuk organisasi dan satu binding terobservasi aktif yang memetakan serial ONU unik, server menyimpan pembacaan optik yang tersedia dari adapter GET-only. Jika config, pemetaan, transport, atau data optik tidak tersedia, laporan tetap `201` dengan `cpe_optics: null` dan alasan `olt_not_configured`, `onu_not_mapped`, atau `olt_read_failed`. Tidak ada write/save/reboot ke OLT; nilai baca tidak merupakan diagnosis. Lihat [BOOSTERS-DIAGNOSTICS.md](BOOSTERS-DIAGNOSTICS.md).

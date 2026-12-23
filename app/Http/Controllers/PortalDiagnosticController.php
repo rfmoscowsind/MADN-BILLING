@@ -39,6 +39,8 @@ final class PortalDiagnosticController
             'speedtest_duration_ms' => ['nullable', 'required_with:speedtest_bytes', 'integer', 'between:100,120000'],
             'notes' => ['nullable', 'string', 'max:500'],
         ]);
+        // Recheck portal ownership immediately before any external OLT read.
+        PortalAccess::binding($request->user(), $binding);
         $row = Diagnostics::submit((int) $account->organization_id, $sub, $binding, $request->user()->id, $data);
         PortalAccess::binding($request->user(), $binding);
 
