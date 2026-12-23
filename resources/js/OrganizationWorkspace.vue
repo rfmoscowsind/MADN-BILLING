@@ -6,6 +6,7 @@ import CatalogWorkspace from './CatalogWorkspace.vue';
 import InstallationQueue from './InstallationQueue.vue';
 import FinanceWorkspace from './FinanceWorkspace.vue';
 import NetworkWorkspace from './NetworkWorkspace.vue';
+import DnsWorkspace from './DnsWorkspace.vue';
 import NocWorkspace from './NocWorkspace.vue';
 import OpticalWorkspace from './OpticalWorkspace.vue';
 import TopologyWorkspace from './TopologyWorkspace.vue';
@@ -24,7 +25,7 @@ type RoleRef = { id: number; name: string };
 type Member = { id: number; user_id: string; name: string; is_owner: boolean; version: number; access_scope: AccessScope; roles: RoleRef[] };
 type AuditEvent = { id: number; event: string; actor_id: string | null; subject_id: string | null; details: unknown; created_at: string };
 type Page<T> = { data: T[]; current_page: number; last_page: number; total: number };
-type Tab = 'overview' | 'access-scopes' | 'compensations' | 'retention' | 'roles' | 'members' | 'audit-events' | 'customers' | 'products' | 'installation-orders' | 'finance' | 'network' | 'noc' | 'optical' | 'topology' | 'helpdesk' | 'notifications';
+type Tab = 'overview' | 'access-scopes' | 'compensations' | 'retention' | 'roles' | 'members' | 'audit-events' | 'customers' | 'products' | 'installation-orders' | 'finance' | 'network' | 'dns' | 'noc' | 'optical' | 'topology' | 'helpdesk' | 'notifications';
 const props = defineProps<{ organization: { id: number; is_owner: boolean; permissions: string[]; access_scope?: AccessScope }; disabled: boolean }>();
 const tab = ref<Tab>('overview');
 const permitted = (permission: string) => props.organization.permissions.includes(permission);
@@ -36,6 +37,7 @@ const tabs = computed(() => ([
     { id: 'overview', label: 'Ringkasan', permission: 'billing.read' },
     { id: 'noc', label: 'NOC', permission: 'telemetry.read' },
     { id: 'network', label: 'Jaringan', permission: 'network.read' },
+    { id: 'dns', label: 'DNS', permission: 'dns.read' },
     { id: 'topology', label: 'Topologi', permission: 'network.read' },
     { id: 'optical', label: 'Optik', permission: 'network.read' },
     { id: 'finance', label: 'Keuangan', permission: 'billing.read' },
@@ -114,7 +116,7 @@ async function load(nextPage = 1) {
     error.value = '';
     loading.value = true;
     clearRows();
-    if (['overview','access-scopes','compensations','retention'].includes(currentTab) || currentTab === 'customers' || currentTab === 'products' || currentTab === 'installation-orders' || currentTab === 'finance' || currentTab === 'network' || currentTab === 'noc' || currentTab === 'optical' || currentTab === 'topology' || currentTab === 'helpdesk' || currentTab === 'notifications') { loading.value = false; return; }
+    if (['overview','access-scopes','compensations','retention'].includes(currentTab) || currentTab === 'customers' || currentTab === 'products' || currentTab === 'installation-orders' || currentTab === 'finance' || currentTab === 'network' || currentTab === 'dns' || currentTab === 'noc' || currentTab === 'optical' || currentTab === 'topology' || currentTab === 'helpdesk' || currentTab === 'notifications') { loading.value = false; return; }
     try {
         const path = base.value + '/' + currentTab + '?page=' + nextPage;
         let result: Page<Role | Member | AuditEvent> | null;
@@ -259,6 +261,7 @@ function displayTime(value: string) {
         <HelpdeskWorkspace v-else-if="tab === 'helpdesk'" :organization="organization" :disabled="disabled" />
         <NotificationWorkspace v-else-if="tab === 'notifications'" :organization="organization" :disabled="disabled" />
         <NetworkWorkspace v-else-if="tab === 'network'" :organization="organization" :disabled="disabled" />
+        <DnsWorkspace v-else-if="tab === 'dns'" :organization="organization" :disabled="disabled" />
         <NocWorkspace v-else-if="tab === 'noc'" :organization="organization" :disabled="disabled" @open-topology="openTopology" />
         <OpticalWorkspace v-else-if="tab === 'optical'" :organization="organization" :disabled="disabled" />
         <TopologyWorkspace v-else-if="tab === 'topology'" ref="topologyWorkspace" :organization="organization" :disabled="disabled" :open-request="topologyRequest" @open-handled="topologyRequest = null" />
