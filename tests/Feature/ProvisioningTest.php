@@ -279,7 +279,8 @@ final class ProvisioningTest extends TestCase
         $this->postJson($path, [...$nasInput, 'subscription_id' => $nasSub, 'note' => 'PPPoE-only evidence', 'confirmed' => true,
             'expected_serial' => null, 'expected_username' => 'qa-nas-only', 'expected_ip' => '192.0.2.44'])->assertCreated()
             ->assertJsonPath('data.pppoe_source', 'nas')->assertJsonPath('data.device_source', 'none');
-        $this->postJson("$path/discover", ['pppoe_source' => 'none', 'device_source' => 'olt'])->assertStatus(503);
+        $this->postJson("$path/discover", ['pppoe_source' => 'none', 'device_source' => 'olt'])->assertStatus(422);
+        $this->postJson("$path/discover", ['pppoe_source' => 'none', 'device_source' => 'olt', 'kind' => 'serial', 'value' => 'QA-OLT-0001'])->assertStatus(503);
         $this->assertDatabaseCount('network_intents', 0);
         $this->assertDatabaseCount('provisioning_outbox', 0);
     }
