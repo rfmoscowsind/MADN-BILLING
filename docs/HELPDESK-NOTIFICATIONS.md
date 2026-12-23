@@ -21,3 +21,8 @@ Placeholder double-curly yang diizinkan: `customer_name`, `invoice_number`, `amo
 - Daftar: `GET …/tickets/{ticket}/attachments` (butuh `helpdesk.read`, scope tiket sama dengan tiket); lampiran `internal` disembunyikan tanpa `helpdesk.internal`.
 - Unduh: `GET …/ticket-attachments/{attachment}` → isi byte dengan `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store, private`; lampiran internal → 404 tanpa `helpdesk.internal`; tiket di luar scope atau org lain → 404.
 - Setiap unggahan dicatat di audit (`helpdesk.attachment_stored`). Tidak ada endpoint ubah/hapus lampiran.
+
+## Portal customer chat (2026-12-23)
+
+Customers use `/api/v1/me/portal/{binding}/tickets` (list, create) and `/tickets/{ticket}` (detail) with `/tickets/{ticket}/messages` (post). Authorisation is the active portal binding; tickets are restricted to `customer_account_id` of that binding, so other customers' tickets return 404. `internal_note` rows are filtered from every portal response and a portal client cannot post them (422). A customer message on a resolved or closed ticket reopens it (`state=open`, history row, `helpdesk.state_changed` audit with `source=portal`). Reconnect/REST resync: call the ticket detail with `?after=<last seen ISO-8601 created_at>` to receive only newer messages; the response carries `server_time`. Portal ticket creation records `helpdesk.ticket_created` with `source=portal` and follows the same SLA due timestamps as staff-created tickets.
+

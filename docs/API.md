@@ -161,3 +161,17 @@ The organization-scoped voucher product, batch, voucher, redemption and trial-po
 ## Lampiran tiket
 
 `POST /api/v1/organizations/{organization}/tickets/{ticket}/attachments` (multipart file, maks 5 MB, allowlist png/jpg/jpeg/webp/pdf/txt dengan verifikasi magic bytes), `GET …/tickets/{ticket}/attachments`, dan unduhan privat `GET …/ticket-attachments/{attachment}` (`Content-Disposition: attachment`, `nosniff`, `no-store`). Lampiran `internal` hanya untuk pemegang `helpdesk.internal`. Lihat [HELPDESK-NOTIFICATIONS.md](HELPDESK-NOTIFICATIONS.md).
+
+## Portal helpdesk and DNS selection (customer portal, 2026-12-23)
+
+All routes sit inside the authenticated portal group (`/api/v1/me/portal/{binding}`) and are authorised by the active customer portal binding (phone-verified session), not by staff permissions.
+
+| Method | Path | Behaviour |
+|---|---|---|
+| GET | `/me/portal/{binding}/tickets` | List tickets owned by the bound customer account (`state` filter, pagination). Internal notes are never included. |
+| POST | `/me/portal/{binding}/tickets` | Customer opens a ticket (`subject`, `priority` low/normal/high/urgent, optional `subscription_id` that must belong to the customer, optional initial `body`). SLA due timestamps follow the staff SLA table. |
+| GET | `/me/portal/{binding}/tickets/{ticket}` | Ticket plus customer-visible messages (kind `customer`/`reply`; `internal_note` always filtered). Optional `after` ISO-8601 cursor returns only messages created after it, plus `server_time` for REST resync after reconnect. |
+| POST | `/me/portal/{binding}/tickets/{ticket}/messages` | Customer adds a message (`kind` may only be `customer`; `internal_note` is 422). A message on a `resolved`/`closed` ticket reopens it to `open` with a state-history row and audit record. |
+| GET | `/me/portal/{binding}/services/{subscription}/dns-profile` | Current smart DNS profile of the customer's own subscription (or `data: null` with `meta.reason=not_configured`), enabled resolver count and the five allowed modes. |
+| PUT | `/me/portal/{binding}/services/{subscription}/dns-profile` | Customer selects `mode` (one of the five smart DNS modes) and optional `enabled` (default true). Creates version 1 (201) or bumps the version (200), marks prior syncs `drift`, queues pending syncs per enabled resolver. Never reconnects PPPoE and never writes to a resolver or device. |
+
