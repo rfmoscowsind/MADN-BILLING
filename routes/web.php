@@ -38,6 +38,7 @@ use App\Http\Controllers\PortalBoosterController;
 use App\Http\Controllers\PortalController;
 use App\Http\Controllers\PortalDiagnosticController;
 use App\Http\Controllers\PortalSmartDnsController;
+use App\Http\Controllers\PortalNotificationController;
 use App\Http\Controllers\PortalTicketController;
 use App\Http\Controllers\ProviderReversalController;
 use App\Http\Controllers\ProvisioningController;
@@ -79,6 +80,8 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::post('/services/{subscription}/booster-orders', [PortalBoosterController::class, 'store'])->whereUuid('subscription')->middleware('throttle:10,1,portal-booster-');
             Route::get('/services/{subscription}/diagnostic-reports', [PortalDiagnosticController::class, 'index'])->whereUuid('subscription');
             Route::post('/services/{subscription}/diagnostic-reports', [PortalDiagnosticController::class, 'store'])->whereUuid('subscription')->middleware('throttle:20,1,portal-diagnostic-');
+            Route::get('/notifications', [PortalNotificationController::class, 'index'])->middleware('throttle:60,1,portal-notify-');
+            Route::post('/notifications/{notification}/read', [PortalNotificationController::class, 'read'])->whereUuid('notification')->middleware('throttle:60,1,portal-notify-');
             Route::get('/tickets', [PortalTicketController::class, 'index']);
             Route::post('/tickets', [PortalTicketController::class, 'store'])->middleware('throttle:10,1,portal-ticket-');
             Route::get('/tickets/{ticket}', [PortalTicketController::class, 'show'])->whereUuid('ticket');
