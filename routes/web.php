@@ -178,6 +178,7 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::get('/notifications', [NotificationController::class, 'index']);
             Route::post('/notifications/{notification}/read', [NotificationController::class, 'read'])->whereUuid('notification');
             Route::get('/notifications/{notification}/deliveries', [NotificationController::class, 'deliveries'])->whereUuid('notification');
+            Route::post('/notifications/{notification}/deliveries/{delivery}/retry', [NotificationController::class, 'retryDelivery'])->whereUuid('notification')->whereUuid('delivery');
             Route::get('/customers', [CustomerController::class, 'index']);
             Route::post('/customers', [CustomerController::class, 'store']);
             Route::get('/customers/{customer}', [CustomerController::class, 'show'])->whereUuid('customer');

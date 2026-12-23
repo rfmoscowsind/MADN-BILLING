@@ -26,3 +26,18 @@ Placeholder double-curly yang diizinkan: `customer_name`, `invoice_number`, `amo
 
 Customers use `/api/v1/me/portal/{binding}/tickets` (list, create) and `/tickets/{ticket}` (detail) with `/tickets/{ticket}/messages` (post). Authorisation is the active portal binding; tickets are restricted to `customer_account_id` of that binding, so other customers' tickets return 404. `internal_note` rows are filtered from every portal response and a portal client cannot post them (422). A customer message on a resolved or closed ticket reopens it (`state=open`, history row, `helpdesk.state_changed` audit with `source=portal`). Reconnect/REST resync: call the ticket detail with `?after=<last seen ISO-8601 created_at>` to receive only newer messages; the response carries `server_time`. Portal ticket creation records `helpdesk.ticket_created` with `source=portal` and follows the same SLA due timestamps as staff-created tickets.
 
+## External channel delivery (2026-12-23)
+
+Channels `email`, `wa`, `fcm` stay `skipped` with `last_error='channel not configured'` unless both the channel flag and an endpoint URL are configured:
+
+- `NOTIFICATION_EMAIL_ENABLED` / `NOTIFICATION_EMAIL_URL` / `NOTIFICATION_EMAIL_TOKEN`
+- `NOTIFICATION_WA_ENABLED` / `NOTIFICATION_WA_URL` / `NOTIFICATION_WA_TOKEN`
+- `NOTIFICATION_FCM_ENABLED` / `NOTIFICATION_FCM_URL` / `NOTIFICATION_FCM_TOKEN`
+- `NOTIFICATION_HTTP_TIMEOUT` (seconds, default 5)
+
+When configured, creating a notification attempts the delivery once synchronously through Laravel HTTP with `Accept: application/json`, `Idempotency-Key: <notification_id>:<channel>` and optional bearer token. Success records `state=sent`, `attempt_count+1`, `attempted_at`; HTTP 4xx/5xx or transport errors record `state=failed` with a sanitized `last_error` (`provider returned HTTP <status>` or `delivery failed: <exception class>` — never the URL or token). The canonical in-app inbox row and its `in_app` delivery are never rolled back or blocked by an external failure, and an already `sent` delivery is not resent.
+
+Manual retry: `POST /api/v1/organizations/{organization}/notifications/{notification}/deliveries/{delivery}/retry` requires `notifications.manage`; it refuses `in_app` (422), returns 404 for unknown notification/delivery or cross-organization ids, and returns the refreshed delivery row. Audit events: `notification.delivery_sent`, `notification.delivery_failed`.
+
+No provider credentials or service-account files live in this repository; WhatsApp remains an optional candidate channel. Tests use `Http::fake` and never reach the network.
+

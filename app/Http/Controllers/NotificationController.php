@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Domain\Identity\Audit;
+use App\Domain\Helpdesk\NotificationDelivery;
 use App\Domain\Identity\MembershipScope;
 use App\Domain\Identity\OrganizationAccess as Access;
 use Illuminate\Http\JsonResponse;
@@ -104,7 +105,12 @@ final class NotificationController
                 }
             });
         } catch (Throwable) {
-            // Inbox creation is canonical; delivery bookkeeping is best-effort and never invokes network adapters.
+            // Inbox creation is canonical; delivery bookkeeping is best-effort.
+        }
+        try {
+            NotificationDelivery::dispatch($organization, $notification, (string) $user->id);
+        } catch (Throwable) {
+            // Delivery failures never block the canonical inbox row.
         }
         return response()->json(['data' => $notification], 201);
     }
@@ -148,6 +154,22 @@ final class NotificationController
             abort_unless($visible, 404);
         }
         return response()->json(['data' => DB::table('notification_deliveries')->where('notification_id', $notification)->orderBy('created_at')->get()]);
+    }
+
+    public function retryDelivery(Request $request, int $organization, string $notification, string $delivery): JsonResponse
+    {
+        $user = $request->user();
+        Access::requirePermission($user, $organization, 'notifications.manage');
+        $row = DB::transaction(function () use ($user, $organization, $notification, $delivery): object {
+            DB::table('organizations')->where('id', $organization)->lockForUpdate()->first();
+            $message = DB::table('notifications')->where('organization_id', $organization)->where('id', $notification)->first();
+            abort_unless($message, 404);
+            $deliveryRow = DB::table('notification_deliveries')->where('notification_id', $notification)->where('id', $delivery)->first();
+            abort_unless($deliveryRow, 404);
+            abort_if($deliveryRow->channel === 'in_app', 422);
+            return NotificationDelivery::send($organization, $message, $deliveryRow, (string) $user->id);
+        });
+        return response()->json(['data' => $row]);
     }
 
     private static function render(string $text, array $values): string
