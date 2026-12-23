@@ -32411,16 +32411,28 @@
         "type": "object",
         "properties": {
           "acs_device_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "serial": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "username": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "ip_address": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -32434,47 +32446,83 @@
         "type": "object",
         "properties": {
           "id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "organization_id": {
             "type": "integer"
           },
           "subscription_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "nas_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "pppoe_username": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "serial": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "acs_device_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "observed_ip": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "note": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "bound_by": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "observed_at": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "created_at": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "updated_at": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "released_at": {
             "type": [
@@ -40093,10 +40141,29 @@
           "network.provision",
           "network.credentials",
           "network.activate",
+          "dns.read",
+          "dns.manage",
           "billing.holds",
           "billing.discounts",
           "billing.adjust",
-          "migration.import"
+          "migration.import",
+          "boosters.read",
+          "boosters.manage",
+          "helpdesk.read",
+          "helpdesk.manage",
+          "helpdesk.create",
+          "helpdesk.edit",
+          "helpdesk.delete",
+          "helpdesk.reply",
+          "helpdesk.internal",
+          "notifications.read",
+          "notifications.manage",
+          "hotspot.read",
+          "hotspot.manage",
+          "workorders.read",
+          "workorders.manage",
+          "assets.read",
+          "assets.manage"
         ]
       },
       "AccessScope": {
