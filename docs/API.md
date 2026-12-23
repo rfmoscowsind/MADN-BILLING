@@ -29,7 +29,7 @@ GET list/detail conventions implied for resources below where authorized. POST m
 | Assets | GET/POST /assets; POST /assets/:id/movements; GET/POST /work-orders; POST /work-orders/:id/assign, /complete | validated serial and assignment; authorized evidence |
 | Notifications | GET /me/notifications; POST /me/notifications/:id/read; GET/PATCH /notification-settings; GET/POST /notification-templates; POST /notification-templates/:id/preview, /test-send | template safe variables; authorized test recipient |
 | Portal | GET /me/services, /me/invoices, /me/usage; POST /me/services/:id/booster-orders; PATCH /me/services/:id/dns-profile; POST /me/services/:id/diagnostic-reports | self ownership and product eligibility; use same domain actions as admin |
-| Hotspot | GET /hotspots/:id/products; POST /voucher-orders, /vouchers/redeem, /hotspots/:id/trials | narrow public onboarding; bounded idempotent grant |
+| Hotspot | GET/POST/PATCH/DELETE /organizations/:organization/hotspot/voucher-products; GET /organizations/:organization/hotspot/vouchers; POST /organizations/:organization/hotspot/vouchers/batches, /vouchers/:voucher/revoke; GET/POST /organizations/:organization/hotspot/redemptions; POST /redemptions/:redemption/reconcile, /redemptions/:redemption/revoke; GET/PUT /organizations/:organization/hotspot/trial-policy | organization RBAC and NAS scope; transactional redemption; recorded-only access grant, no device enforcement |
 | System | GET/PATCH /settings; GET /audit-events, /health/summary | staff scoped, secrets never returned; public health minimal |
 
 ## M4.1 helpdesk and notifications
@@ -149,3 +149,7 @@ Status reports are visibly manual. OPM values require an explicit point/port, di
 ## Portal booster dan diagnostik
 
 Portal (`/api/v1/me/portal/{binding}/services/{subscription}`): `GET booster-options`, `GET/POST booster-orders`, `GET/POST diagnostic-reports`. Admin (`/api/v1/organizations/{organization}`): `GET/POST booster-products`, `PATCH booster-products/{product}`, `GET booster-orders`, `POST subscriptions/{subscription}/boosters/reconcile`. Booster wajib dibayar dulu (invoice `kind=booster`), memperbarui kecepatan efektif berdasarkan revisi produk dasar terkini, dan kedaluwarsa kembali ke paket dasar saat itu; tidak ada penulisan perangkat. Diagnostik hanya menyimpan observasi sisi pelanggan yang dibatasi; optik CPE/ONT tidak dibaca dari portal dan tidak ada field diagnosis. Permission: `boosters.read`, `boosters.manage`. Lihat [BOOSTERS-DIAGNOSTICS.md](BOOSTERS-DIAGNOSTICS.md).
+
+## M4.3 implemented hotspot contract
+
+The organization-scoped voucher product, batch, voucher, redemption and trial-policy endpoints above are implemented. See [Hotspot vouchers](HOTSPOT-VOUCHERS.md) for request behavior, state transitions and accounting rules; all actual NAS/queue/RADIUS enforcement remains out of scope.
