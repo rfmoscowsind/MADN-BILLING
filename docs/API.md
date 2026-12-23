@@ -128,4 +128,8 @@ Status reports are visibly manual. OPM values require an explicit point/port, di
 
 ## Optional CPE binding sources
 
-`POST /organizations/{organization}/network/bindings/discover` and `POST /organizations/{organization}/network/bindings` accept `pppoe_source: nas|none` and `device_source: none|acs|olt`. Omitted sources retain the legacy `nas` + `acs` behavior. `none` is an explicit binding choice and stores no corresponding identity or observation; ACS-only binding reads only the serial and does not require PPPoE/NAS. OLT is a visible, validated source option but returns `503` until a read-only adapter is available; it cannot be committed as a live observation. Source selection never provisions or writes device configuration.
+`POST /organizations/{organization}/network/bindings/discover` accepts `device_source=olt` only with `pppoe_source=none` and a serial value; it checks one unique serial across both live devices. NAS + OLT correlation is not enabled, and OLT binding commits remain out of scope.
+
+## Read-only OLT inventory
+
+`GET /api/v1/organizations/{organization}/olts` and `/olts/{olt}/ons` require an authenticated session and `network.read`. OLT ids are `hsgq` and `global`. Laravel calls a TLS-verified Basic-auth facade over HTTPS GET only, configured with `MADN_OLT_READ_JSON`. Responses contain allowlisted model, uptime, counts, status and serial fields only; capacity is `null`. No write, save, reboot or authorization route exists. CT162 has no `pysnmp`; `scripts/olt-readonly-facade.py` runs beside the restricted Windows profiles, requires client-IP allowlisting and TLS, and enforces the Reader limit (35 requests, 200 OIDs, 0.32 s spacing).

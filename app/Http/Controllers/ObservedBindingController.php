@@ -8,6 +8,7 @@ use App\Domain\Identity\OrganizationAccess as Access;
 use App\Domain\Network\AddressMode;
 use App\Domain\Network\GenieAcs;
 use App\Domain\Network\NetworkScope;
+use App\Domain\Network\OltReadOnly;
 use App\Domain\Network\Provisioning;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -157,10 +158,13 @@ final class ObservedBindingController
         $data = $request->validate([
             'pppoe_source' => ['required', 'in:nas,none'], 'device_source' => ['required', 'in:none,acs,olt'],
             'nas_id' => ['nullable', 'required_if:pppoe_source,nas', 'uuid'],
-            'kind' => ['nullable', 'required_if:device_source,acs', 'required_if:pppoe_source,nas', 'in:serial,username'],
-            'value' => ['nullable', 'required_if:device_source,acs', 'required_if:pppoe_source,nas', 'string', 'max:128', 'regex:/^[A-Za-z0-9][A-Za-z0-9._@-]*$/D'],
+            'kind' => ['nullable', 'required_if:device_source,acs', 'required_if:device_source,olt', 'required_if:pppoe_source,nas', 'in:serial,username'],
+            'value' => ['nullable', 'required_if:device_source,acs', 'required_if:device_source,olt', 'required_if:pppoe_source,nas', 'string', 'max:128', 'regex:/^[A-Za-z0-9][A-Za-z0-9._@-]*$/D'],
         ]);
         $data['nas_id'] = $data['pppoe_source'] === 'nas' ? $data['nas_id'] : null;
+        if ($data['device_source'] === 'olt' && ($data['pppoe_source'] !== 'none' || ($data['kind'] ?? null) !== 'serial')) {
+            abort(422, 'OLT-only observation requires pppoe_source=none and kind=serial.');
+        }
         if (($data['device_source'] === 'acs' && $data['pppoe_source'] === 'none' && ($data['kind'] ?? null) !== 'serial')
             || ($data['device_source'] === 'none' && $data['pppoe_source'] === 'nas' && ($data['kind'] ?? null) !== 'username')) {
             abort(422, 'Choose a serial for ACS-only binding or a PPPoE username for NAS-only binding.');
@@ -172,7 +176,11 @@ final class ObservedBindingController
     private function observe(int $organization, array $data): array
     {
         if ($data['device_source'] === 'olt') {
-            abort(503, 'OLT source is selectable, but its read-only adapter is not available yet.');
+            try {
+                return (new OltReadOnly)->findSerial($organization, $data['value']);
+            } catch (Throwable) {
+                abort(503, 'Fresh unique read-only OLT serial observation unavailable.');
+            }
         }
         if ($data['device_source'] === 'none' && $data['pppoe_source'] === 'none') {
             return ['acs_device_id' => null, 'serial' => null, 'username' => null, 'ip_address' => null, 'observed_at' => null];
