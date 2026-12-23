@@ -195,4 +195,21 @@ final class HotspotVoucherTest extends TestCase
     {
         return $this->postJson($this->base.'/redemptions', ['code' => $code, 'client_ref' => $client])->assertCreated()->json('data.id');
     }
+
+    public function test_contract_capture_reads_hotspot_policy_redemptions_and_vouchers(): void
+    {
+        $this->putJson($this->base.'/trial-policy', [
+            'duration_minutes' => 10, 'quota_mb' => 5, 'rate_kbps' => 10000,
+            'cooldown_hours' => 24, 'pool_rate_kbps' => 15000, 'enabled' => true,
+        ])->assertOk();
+        $this->getJson($this->base.'/trial-policy')->assertOk()->assertJsonPath('data.enabled', true);
+
+        $product = $this->product();
+        $code = $this->voucher($product);
+        $redemption = $this->redeem($code, 'coverage-client');
+        $this->getJson($this->base.'/redemptions')->assertOk()->assertJsonFragment(['id' => $redemption]);
+        $this->getJson($this->base.'/vouchers')->assertOk()->assertJsonFragment(['code' => $code]);
+        Http::assertNothingSent();
+    }
+
 }

@@ -248,4 +248,31 @@ final class BoosterDiagnosticTest extends TestCase
 
         return ['customer' => $customer, 'location' => $location, 'sub' => $sub, 'product' => $product, 'base' => $base];
     }
+
+    public function test_contract_capture_reads_booster_orders_and_updates_catalog_product(): void
+    {
+        $owner = $this->identityUser();
+        $org = $this->identityOrg($owner);
+        $this->identitySignIn($owner);
+        $service = $this->activeService($org, 'coverage-boost', '192.0.2.81');
+        $product = $this->boosterProduct($org, 'coverage-boost', 12000, 6000, 15000, 24);
+        $this->patchJson("/api/v1/organizations/$org/booster-products/$product", ['price_idr' => 17500])
+            ->assertOk()->assertJsonPath('data.price_idr', 17500);
+
+        $portal = $this->identityUser();
+        $binding = $this->bind($org, $service['customer'], $portal->id);
+        $this->identitySignIn($portal);
+        $portalBase = "/api/v1/me/portal/$binding/services/{$service['sub']}";
+        $order = $this->postJson("$portalBase/booster-orders", [
+            'request_id' => (string) Str::uuid(), 'booster_product_id' => $product,
+        ])->assertCreated()->json('data');
+        $this->getJson("$portalBase/booster-orders")->assertOk()
+            ->assertJsonPath('data.data.0.id', $order['id']);
+
+        $this->identitySignIn($owner);
+        $this->getJson("/api/v1/organizations/$org/booster-orders")->assertOk()
+            ->assertJsonFragment(['id' => $order['id']]);
+        Http::assertNothingSent();
+    }
+
 }

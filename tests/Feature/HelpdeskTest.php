@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\Feature\Concerns\IdentityCustomerFixtures;
 use Tests\TestCase;
@@ -78,4 +79,21 @@ final class HelpdeskTest extends TestCase
         $this->postJson("$base/messages", ['kind' => 'customer', 'body' => 'customer follow-up'])->assertCreated();
         $this->getJson($base)->assertOk()->assertJsonCount(2, 'data.messages')->assertJsonMissing(['body' => 'never leak'])->assertJsonFragment(['body' => 'customer follow-up']);
     }
+
+    public function test_contract_capture_reads_ticket_collection(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake();
+        $owner = $this->identityUser();
+        $org = $this->identityOrg($owner);
+        $this->identitySignIn($owner);
+        [$customer] = $this->customerFixture($org);
+        $base = "/api/v1/organizations/$org";
+        $ticket = $this->postJson("$base/tickets", [
+            'customer_account_id' => $customer, 'subject' => 'Contract coverage ticket', 'priority' => 'normal',
+        ])->assertCreated()->json('data.id');
+        $this->getJson("$base/tickets")->assertOk()->assertJsonFragment(['id' => $ticket]);
+        Http::assertNothingSent();
+    }
+
 }

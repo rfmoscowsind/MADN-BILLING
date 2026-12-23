@@ -171,4 +171,21 @@ final class WorkOrderAssetTest extends TestCase
         $this->getJson("$base/work-orders/follow-ups")->assertOk()->assertJsonCount(0, 'data.data');
         $this->assertDatabaseCount('work_orders', 1);
     }
+
+    public function test_contract_capture_reads_work_order_collection_and_detail(): void
+    {
+        $owner = $this->identityUser();
+        $org = $this->identityOrg($owner);
+        $this->identitySignIn($owner);
+        [, , $subscription] = $this->serviceFixture($org);
+        $base = "/api/v1/organizations/$org";
+        $order = $this->postJson("$base/work-orders", [
+            'kind' => 'install', 'subscription_id' => $subscription, 'summary' => 'Contract coverage install',
+        ])->assertCreated()->json('data.id');
+        $this->getJson("$base/work-orders")->assertOk()->assertJsonFragment(['id' => $order]);
+        $this->getJson("$base/work-orders/$order")->assertOk()
+            ->assertJsonPath('data.id', $order)->assertJsonPath('data.summary', 'Contract coverage install');
+        Http::assertNothingSent();
+    }
+
 }
