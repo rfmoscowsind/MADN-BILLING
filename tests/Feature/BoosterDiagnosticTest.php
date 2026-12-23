@@ -178,7 +178,7 @@ final class BoosterDiagnosticTest extends TestCase
             ->assertJsonPath('data.network_path', 'wifi')
             ->assertJsonPath('data.network_path', 'wifi')
             ->assertJsonPath('data.cpe_optics', null)
-            ->assertJsonPath('data.cpe_optics_reason', 'authorized_olt_acs_read_not_invoked_from_portal')
+            ->assertJsonPath('data.cpe_optics_reason', 'olt_not_configured')
             ->assertJsonMissingPath('data.diagnosis');
         $row = DB::table('diagnostic_reports')->where('organization_id', $org)->where('subscription_id', $service['sub'])->first();
         $this->assertSame('4.000', (string) $row->speedtest_mbps);

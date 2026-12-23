@@ -182,3 +182,7 @@ All routes sit inside the authenticated portal group (`/api/v1/me/portal/{bindin
 | GET | `/me/portal/{binding}/notifications` | In-app notifications addressed to the bound customer account, including rows addressed only via one of that customer's subscriptions. `unread=1` filters unread; paginated 50. |
 | POST | `/me/portal/{binding}/notifications/{notification}/read` | Marks the owned notification read (idempotent); audit `notification.read` carries `source=portal`. Other customers' notifications return 404. |
 
+
+## Portal diagnostic optics
+
+`POST /me/portal/{binding}/services/{subscription}/diagnostic-reports` tetap menerima hanya observasi pelanggan yang dibatasi; tidak ada field diagnosis atau optik input. Dengan OLT HTTPS yang dikonfigurasi untuk organisasi dan satu binding terobservasi aktif yang memetakan serial ONU unik, server menyimpan pembacaan optik yang tersedia dari adapter GET-only. Jika config, pemetaan, transport, atau data optik tidak tersedia, laporan tetap `201` dengan `cpe_optics: null` dan alasan `olt_not_configured`, `onu_not_mapped`, atau `olt_read_failed`. Tidak ada write/save/reboot ke OLT; nilai baca tidak merupakan diagnosis. Lihat [BOOSTERS-DIAGNOSTICS.md](BOOSTERS-DIAGNOSTICS.md).

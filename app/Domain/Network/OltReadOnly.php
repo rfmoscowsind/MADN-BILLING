@@ -53,7 +53,15 @@ final class OltReadOnly
                 $serials[$serial] = true;
             }
             $online += $row['online'] ? 1 : 0;
-            $rows[] = ['serial' => $serial, 'online' => $row['online']];
+            $optics = $this->normalizeOptics($row['optics'] ?? null);
+            if ($serial === null && $optics !== null) {
+                throw new RuntimeException('olt_response_invalid');
+            }
+            $normalized = ['serial' => $serial, 'online' => $row['online']];
+            if ($optics !== null) {
+                $normalized['optics'] = $optics;
+            }
+            $rows[] = $normalized;
         }
         if ($online !== $device['online'] || count($serials) !== $device['distinct_serials']) {
             throw new RuntimeException('olt_response_invalid');
@@ -81,6 +89,88 @@ final class OltReadOnly
             'observed_at' => $observedAt];
     }
 
+    public function isConfiguredFor(int $organization): bool
+    {
+        $config = config('network.olt');
+        if (! is_array($config)) {
+            return false;
+        }
+        $url = $config['url'] ?? '';
+        $parsed = is_string($url) ? parse_url($url) : false;
+
+        return (config('network.enabled') || config('network.discovery_enabled'))
+            && (int) config('network.organization_id') === $organization && is_array($parsed)
+            && ($parsed['scheme'] ?? null) === 'https' && ! empty($parsed['host'])
+            && ! isset($parsed['user']) && ! isset($parsed['pass']) && ! isset($parsed['query']) && ! isset($parsed['fragment'])
+            && in_array($parsed['path'] ?? '', ['', '/'], true)
+            && is_string($config['username'] ?? null) && $config['username'] !== ''
+            && is_string($config['password'] ?? null) && $config['password'] !== ''
+            && (! isset($config['ca_file']) || $config['ca_file'] === true
+                || (is_string($config['ca_file']) && is_readable($config['ca_file'])));
+    }
+
+    /** Read optics from the bounded ONU inventories; never issue a device write. */
+    public function opticsForSerial(int $organization, string $serial): array
+    {
+        if (! preg_match('/^[A-Z0-9]{4}[0-9A-F]{8}$/D', $serial)) {
+            throw new RuntimeException('olt_serial_not_found');
+        }
+        $matches = [];
+        foreach (['hsgq', 'global'] as $id) {
+            $snapshot = $this->ons($organization, $id);
+            foreach ($snapshot['ons'] as $row) {
+                if ($row['serial'] === $serial) {
+                    $matches[] = [
+                        'olt_id' => $id,
+                        'serial' => $serial,
+                        'online' => $row['online'],
+                        'observed_at' => $snapshot['device']['observed_at'],
+                        'optics' => $row['optics'] ?? null,
+                    ];
+                }
+            }
+        }
+        if (count($matches) !== 1) {
+            throw new RuntimeException('olt_serial_not_found');
+        }
+        $match = $matches[0];
+        if (! $match['online'] || ! is_array($match['optics']) || $match['optics'] === []) {
+            throw new RuntimeException('olt_optics_unavailable');
+        }
+
+        return [
+            'source' => 'authorized_olt_read_only',
+            'olt_id' => $match['olt_id'],
+            'serial' => $match['serial'],
+            'observed_at' => $match['observed_at'],
+            ...$match['optics'],
+        ];
+    }
+
+    private function normalizeOptics(mixed $optics): ?array
+    {
+        if ($optics === null) {
+            return null;
+        }
+        $allowed = ['onu_rx_dbm', 'olt_rx_dbm'];
+        if (! is_array($optics) || $optics === [] || array_diff(array_keys($optics), $allowed) !== []) {
+            throw new RuntimeException('olt_response_invalid');
+        }
+        $normalized = [];
+        foreach ($allowed as $field) {
+            if (! array_key_exists($field, $optics)) {
+                continue;
+            }
+            $value = $optics[$field];
+            if ((! is_int($value) && ! is_float($value)) || ! is_finite((float) $value) || $value < -100 || $value > 100) {
+                throw new RuntimeException('olt_response_invalid');
+            }
+            $normalized[$field] = (float) $value;
+        }
+
+        return $normalized;
+    }
+
     private function summary(mixed $row): array
     {
         if (! is_array($row) || ! in_array($row['id'] ?? null, ['hsgq', 'global'], true)
@@ -106,17 +196,10 @@ final class OltReadOnly
     private function get(int $organization, string $path): mixed
     {
         $config = config('network.olt');
-        $url = is_array($config) ? ($config['url'] ?? '') : '';
-        $parsed = is_string($url) ? parse_url($url) : false;
-        if ((! config('network.enabled') && ! config('network.discovery_enabled'))
-            || (int) config('network.organization_id') !== $organization || ! is_array($parsed)
-            || ($parsed['scheme'] ?? null) !== 'https' || empty($parsed['host']) || isset($parsed['user']) || isset($parsed['pass'])
-            || isset($parsed['query']) || isset($parsed['fragment']) || ! in_array($parsed['path'] ?? '', ['', '/'], true)
-            || ! is_string($config['username'] ?? null) || $config['username'] === ''
-            || ! is_string($config['password'] ?? null) || $config['password'] === ''
-            || (isset($config['ca_file']) && $config['ca_file'] !== true && (! is_string($config['ca_file']) || ! is_readable($config['ca_file'])))) {
+        if (! $this->isConfiguredFor($organization)) {
             throw new RuntimeException('olt_not_configured');
         }
+        $url = $config['url'];
         try {
             $response = Http::acceptJson()->connectTimeout(2)->timeout(20)
                 ->withOptions(['allow_redirects' => false, 'verify' => $config['ca_file'] ?? true])

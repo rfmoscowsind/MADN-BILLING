@@ -29,6 +29,9 @@ abstract class TestCase extends BaseTestCase
             throw new \RuntimeException('Contract capture requires the private isolated PostgreSQL QA environment.');
         }
         $mediaType = strtolower(trim(explode(';', (string) $response->headers->get('Content-Type'))[0]));
+        if ($mediaType !== 'application/json') {
+            return $response;
+        }
         $body = $response->getContent();
         if ($body === false && $response->baseResponse instanceof StreamedResponse) {
             $body = $response->streamedContent();
