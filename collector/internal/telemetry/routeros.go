@@ -21,6 +21,7 @@ type RouterReader struct {
 	endpoint           string
 	username, password string
 	key                []byte
+	countersVerified   bool
 }
 
 func routerOrigin(origin string) (*url.URL, error) {
@@ -62,7 +63,7 @@ func NewRouterReader(c RouterTarget, key []byte) (*RouterReader, error) {
 	u.Path, u.RawQuery = "", ""
 	transport := &http.Transport{TLSClientConfig: tlsCfg, DisableCompression: true, MaxIdleConns: 2, MaxIdleConnsPerHost: 1, MaxConnsPerHost: 1, IdleConnTimeout: 30 * time.Second, MaxResponseHeaderBytes: 32 << 10}
 	return &RouterReader{client: &http.Client{Transport: transport, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		endpoint: u.String(), username: user, password: pass, key: append([]byte(nil), key...)}, nil
+		endpoint: u.String(), username: user, password: pass, key: append([]byte(nil), key...), countersVerified: c.CountersVerified}, nil
 }
 
 // Deliberately no POST or arbitrary RouterOS command fallback.
@@ -120,7 +121,17 @@ func (r *RouterReader) Poll(ctx context.Context, t Target) (Observation, error) 
 	if err != nil {
 		return Observation{}, err
 	}
-	return r.normalize(t.Stream, normalizedTime(time.Now()), body)
+	observation, err := r.normalize(t.Stream, normalizedTime(time.Now()), body)
+	if err != nil {
+		return Observation{}, err
+	}
+	if !r.countersVerified {
+		for i := range observation.Sessions {
+			observation.Sessions[i].DownloadBytes = nil
+			observation.Sessions[i].UploadBytes = nil
+		}
+	}
+	return observation, nil
 }
 
 func mergeRouterInterfaceCounters(activeBefore, interfaceBefore, interfaceAfter, activeAfter []byte) ([]byte, error) {

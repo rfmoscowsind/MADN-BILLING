@@ -26,7 +26,7 @@ func routerTestCA(t *testing.T, server *httptest.Server) string {
 	check(t, os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600))
 	return path
 }
-func TestRouterReadOnlyTLSAndDirection(t *testing.T) {
+func TestRouterReadOnlyTLSCounterVerificationAndDirection(t *testing.T) {
 	t.Setenv("QA_ROUTER_USER", "fixture-user")
 	t.Setenv("QA_ROUTER_PASSWORD", "fixture-password")
 	var requests, interfaceReads atomic.Int32
@@ -60,7 +60,7 @@ func TestRouterReadOnlyTLSAndDirection(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	cfg := RouterTarget{Origin: server.URL, UsernameEnv: "QA_ROUTER_USER", PasswordEnv: "QA_ROUTER_PASSWORD", CAFile: routerTestCA(t, server)}
+	cfg := RouterTarget{Origin: server.URL, UsernameEnv: "QA_ROUTER_USER", PasswordEnv: "QA_ROUTER_PASSWORD", CAFile: routerTestCA(t, server), CountersVerified: true}
 	reader, e := NewRouterReader(cfg, qaKey())
 	check(t, e)
 	defer reader.client.CloseIdleConnections()
@@ -95,8 +95,8 @@ func TestRouterReadOnlyTLSAndDirection(t *testing.T) {
 	defer reader2.client.CloseIdleConnections()
 	b, e = reader2.Poll(context.Background(), target)
 	check(t, e)
-	if !same(b.Sessions[0].DownloadBytes, ptr(9000)) || !same(b.Sessions[0].UploadBytes, ptr(500)) {
-		t.Fatal("production counter path incorrectly gated")
+	if b.Sessions[0].DownloadBytes != nil || b.Sessions[0].UploadBytes != nil {
+		t.Fatal("unverified RouterOS counters leaked")
 	}
 	cfg.CAFile = ""
 	unknown, e := NewRouterReader(cfg, qaKey())
