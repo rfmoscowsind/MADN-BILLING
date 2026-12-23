@@ -48,11 +48,23 @@ final class GenieAcs
         $fields = $includePppoe ? ['serial', 'username', 'ip_address'] : ['serial'];
         foreach ($fields as $field) {
             $param = data_get($row, $paths[$field]);
-            if (! is_array($param) || ! is_string($param['_value'] ?? null) || ! $this->fresh($param['_timestamp'] ?? null)) {
+            if (! is_array($param) || ! is_string($param['_value'] ?? null)) {
+                throw new RuntimeException('acs_parameter_stale');
+            }
+            $stamp = is_string($param['_timestamp'] ?? null) ? strtotime($param['_timestamp']) : false;
+            // ponytail: serial is an immutable identity anchor and many CPEs report it
+            // once, so its parameter timestamp ages out. Accept any past timestamp for
+            // serial and rely on the fresh _lastInform above for liveness.
+            $current = $field === 'serial'
+                ? ($stamp !== false && $stamp <= now()->timestamp)
+                : $this->fresh($param['_timestamp'] ?? null);
+            if (! $current) {
                 throw new RuntimeException('acs_parameter_stale');
             }
             $result[$field] = $param['_value'];
-            $timestamps[] = strtotime($param['_timestamp']);
+            if ($field !== 'serial') {
+                $timestamps[] = $stamp;
+            }
         }
         if ($result[$kind] !== $value || ! preg_match('/^[A-Za-z0-9._-]{1,128}$/D', $result['serial'])
             || ($includePppoe && (! preg_match('/^[a-z0-9][a-z0-9._@-]{0,63}$/D', $result['username'])
