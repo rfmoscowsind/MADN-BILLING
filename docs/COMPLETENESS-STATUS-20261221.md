@@ -68,3 +68,16 @@ Closed-history synchronization now completes with two closed-session evidence ro
 - [PR #7 — M3.2 CPE/OLT](https://github.com/rfmoscowsind/MADN-BILLING/pull/7) remains a draft based on an older PR #6 point; it is six commits behind the current cumulative PR #6 base and must be rebased/reconciled before merge.
 
 GitHub Actions are intentionally not used; build and QA evidence comes from the authorized isolated LXC/lab. Private release manifests, credentials, customer data, device inventories and raw evidence remain outside the public repository.
+
+## M4 software slices merged (2026-12-23)
+
+Merged into `release/v3-software-20261222` at head `7f2f489` (PR #10 draft; not deployed):
+- M4.1 helpdesk & notifications (`docs/HELPDESK-NOTIFICATIONS.md`), ticket attachments (private disk, magic-byte allowlist, `helpdesk.internal` gate), work orders & assets (`docs/WORK-ORDERS-ASSETS.md`).
+- M4.2 smart DNS (`docs/SMART-DNS.md`), portal booster & diagnostics (`docs/BOOSTERS-DIAGNOSTICS.md`).
+- M4.3 hotspot vouchers & trial (`docs/HOTSPOT-VOUCHERS.md`).
+- Contract: all 237 routes declared in `contracts/openapi.yaml`; validator checked 5,288 captured responses with 0 failures.
+
+Still open, not claimed by these slices:
+- Android client (`mobile/`), diagnostics optics read (requires authorized OLT/ACS adapter invocation), external notification senders (FCM/email/WA recorded as `skipped`; no sender configured), hotspot NAS/queue enforcement (recorded grants only).
+- All production gates listed under "Remaining gates" above remain unchanged and unapproved.
+
