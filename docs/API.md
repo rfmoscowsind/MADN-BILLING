@@ -133,3 +133,7 @@ Status reports are visibly manual. OPM values require an explicit point/port, di
 ## Read-only OLT inventory
 
 `GET /api/v1/organizations/{organization}/olts` and `/olts/{olt}/ons` require an authenticated session and `network.read`. OLT ids are `hsgq` and `global`. Laravel calls a TLS-verified Basic-auth facade over HTTPS GET only, configured with `MADN_OLT_READ_JSON`. Responses contain allowlisted model, uptime, counts, status and serial fields only; capacity is `null`. No write, save, reboot or authorization route exists. CT162 has no `pysnmp`; `scripts/olt-readonly-facade.py` runs beside the restricted Windows profiles, requires client-IP allowlisting and TLS, and enforces the Reader limit (35 requests, 200 OIDs, 0.32 s spacing).
+
+## Portal booster dan diagnostik
+
+Portal (`/api/v1/me/portal/{binding}/services/{subscription}`): `GET booster-options`, `GET/POST booster-orders`, `GET/POST diagnostic-reports`. Admin (`/api/v1/organizations/{organization}`): `GET/POST booster-products`, `PATCH booster-products/{product}`, `GET booster-orders`, `POST subscriptions/{subscription}/boosters/reconcile`. Booster wajib dibayar dulu (invoice `kind=booster`), memperbarui kecepatan efektif berdasarkan revisi produk dasar terkini, dan kedaluwarsa kembali ke paket dasar saat itu; tidak ada penulisan perangkat. Diagnostik hanya menyimpan observasi sisi pelanggan yang dibatasi; optik CPE/ONT tidak dibaca dari portal dan tidak ada field diagnosis. Permission: `boosters.read`, `boosters.manage`. Lihat [BOOSTERS-DIAGNOSTICS.md](BOOSTERS-DIAGNOSTICS.md).
