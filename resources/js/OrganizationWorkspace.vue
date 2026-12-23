@@ -68,6 +68,21 @@ const tabs = computed(() => ([
         && (item.id !== 'compensations' || props.organization.permissions.includes('subscriptions.read'))
         && (!['audit-events','retention','optical','topology'].includes(item.id) || props.organization.access_scope?.all || props.organization.is_owner);
 }));
+const tabGroupOrder = [
+    { id: 'operasional', label: 'Operasional', ids: ['overview', 'helpdesk', 'notifications', 'installation-orders', 'work-orders', 'assets'] },
+    { id: 'jaringan', label: 'Jaringan', ids: ['noc', 'network', 'dns', 'topology', 'optical', 'hotspot', 'retention'] },
+    { id: 'pelanggan', label: 'Pelanggan & keuangan', ids: ['customers', 'products', 'finance', 'compensations'] },
+    { id: 'admin', label: 'Administrasi', ids: ['access-scopes', 'roles', 'members', 'audit-events'] },
+];
+const tabGroups = computed(() => {
+    const assigned = new Set(tabGroupOrder.flatMap(group => group.ids));
+    return tabGroupOrder.map(group => ({
+        ...group,
+        items: tabs.value.filter(item => group.ids.includes(item.id)),
+    })).map(group => group.id === 'operasional'
+        ? { ...group, items: [...group.items, ...tabs.value.filter(item => !assigned.has(item.id))] }
+        : group).filter(group => group.items.length);
+});
 const roles = ref<Role[]>([]);
 const members = ref<Member[]>([]);
 const events = ref<AuditEvent[]>([]);
@@ -254,10 +269,15 @@ function displayTime(value: string) {
 
 <template>
     <div class="workspace-shell">
-        <aside class="workspace-sidebar"><p class="sidebar-label">WORKSPACE</p><nav class="admin-tabs" aria-label="Menu administrasi organisasi">
-            <button v-for="item in tabs" :key="item.id" type="button" class="secondary-button"
-                :aria-pressed="tab === item.id" :disabled="busy" @click="chooseTab(item.id)">{{ item.label }}</button>
-        </nav></aside>
+        <aside class="workspace-sidebar">
+            <div v-for="group in tabGroups" :key="group.id" class="sidebar-group">
+                <p class="sidebar-label">{{ group.label }}</p>
+                <nav class="admin-tabs" aria-label="Menu administrasi organisasi">
+                    <button v-for="item in group.items" :key="item.id" type="button" class="secondary-button"
+                        :aria-pressed="tab === item.id" :disabled="busy" @click="chooseTab(item.id)">{{ item.label }}</button>
+                </nav>
+            </div>
+        </aside>
         <section class="workspace-content">
         <OverviewWorkspace v-if="tab === 'overview'" :organization="organization" :disabled="disabled" />
         <AccessScopesWorkspace v-else-if="tab === 'access-scopes'" :organization="organization" :disabled="disabled" />

@@ -215,31 +215,35 @@ onMounted(load);
         <p v-if="notice" role="status" class="form-notice">{{ notice }}</p>
         <p v-if="loading && !user" aria-live="polite">Memproses akun…</p>
         <template v-else-if="user">
-            <div class="status-row">
-                <div>
-                    <h2 id="identity-heading">Halo, {{ user.name }}</h2>
-                    <p>{{ user.phone }} · {{ user.phone_verified ? 'Terverifikasi' : 'Belum terverifikasi' }}</p>
+            <div class="account-bar">
+                <div class="status-row">
+                    <div>
+                        <h2 id="identity-heading">Halo, {{ user.name }}</h2>
+                        <p>{{ user.phone }} · {{ user.phone_verified ? 'Terverifikasi' : 'Belum terverifikasi' }}</p>
+                    </div>
                 </div>
-                <button type="button" :disabled="navigationBusy" @click="logout">Keluar</button>
-            </div>
-            <details class="account-info">
-                <summary>Akun & akses</summary>
-                <p><strong>ID akun</strong> <span class="account-id">{{ user.id }}</span></p>
-                <p v-if="user.organizations.length === 0 && !portalAccounts.length">Admin dapat menghubungkan layanan pelanggan setelah verifikasi identitas.</p>
-                <ul v-else class="organization-list">
-                    <li v-for="organization in user.organizations" :key="organization.id">
-                        <strong>{{ organization.name }}</strong> · {{ organization.is_owner ? 'Owner' : 'Member' }}
-                        <p>{{ organization.permissions.length }} izin aktif · MFA {{ organization.mfa_required ? 'wajib' : 'opsional' }}</p>
-                        <button v-if="organization.is_owner && user.mfa_enabled" class="secondary-button" type="button" :disabled="loading" @click="selectSecurity('policy', organization)">
-                            {{ organization.mfa_required ? 'Jadikan MFA opsional' : 'Wajibkan MFA' }}
-                        </button>
-                    </li>
-                </ul>
-                <RecoveryAssistancePanel v-if="user.recovery_operator && user.mfa_enabled" :disabled="loading" />
-            </details>
-            <div v-if="hasAdmin && portalAccounts.length" class="workspace-mode" role="group" aria-label="Tampilan akun">
-                <button type="button" class="secondary-button" :aria-pressed="workspaceMode === 'admin'" :disabled="navigationBusy" @click="chooseWorkspace('admin')">Administrasi</button>
-                <button type="button" class="secondary-button" :aria-pressed="workspaceMode === 'customer'" :disabled="navigationBusy" @click="chooseWorkspace('customer')">Layanan saya</button>
+                <details class="account-info">
+                    <summary>Akun &amp; akses</summary>
+                    <div class="account-pop">
+                        <p><strong>ID akun</strong> <span class="account-id">{{ user.id }}</span></p>
+                        <p v-if="user.organizations.length === 0 && !portalAccounts.length">Admin dapat menghubungkan layanan pelanggan setelah verifikasi identitas.</p>
+                        <ul v-else class="organization-list">
+                            <li v-for="organization in user.organizations" :key="organization.id">
+                                <strong>{{ organization.name }}</strong> · {{ organization.is_owner ? 'Owner' : 'Member' }}
+                                <p>{{ organization.permissions.length }} izin aktif · MFA {{ organization.mfa_required ? 'wajib' : 'opsional' }}</p>
+                                <button v-if="organization.is_owner && user.mfa_enabled" class="secondary-button" type="button" :disabled="loading" @click="selectSecurity('policy', organization)">
+                                    {{ organization.mfa_required ? 'Jadikan MFA opsional' : 'Wajibkan MFA' }}
+                                </button>
+                            </li>
+                        </ul>
+                        <RecoveryAssistancePanel v-if="user.recovery_operator && user.mfa_enabled" :disabled="loading" />
+                    </div>
+                </details>
+                <div v-if="hasAdmin && portalAccounts.length" class="workspace-mode" role="group" aria-label="Tampilan akun">
+                    <button type="button" class="secondary-button" :aria-pressed="workspaceMode === 'admin'" :disabled="navigationBusy" @click="chooseWorkspace('admin')">Administrasi</button>
+                    <button type="button" class="secondary-button" :aria-pressed="workspaceMode === 'customer'" :disabled="navigationBusy" @click="chooseWorkspace('customer')">Layanan saya</button>
+                </div>
+                <button type="button" class="secondary-button account-logout" :disabled="navigationBusy" @click="logout">Keluar</button>
             </div>
             <p v-if="portalLoading && !hasAdmin" role="status">Memuat layanan Anda…</p>
             <p v-if="portalError" class="form-error" role="alert">{{ portalError }} <button type="button" class="secondary-button" :disabled="portalLoading" @click="loadPortal">Coba lagi</button></p>

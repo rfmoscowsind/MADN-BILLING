@@ -31,7 +31,7 @@ function chooseOrganization(event: Event): void {
 <template>
     <section v-if="available.length" class="organization-admin" aria-labelledby="organization-admin-heading">
         <div class="organization-context">
-            <h3 id="organization-admin-heading">Administrasi</h3>
+            <h3 id="organization-admin-heading">Organisasi</h3>
             <label v-if="available.length > 1" class="admin-select">Organisasi
                 <select :value="selected" aria-label="Organisasi" :disabled="disabled || pendingWrites > 0" @change="chooseOrganization">
                     <option v-for="org in available" :key="org.id" :value="org.id">{{ org.name }}</option>
