@@ -16,6 +16,7 @@ final class SmartDnsTest extends TestCase
 
     private function setupOwner(): array
     {
+        Http::preventStrayRequests();
         Http::fake();
         $user = $this->identityUser(); $org = $this->identityOrg($user); $this->identitySignIn($user);
         [$customer, $location, $subscription] = $this->serviceFixture($org);
@@ -140,4 +141,13 @@ final class SmartDnsTest extends TestCase
         $this->putJson($base."/subscriptions/$sub/dns-profile", ['mode' => 'adblock', 'enabled' => true])->assertForbidden();
         Http::assertNothingSent();
     }
+
+    public function test_contract_capture_reads_dns_resolvers(): void
+    {
+        [, , , $base] = $this->setupOwner();
+        $resolver = $this->resolver($base, 'coverage-resolver');
+        $this->getJson($base.'/dns/resolvers')->assertOk()->assertJsonFragment(['id' => $resolver]);
+        Http::assertNothingSent();
+    }
+
 }

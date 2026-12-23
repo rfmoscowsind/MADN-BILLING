@@ -52,4 +52,21 @@ final class NotificationTest extends TestCase
         $this->postJson("$base/notifications", ['event' => 'test.event', 'dedup_key' => 'no-'.Str::uuid(), 'customer_account_id' => $customer, 'title' => 'x', 'body' => 'y'])->assertForbidden();
         $this->getJson("$base/notifications")->assertOk();
     }
+
+    public function test_contract_capture_reads_notification_templates(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake();
+        $owner = $this->identityUser();
+        $org = $this->identityOrg($owner);
+        $this->identitySignIn($owner);
+        $base = "/api/v1/organizations/$org";
+        $this->putJson("$base/notification-templates/coverage.event/in_app", [
+            'subject' => 'Synthetic {{invoice_number}}', 'body' => 'Coverage template', 'enabled' => true,
+        ])->assertCreated();
+        $this->getJson("$base/notification-templates")->assertOk()
+            ->assertJsonFragment(['event' => 'coverage.event', 'channel' => 'in_app']);
+        Http::assertNothingSent();
+    }
+
 }
