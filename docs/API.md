@@ -111,6 +111,14 @@ See [CPE-SNAPSHOTS.md](CPE-SNAPSHOTS.md) and OpenAPI for `GET /organizations/{or
 
 See [OPTICAL-SCENARIOS.md](OPTICAL-SCENARIOS.md) and OpenAPI for `POST /organizations/{organization}/network/optical/calculate`. The organization-scoped, session/CSRF-protected route requires `network.read` and accepts a bounded JSON scenario for one direction and wavelength. It performs a pure calculation without persistence, equipment operations or live-topology changes. The documented GIS and manual-evidence routes below provide separate saved records; an optical scenario does not overwrite them.
 
+## M4.2 Smart DNS
+
+See [Smart DNS](SMART-DNS.md) for concrete contracts: `GET|PUT /organizations/{organization}/subscriptions/{subscription}/dns-profile`, `POST` its `/reconcile` action, `GET /dns/profiles`, `GET|POST /dns/resolvers`, `POST /dns/profiles/{profile}/resolver-syncs`, and `GET /dns/profiles/{profile}/syncs`. Reads use `dns.read` (subscription profile GET retains `network.read`); writes use `dns.manage`. Resolver reports must agree on version and digest before a profile is marked synced. No external resolver push is implemented.
+
+## M4.2 Smart DNS
+
+See [Smart DNS](SMART-DNS.md) for concrete contracts: `GET|PUT /organizations/{organization}/subscriptions/{subscription}/dns-profile`, `POST` its `/reconcile` action, `GET /dns/profiles`, `GET|POST /dns/resolvers`, `POST /dns/profiles/{profile}/resolver-syncs`, and `GET /dns/profiles/{profile}/syncs`. Reads use `dns.read` (subscription profile GET retains `network.read`); writes use `dns.manage`. Resolver reports must agree on version and digest before a profile is marked synced. No external resolver push is implemented.
+
 ## M3.3 documented GIS topology
 
 See [documented network topology](M3-GIS.md) and OpenAPI for the organization-scoped `/network/topologies` collection, versioned document replacement, archival, revision history and service selector. Enclosures, components, ports, explicit fiber geometry and subscription assignments are saved as one validated topology revision. Reads require `network.read` and `subscriptions.read`; mutations add `network.manage`; history adds `audit.read`. Stale updates return `409`, and service occupancy is enforced across active topologies. These routes update the operator's network records; they do not configure devices or change service entitlement. Import into the existing optical calculator creates an independent scenario with channel-specific values entered separately.
