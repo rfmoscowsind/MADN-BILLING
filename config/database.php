@@ -28,6 +28,9 @@ return [
             'prefix_indexes' => true,
             'search_path' => 'public',
             'sslmode' => env('DB_SSLMODE', 'prefer'),
+            // ponytail: Laravel writes UTC wall-clock strings; pin the PG session to UTC so a
+            // server-side timezone (staging uses Asia/Jakarta) cannot shift timestamptz by 7h.
+            'timezone' => 'UTC',
         ],
     ],
     'migrations' => [
