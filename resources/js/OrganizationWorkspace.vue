@@ -4,6 +4,8 @@ import { api, pendingWrites, request } from './api';
 import CustomerWorkspace from './CustomerWorkspace.vue';
 import CatalogWorkspace from './CatalogWorkspace.vue';
 import InstallationQueue from './InstallationQueue.vue';
+import WorkOrderWorkspace from './WorkOrderWorkspace.vue';
+import AssetWorkspace from './AssetWorkspace.vue';
 import FinanceWorkspace from './FinanceWorkspace.vue';
 import NetworkWorkspace from './NetworkWorkspace.vue';
 import DnsWorkspace from './DnsWorkspace.vue';
@@ -26,7 +28,7 @@ type RoleRef = { id: number; name: string };
 type Member = { id: number; user_id: string; name: string; is_owner: boolean; version: number; access_scope: AccessScope; roles: RoleRef[] };
 type AuditEvent = { id: number; event: string; actor_id: string | null; subject_id: string | null; details: unknown; created_at: string };
 type Page<T> = { data: T[]; current_page: number; last_page: number; total: number };
-type Tab = 'overview' | 'access-scopes' | 'compensations' | 'retention' | 'roles' | 'members' | 'audit-events' | 'customers' | 'products' | 'installation-orders' | 'finance' | 'network' | 'dns' | 'noc' | 'optical' | 'topology' | 'helpdesk' | 'notifications' | 'hotspot';
+type Tab = 'overview' | 'access-scopes' | 'compensations' | 'retention' | 'roles' | 'members' | 'audit-events' | 'customers' | 'products' | 'installation-orders' | 'finance' | 'network' | 'dns' | 'noc' | 'optical' | 'topology' | 'helpdesk' | 'notifications' | 'hotspot' | 'work-orders' | 'assets';
 const props = defineProps<{ organization: { id: number; is_owner: boolean; permissions: string[]; access_scope?: AccessScope }; disabled: boolean }>();
 const tab = ref<Tab>('overview');
 const permitted = (permission: string) => props.organization.permissions.includes(permission);
@@ -45,6 +47,8 @@ const tabs = computed(() => ([
     { id: 'helpdesk', label: 'Tiket', permission: 'helpdesk.read' },
     { id: 'notifications', label: 'Notifikasi', permission: 'notifications.read' },
     { id: 'installation-orders', label: 'Pemasangan', permission: 'orders.read' },
+    { id: 'work-orders', label: 'Work Order', permission: 'workorders.read' },
+    { id: 'assets', label: 'Aset', permission: 'assets.read' },
     { id: 'products', label: 'Paket', permission: 'catalog.read' },
     { id: 'customers', label: 'Pelanggan', permission: 'customers.read' },
     { id: 'compensations', label: 'Kompensasi', permission: 'billing.read' },
@@ -121,7 +125,7 @@ async function load(nextPage = 1) {
     error.value = '';
     loading.value = true;
     clearRows();
-    if (['overview','access-scopes','compensations','retention'].includes(currentTab) || currentTab === 'customers' || currentTab === 'products' || currentTab === 'installation-orders' || currentTab === 'finance' || currentTab === 'network' || currentTab === 'dns' || currentTab === 'noc' || currentTab === 'optical' || currentTab === 'topology' || currentTab === 'helpdesk' || currentTab === 'notifications' || currentTab === 'hotspot') { loading.value = false; return; }
+    if (['overview','access-scopes','compensations','retention'].includes(currentTab) || currentTab === 'customers' || currentTab === 'products' || currentTab === 'installation-orders' || currentTab === 'finance' || currentTab === 'network' || currentTab === 'dns' || currentTab === 'noc' || currentTab === 'optical' || currentTab === 'topology' || currentTab === 'helpdesk' || currentTab === 'notifications' || currentTab === 'hotspot' || currentTab === 'work-orders' || currentTab === 'assets') { loading.value = false; return; }
     try {
         const path = base.value + '/' + currentTab + '?page=' + nextPage;
         let result: Page<Role | Member | AuditEvent> | null;
@@ -263,6 +267,8 @@ function displayTime(value: string) {
         <CustomerWorkspace v-else-if="tab === 'customers'" :organization="organization" :disabled="disabled" />
         <CatalogWorkspace v-else-if="tab === 'products'" :organization="organization" :disabled="disabled" />
         <InstallationQueue v-else-if="tab === 'installation-orders'" :organization="organization" :disabled="disabled" />
+        <WorkOrderWorkspace v-else-if="tab === 'work-orders'" :organization="organization" :disabled="disabled" />
+        <AssetWorkspace v-else-if="tab === 'assets'" :organization="organization" :disabled="disabled" />
         <FinanceWorkspace v-else-if="tab === 'finance'" :organization="organization" :disabled="disabled" />
         <HelpdeskWorkspace v-else-if="tab === 'helpdesk'" :organization="organization" :disabled="disabled" />
         <NotificationWorkspace v-else-if="tab === 'notifications'" :organization="organization" :disabled="disabled" />

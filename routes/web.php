@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AccessScopeController;
+use App\Http\Controllers\AssetController;
 use App\Http\Controllers\AccountRecoveryController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BillingController;
@@ -46,6 +47,7 @@ use App\Http\Controllers\TelemetryRetentionController;
 use App\Http\Controllers\TopologyController;
 use App\Http\Controllers\TopologyObservationController;
 use App\Http\Controllers\TopologyTelemetryController;
+use App\Http\Controllers\WorkOrderController;
 use App\Http\Controllers\TriPayController;
 use App\Http\Middleware\IdentitySessionValid;
 use App\Http\Middleware\NoStore;
@@ -202,6 +204,21 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::get('/billing/reviews', [ServiceHoldController::class, 'reviews']);
             Route::get('/billing/reviews/{review}', [InvoiceAdjustmentController::class, 'preview'])->whereUuid('review');
             Route::post('/billing/reviews/{review}/resolve', [InvoiceAdjustmentController::class, 'resolve'])->whereUuid('review');
+            Route::get('/assets', [AssetController::class, 'index']);
+            Route::post('/assets', [AssetController::class, 'store']);
+            Route::get('/assets/{asset}', [AssetController::class, 'show'])->whereUuid('asset');
+            Route::post('/assets/{asset}/assign', [AssetController::class, 'assign'])->whereUuid('asset');
+            Route::post('/assets/{asset}/return', [AssetController::class, 'returnAsset'])->whereUuid('asset');
+            Route::get('/assets/{asset}/movements', [AssetController::class, 'movements'])->whereUuid('asset');
+            Route::get('/work-orders/follow-ups', [WorkOrderController::class, 'followUps']);
+            Route::post('/work-orders/follow-ups/{subscription}/create', [WorkOrderController::class, 'createFollowUp'])->whereUuid('subscription');
+            Route::get('/work-orders', [WorkOrderController::class, 'index']);
+            Route::post('/work-orders', [WorkOrderController::class, 'store']);
+            Route::get('/work-orders/{work_order}', [WorkOrderController::class, 'show'])->whereUuid('work_order');
+            Route::post('/work-orders/{work_order}/assign', [WorkOrderController::class, 'assign'])->whereUuid('work_order');
+            Route::post('/work-orders/{work_order}/state', [WorkOrderController::class, 'state'])->whereUuid('work_order');
+            Route::post('/work-orders/{work_order}/evidence', [WorkOrderController::class, 'evidence'])->whereUuid('work_order');
+            Route::get('/work-orders/{work_order}/events', [WorkOrderController::class, 'events'])->whereUuid('work_order');
             Route::get('/subscriptions/{subscription}/holds', [ServiceHoldController::class, 'index'])->whereUuid('subscription');
             Route::post('/subscriptions/{subscription}/holds', [ServiceHoldController::class, 'store'])->whereUuid('subscription');
             Route::post('/subscriptions/{subscription}/holds/{hold}/release', [ServiceHoldController::class, 'release'])->whereUuid('subscription')->whereUuid('hold');

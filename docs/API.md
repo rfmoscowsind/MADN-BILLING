@@ -26,7 +26,7 @@ GET list/detail conventions implied for resources below where authorized. POST m
 | GIS | GET /topology; GET/POST /enclosures, /components, /fiber-segments; GET /enclosures/:id/ports; POST /optical/scenarios, /optical/scenarios/:id/calculate; POST /optical/measurements | validate graph, scenarios isolated |
 | Telemetry | GET /subscriptions/:id/usage, /subscriptions/:id/sessions; GET /devices/:id/metrics; GET /incidents | bounded time range/resolution; status quality |
 | Helpdesk | GET/POST /tickets; GET/POST /tickets/:id/messages; POST /tickets/:id/assign, /transition; POST /attachments | self/staff scope, internal notes permission |
-| Assets | GET/POST /assets; POST /assets/:id/movements; GET/POST /work-orders; POST /work-orders/:id/assign, /complete | validated serial and assignment; authorized evidence |
+| Assets / work orders | GET/POST /assets; GET /assets/:id; POST /assets/:id/assign, /return; GET /assets/:id/movements; GET/POST /work-orders; POST /work-orders/:id/assign, /state, /evidence; GET /work-orders/:id/events; GET/POST /work-orders/follow-ups | See organization-scoped M4.1 routes and permissions below |
 | Notifications | GET /me/notifications; POST /me/notifications/:id/read; GET/PATCH /notification-settings; GET/POST /notification-templates; POST /notification-templates/:id/preview, /test-send | template safe variables; authorized test recipient |
 | Portal | GET /me/services, /me/invoices, /me/usage; POST /me/services/:id/booster-orders; PATCH /me/services/:id/dns-profile; POST /me/services/:id/diagnostic-reports | self ownership and product eligibility; use same domain actions as admin |
 | Hotspot | GET/POST/PATCH/DELETE /organizations/:organization/hotspot/voucher-products; GET /organizations/:organization/hotspot/vouchers; POST /organizations/:organization/hotspot/vouchers/batches, /vouchers/:voucher/revoke; GET/POST /organizations/:organization/hotspot/redemptions; POST /redemptions/:redemption/reconcile, /redemptions/:redemption/revoke; GET/PUT /organizations/:organization/hotspot/trial-policy | organization RBAC and NAS scope; transactional redemption; recorded-only access grant, no device enforcement |
@@ -141,6 +141,10 @@ Status reports are visibly manual. OPM values require an explicit point/port, di
 ## Optional CPE binding sources
 
 `POST /organizations/{organization}/network/bindings/discover` accepts `device_source=olt` only with `pppoe_source=none` and a serial value; it checks one unique serial across both live devices. NAS + OLT correlation is not enabled, and OLT binding commits remain out of scope.
+
+## M4.1 work orders and assets (R09)
+
+Concrete organization-scoped work-order, asset, movement, evidence-metadata, cuti exception and 45-day financial-hold follow-up routes are documented in [WORK-ORDERS-ASSETS.md](WORK-ORDERS-ASSETS.md). Write paths require the granular `workorders.*` / `assets.*` permissions and scoped resources. Return requires a completed retrieval order; damage is only flagged, with no billing or termination side effect. No device provisioning or raw evidence upload is included.
 
 ## Read-only OLT inventory
 
