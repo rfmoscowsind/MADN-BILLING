@@ -14,6 +14,7 @@ import AccessScopesWorkspace from './AccessScopesWorkspace.vue';
 import AccessScopeEditor from './AccessScopeEditor.vue';
 import CompensationWorkspace from './CompensationWorkspace.vue';
 import TelemetryRetentionPanel from './TelemetryRetentionPanel.vue';
+import HotspotWorkspace from './HotspotWorkspace.vue';
 import { copyScope, unrestrictedScope, type AccessScope } from './access';
 import type { TopologyOpenRequest } from './topology';
 
@@ -22,7 +23,7 @@ type RoleRef = { id: number; name: string };
 type Member = { id: number; user_id: string; name: string; is_owner: boolean; version: number; access_scope: AccessScope; roles: RoleRef[] };
 type AuditEvent = { id: number; event: string; actor_id: string | null; subject_id: string | null; details: unknown; created_at: string };
 type Page<T> = { data: T[]; current_page: number; last_page: number; total: number };
-type Tab = 'overview' | 'access-scopes' | 'compensations' | 'retention' | 'roles' | 'members' | 'audit-events' | 'customers' | 'products' | 'installation-orders' | 'finance' | 'network' | 'noc' | 'optical' | 'topology';
+type Tab = 'overview' | 'access-scopes' | 'compensations' | 'retention' | 'roles' | 'members' | 'audit-events' | 'customers' | 'products' | 'installation-orders' | 'finance' | 'network' | 'noc' | 'optical' | 'topology' | 'hotspot';
 const props = defineProps<{ organization: { id: number; is_owner: boolean; permissions: string[]; access_scope?: AccessScope }; disabled: boolean }>();
 const tab = ref<Tab>('overview');
 const permitted = (permission: string) => props.organization.permissions.includes(permission);
@@ -43,16 +44,20 @@ const tabs = computed(() => ([
     { id: 'compensations', label: 'Kompensasi', permission: 'billing.read' },
     { id: 'access-scopes', label: 'Area & POP', permission: 'organization.read' },
     { id: 'retention', label: 'Penyimpanan telemetry', permission: 'telemetry.read' },
+    { id: 'hotspot', label: 'Hotspot', permission: 'hotspot.read' },
     { id: 'roles', label: 'Role', permission: 'roles.read' },
     { id: 'members', label: 'Anggota', permission: 'members.read' },
     { id: 'audit-events', label: 'Audit log', permission: 'audit.read' },
-] as const).filter(item => props.organization.permissions.includes(item.permission)
-    && (item.id !== 'installation-orders' || ['customers.read', 'subscriptions.read'].every(p => props.organization.permissions.includes(p)))
-    && (item.id !== 'noc' || ['network.read', 'subscriptions.read'].every(p => props.organization.permissions.includes(p)))
-    && (item.id !== 'topology' || props.organization.permissions.includes('subscriptions.read'))
-    && (item.id !== 'overview' || ['payments.read','subscriptions.read'].every(permitted))
-    && (item.id !== 'compensations' || props.organization.permissions.includes('subscriptions.read'))
-    && (!['audit-events','retention','optical','topology'].includes(item.id) || props.organization.access_scope?.all || props.organization.is_owner)));
+] as const).filter(item => {
+    const hasPermission = item.id === 'hotspot' ? permitted('hotspot.read') || permitted('hotspot.manage') : props.organization.permissions.includes(item.permission);
+    return hasPermission
+        && (item.id !== 'installation-orders' || ['customers.read', 'subscriptions.read'].every(p => props.organization.permissions.includes(p)))
+        && (item.id !== 'noc' || ['network.read', 'subscriptions.read'].every(p => props.organization.permissions.includes(p)))
+        && (item.id !== 'topology' || props.organization.permissions.includes('subscriptions.read'))
+        && (item.id !== 'overview' || ['payments.read','subscriptions.read'].every(permitted))
+        && (item.id !== 'compensations' || props.organization.permissions.includes('subscriptions.read'))
+        && (!['audit-events','retention','optical','topology'].includes(item.id) || props.organization.access_scope?.all || props.organization.is_owner);
+}));
 const roles = ref<Role[]>([]);
 const members = ref<Member[]>([]);
 const events = ref<AuditEvent[]>([]);
@@ -110,7 +115,7 @@ async function load(nextPage = 1) {
     error.value = '';
     loading.value = true;
     clearRows();
-    if (['overview','access-scopes','compensations','retention'].includes(currentTab) || currentTab === 'customers' || currentTab === 'products' || currentTab === 'installation-orders' || currentTab === 'finance' || currentTab === 'network' || currentTab === 'noc' || currentTab === 'optical' || currentTab === 'topology') { loading.value = false; return; }
+    if (['overview','access-scopes','compensations','retention'].includes(currentTab) || currentTab === 'customers' || currentTab === 'products' || currentTab === 'installation-orders' || currentTab === 'finance' || currentTab === 'network' || currentTab === 'noc' || currentTab === 'optical' || currentTab === 'topology' || currentTab === 'hotspot') { loading.value = false; return; }
     try {
         const path = base.value + '/' + currentTab + '?page=' + nextPage;
         let result: Page<Role | Member | AuditEvent> | null;
@@ -248,6 +253,7 @@ function displayTime(value: string) {
         <AccessScopesWorkspace v-else-if="tab === 'access-scopes'" :organization="organization" :disabled="disabled" />
         <CompensationWorkspace v-else-if="tab === 'compensations'" :organization="organization" :disabled="disabled" />
         <TelemetryRetentionPanel v-else-if="tab === 'retention'" :organization="organization" :disabled="disabled" />
+        <HotspotWorkspace v-else-if="tab === 'hotspot'" :organization="organization" :disabled="disabled" />
         <CustomerWorkspace v-else-if="tab === 'customers'" :organization="organization" :disabled="disabled" />
         <CatalogWorkspace v-else-if="tab === 'products'" :organization="organization" :disabled="disabled" />
         <InstallationQueue v-else-if="tab === 'installation-orders'" :organization="organization" :disabled="disabled" />

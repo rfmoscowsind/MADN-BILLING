@@ -29,7 +29,7 @@ GET list/detail conventions implied for resources below where authorized. POST m
 | Assets | GET/POST /assets; POST /assets/:id/movements; GET/POST /work-orders; POST /work-orders/:id/assign, /complete | validated serial and assignment; authorized evidence |
 | Notifications | GET /me/notifications; POST /me/notifications/:id/read; GET/PATCH /notification-settings; GET/POST /notification-templates; POST /notification-templates/:id/preview, /test-send | template safe variables; authorized test recipient |
 | Portal | GET /me/services, /me/invoices, /me/usage; POST /me/services/:id/booster-orders; PATCH /me/services/:id/dns-profile; POST /me/services/:id/diagnostic-reports | self ownership and product eligibility; use same domain actions as admin |
-| Hotspot | GET /hotspots/:id/products; POST /voucher-orders, /vouchers/redeem, /hotspots/:id/trials | narrow public onboarding; bounded idempotent grant |
+| Hotspot | GET/POST/PATCH/DELETE /organizations/:organization/hotspot/voucher-products; GET /organizations/:organization/hotspot/vouchers; POST /organizations/:organization/hotspot/vouchers/batches, /vouchers/:voucher/revoke; GET/POST /organizations/:organization/hotspot/redemptions; POST /redemptions/:redemption/reconcile, /redemptions/:redemption/revoke; GET/PUT /organizations/:organization/hotspot/trial-policy | organization RBAC and NAS scope; transactional redemption; recorded-only access grant, no device enforcement |
 | System | GET/PATCH /settings; GET /audit-events, /health/summary | staff scoped, secrets never returned; public health minimal |
 
 ## Representative contracts (synthetic data)
@@ -133,3 +133,7 @@ Status reports are visibly manual. OPM values require an explicit point/port, di
 ## Read-only OLT inventory
 
 `GET /api/v1/organizations/{organization}/olts` and `/olts/{olt}/ons` require an authenticated session and `network.read`. OLT ids are `hsgq` and `global`. Laravel calls a TLS-verified Basic-auth facade over HTTPS GET only, configured with `MADN_OLT_READ_JSON`. Responses contain allowlisted model, uptime, counts, status and serial fields only; capacity is `null`. No write, save, reboot or authorization route exists. CT162 has no `pysnmp`; `scripts/olt-readonly-facade.py` runs beside the restricted Windows profiles, requires client-IP allowlisting and TLS, and enforces the Reader limit (35 requests, 200 OIDs, 0.32 s spacing).
+
+## M4.3 implemented hotspot contract
+
+The organization-scoped voucher product, batch, voucher, redemption and trial-policy endpoints above are implemented. See [Hotspot vouchers](HOTSPOT-VOUCHERS.md) for request behavior, state transitions and accounting rules; all actual NAS/queue/RADIUS enforcement remains out of scope.
