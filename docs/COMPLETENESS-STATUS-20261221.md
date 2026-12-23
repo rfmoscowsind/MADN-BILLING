@@ -81,3 +81,10 @@ Still open, not claimed by these slices:
 - Android client (`mobile/`), diagnostics optics read (requires authorized OLT/ACS adapter invocation), external notification senders (FCM/email/WA recorded as `skipped`; no sender configured), hotspot NAS/queue enforcement (recorded grants only).
 - All production gates listed under "Remaining gates" above remain unchanged and unapproved.
 
+## Portal completion and M5 readiness (2026-12-23)
+
+- Portal customer chat (`docs/HELPDESK-NOTIFICATIONS.md` Portal customer chat), portal in-app notification inbox (`docs/API.md` Portal notification inbox), portal smart DNS selection (`docs/SMART-DNS.md` Portal DNS selection) and matching Vue screens in `resources/js/PortalWorkspace.vue` are merged at head `99e59ac`.
+- Contract coverage: all 245 declared routes exercised by capture (`unobserved_operations: []`), 5,412 responses validated with 0 failures; the only `unverified_new_operations` entry is the NOC rollup endpoint whose test needs the compiled Go bridge.
+- `docs/M5-READINESS.md` records the offline security scan (431 tracked files, 0 secret hits) and an executed CT157 backup/restore drill (93 tables, 0 row-count mismatches, HelpdeskTest green on the restored database). Capacity benchmark and production migration/cutover stay explicit owner gates; no capacity number is claimed.
+- Still open: diagnostics optics read (in progress), external notification senders (in progress), NOC bridge test env (in progress), Android client plan (in progress).
+
