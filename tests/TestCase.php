@@ -39,7 +39,8 @@ abstract class TestCase extends BaseTestCase
         $record = json_encode([
             'method' => strtolower($method), 'path' => str_starts_with($path, '/api/v1/') ? substr($path, strlen('/api/v1')) : $path,
             'status' => $response->getStatusCode(), 'media_type' => $mediaType,
-            'body' => $mediaType === 'application/json' ? json_decode($body, false, 512, JSON_THROW_ON_ERROR) : $body,
+            'body' => $mediaType === 'application/json' ? json_decode($body, false, 512, JSON_THROW_ON_ERROR)
+                : (preg_match('//u', $body) === 1 && ! str_contains($body, "\0") ? $body : null),
         ], JSON_THROW_ON_ERROR)."\n";
         $handle = fopen($destination, 'ab');
         if ($handle === false) {
