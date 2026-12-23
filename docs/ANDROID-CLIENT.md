@@ -1,5 +1,7 @@
 # Rencana klien Android pelanggan dan teknisi MADN-BILLING
 
+> Catatan 2026-12-23: item gap 3 (tiket pelanggan dari portal) dan 4 (lampiran portal) — tiket pelanggan `/me/portal/{binding}/tickets` dan inbox notifikasi `/me/portal/{binding}/notifications` serta pilihan DNS `/me/portal/{binding}/services/{subscription}/dns-profile` sudah diimplementasikan pada head release; lihat docs/API.md. Lampiran tiket khusus portal tetap belum ada.
+
 Status: **rencana dokumentasi; tidak ada keputusan framework/offline yang diambil dan tidak ada kode aplikasi dibuat.** Peta API di bawah membedakan route aktif pada baseline ini dari gap yang hanya berupa usulan. Semua path aktual relatif ke `/api/v1`, kecuali disebut lengkap. Semua route grup API diberi `Cache-Control: no-store, private`; route sesi terlindungi memakai throttle umum 120 request/menit kecuali route-specific limit di bawah.
 
 ## 1. Keputusan owner sebelum coding — BLOCKED-OPSI
