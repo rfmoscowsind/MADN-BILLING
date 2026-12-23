@@ -175,3 +175,10 @@ All routes sit inside the authenticated portal group (`/api/v1/me/portal/{bindin
 | GET | `/me/portal/{binding}/services/{subscription}/dns-profile` | Current smart DNS profile of the customer's own subscription (or `data: null` with `meta.reason=not_configured`), enabled resolver count and the five allowed modes. |
 | PUT | `/me/portal/{binding}/services/{subscription}/dns-profile` | Customer selects `mode` (one of the five smart DNS modes) and optional `enabled` (default true). Creates version 1 (201) or bumps the version (200), marks prior syncs `drift`, queues pending syncs per enabled resolver. Never reconnects PPPoE and never writes to a resolver or device. |
 
+### Portal notification inbox (2026-12-23)
+
+| Method | Path | Behaviour |
+|---|---|---|
+| GET | `/me/portal/{binding}/notifications` | In-app notifications addressed to the bound customer account, including rows addressed only via one of that customer's subscriptions. `unread=1` filters unread; paginated 50. |
+| POST | `/me/portal/{binding}/notifications/{notification}/read` | Marks the owned notification read (idempotent); audit `notification.read` carries `source=portal`. Other customers' notifications return 404. |
+
