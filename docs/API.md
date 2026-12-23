@@ -186,3 +186,6 @@ All routes sit inside the authenticated portal group (`/api/v1/me/portal/{bindin
 ## Portal diagnostic optics
 
 `POST /me/portal/{binding}/services/{subscription}/diagnostic-reports` tetap menerima hanya observasi pelanggan yang dibatasi; tidak ada field diagnosis atau optik input. Dengan OLT HTTPS yang dikonfigurasi untuk organisasi dan satu binding terobservasi aktif yang memetakan serial ONU unik, server menyimpan pembacaan optik yang tersedia dari adapter GET-only. Jika config, pemetaan, transport, atau data optik tidak tersedia, laporan tetap `201` dengan `cpe_optics: null` dan alasan `olt_not_configured`, `onu_not_mapped`, atau `olt_read_failed`. Tidak ada write/save/reboot ke OLT; nilai baca tidak merupakan diagnosis. Lihat [BOOSTERS-DIAGNOSTICS.md](BOOSTERS-DIAGNOSTICS.md).
+## Android customer and technician clients
+
+See [Android client plan](ANDROID-CLIENT.md) for the owner decisions required before implementation, the existing customer/technician routes and permissions, mobile-only API gaps, security constraints, and phased delivery. Current authentication and organization routes use Laravel web sessions and CSRF; mobile bearer/session endpoints described in the plan are proposals, not implemented routes.
