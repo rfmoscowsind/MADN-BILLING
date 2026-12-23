@@ -13,3 +13,11 @@ Transisi tiket: `open → assigned → in_progress → waiting → resolved → 
 
 ## Template dan pengiriman
 Placeholder double-curly yang diizinkan: `customer_name`, `invoice_number`, `amount`, `due_date`; `amount` harus integer IDR non-negatif (maksimum 1.000.000.000.000). Nama lain ditolak 422; substitusi literal saja, tanpa evaluasi kode. Preview tidak menyimpan data. Inbox in-app adalah kanonis dan idempotensi menggunakan `(organization_id, dedup_key)`: replay memberi 200, notifikasi baru 201. Email/WA/FCM tidak dikirim jaringan oleh slice ini; kanal tanpa konfigurasi dicatat `skipped` dengan `channel not configured`. Kunci konfigurasi boolean tersedia melalui `NOTIFICATION_EMAIL_ENABLED`, `NOTIFICATION_WA_ENABLED`, `NOTIFICATION_FCM_ENABLED`.
+
+## Lampiran tiket (privat)
+
+- `ticket_attachments` menyimpan metadata lampiran (`filename` tersanitasi, `content_type` dari allowlist, `byte_size` 1–5 MB, `sha256`, `storage_key`, `visibility` customer/internal, `message_id` opsional, `uploaded_by`). File fisik disimpan di disk privat `local` (`ticket-attachments/<org>/<ticket>/<id>.<ext>`), bukan di public disk.
+- Unggah: `POST /api/v1/organizations/{organization}/tickets/{ticket}/attachments` (multipart `file`, opsional `visibility`, `message_id`). `visibility=customer` butuh `helpdesk.reply`; `visibility=internal` butuh `helpdesk.manage` + `helpdesk.internal`. Ekstensi diizinkan: png, jpg/jpeg, webp, pdf, txt. Isi file diverifikasi terhadap magic bytes (png/jpeg/webp/pdf) atau UTF-8 tanpa NUL (txt); tidak cocok → 422.
+- Daftar: `GET …/tickets/{ticket}/attachments` (butuh `helpdesk.read`, scope tiket sama dengan tiket); lampiran `internal` disembunyikan tanpa `helpdesk.internal`.
+- Unduh: `GET …/ticket-attachments/{attachment}` → isi byte dengan `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store, private`; lampiran internal → 404 tanpa `helpdesk.internal`; tiket di luar scope atau org lain → 404.
+- Setiap unggahan dicatat di audit (`helpdesk.attachment_stored`). Tidak ada endpoint ubah/hapus lampiran.

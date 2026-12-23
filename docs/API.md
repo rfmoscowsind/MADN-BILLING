@@ -153,3 +153,7 @@ Portal (`/api/v1/me/portal/{binding}/services/{subscription}`): `GET booster-opt
 ## M4.3 implemented hotspot contract
 
 The organization-scoped voucher product, batch, voucher, redemption and trial-policy endpoints above are implemented. See [Hotspot vouchers](HOTSPOT-VOUCHERS.md) for request behavior, state transitions and accounting rules; all actual NAS/queue/RADIUS enforcement remains out of scope.
+
+## Lampiran tiket
+
+`POST /api/v1/organizations/{organization}/tickets/{ticket}/attachments` (multipart file, maks 5 MB, allowlist png/jpg/jpeg/webp/pdf/txt dengan verifikasi magic bytes), `GET …/tickets/{ticket}/attachments`, dan unduhan privat `GET …/ticket-attachments/{attachment}` (`Content-Disposition: attachment`, `nosniff`, `no-store`). Lampiran `internal` hanya untuk pemegang `helpdesk.internal`. Lihat [HELPDESK-NOTIFICATIONS.md](HELPDESK-NOTIFICATIONS.md).
