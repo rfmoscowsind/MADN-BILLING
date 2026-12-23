@@ -237,6 +237,7 @@ final class MembershipScope
             'PaymentCorrectionController', 'FinanceReportController', 'BillingController', 'TriPayController',
             'ServiceHoldController', 'BillingDiscountController', 'InvoiceAdjustmentController', 'BillingPolicyController',
             'NetworkPlanController', 'ProvisioningController', 'ProvisioningPreviewController', 'ObservedBindingController', 'NocController', 'NetworkProfileController',
+            'HelpdeskController', 'NotificationController',
         ];
         foreach ($implemented as $controller) {
             if (str_starts_with($action, 'App\\Http\\Controllers\\'.$controller.'@')) {
