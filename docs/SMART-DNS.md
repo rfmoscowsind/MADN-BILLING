@@ -34,3 +34,13 @@ All routes are under `/api/v1/organizations/{organization}`. GET profile by subs
 - `GET /dns/profiles/{profile}/syncs` — inspect recorded resolver reports.
 
 No resolver/router writes, DNS traffic forwarding, cache changes, or client DNS changes are performed in this slice.
+
+## Portal DNS selection (2026-12-23)
+
+The bound customer can read and change the smart DNS profile of their own subscription from the portal:
+
+- `GET /api/v1/me/portal/{binding}/services/{subscription}/dns-profile` returns the current profile (mode, enabled, version, sync_state, last_error) or `data: null` with `meta.reason=not_configured`, plus `meta.resolvers_enabled` and the five `meta.modes`.
+- `PUT` with `{mode, enabled?}` creates version 1 (201) or bumps the version (200) using exactly the same rules as the staff endpoint: prior non-drift syncs for the old version become `drift`, each enabled resolver receives a pending sync row for the new version, and `sync_state` returns to `pending`.
+- Choosing a mode never reconnects PPPoE, never touches the customer's device or router, and never writes to a resolver. `meta.reason=no_resolver` tells the portal that no resolver is enabled yet, so the selection stays `pending`.
+- Audit records `dns.profile.created` / `dns.profile.updated` carry `source=portal`.
+
