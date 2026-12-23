@@ -161,3 +161,7 @@ The organization-scoped voucher product, batch, voucher, redemption and trial-po
 ## Lampiran tiket
 
 `POST /api/v1/organizations/{organization}/tickets/{ticket}/attachments` (multipart file, maks 5 MB, allowlist png/jpg/jpeg/webp/pdf/txt dengan verifikasi magic bytes), `GET …/tickets/{ticket}/attachments`, dan unduhan privat `GET …/ticket-attachments/{attachment}` (`Content-Disposition: attachment`, `nosniff`, `no-store`). Lampiran `internal` hanya untuk pemegang `helpdesk.internal`. Lihat [HELPDESK-NOTIFICATIONS.md](HELPDESK-NOTIFICATIONS.md).
+
+## Android customer and technician clients
+
+See [Android client plan](ANDROID-CLIENT.md) for the owner decisions required before implementation, the existing customer/technician routes and permissions, mobile-only API gaps, security constraints, and phased delivery. Current authentication and organization routes use Laravel web sessions and CSRF; mobile bearer/session endpoints described in the plan are proposals, not implemented routes.
