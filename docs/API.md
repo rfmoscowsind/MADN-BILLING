@@ -149,3 +149,7 @@ Status reports are visibly manual. OPM values require an explicit point/port, di
 ## Portal booster dan diagnostik
 
 Portal (`/api/v1/me/portal/{binding}/services/{subscription}`): `GET booster-options`, `GET/POST booster-orders`, `GET/POST diagnostic-reports`. Admin (`/api/v1/organizations/{organization}`): `GET/POST booster-products`, `PATCH booster-products/{product}`, `GET booster-orders`, `POST subscriptions/{subscription}/boosters/reconcile`. Booster wajib dibayar dulu (invoice `kind=booster`), memperbarui kecepatan efektif berdasarkan revisi produk dasar terkini, dan kedaluwarsa kembali ke paket dasar saat itu; tidak ada penulisan perangkat. Diagnostik hanya menyimpan observasi sisi pelanggan yang dibatasi; optik CPE/ONT tidak dibaca dari portal dan tidak ada field diagnosis. Permission: `boosters.read`, `boosters.manage`. Lihat [BOOSTERS-DIAGNOSTICS.md](BOOSTERS-DIAGNOSTICS.md).
+
+## Lampiran tiket
+
+`POST /api/v1/organizations/{organization}/tickets/{ticket}/attachments` (multipart file, maks 5 MB, allowlist png/jpg/jpeg/webp/pdf/txt dengan verifikasi magic bytes), `GET …/tickets/{ticket}/attachments`, dan unduhan privat `GET …/ticket-attachments/{attachment}` (`Content-Disposition: attachment`, `nosniff`, `no-store`). Lampiran `internal` hanya untuk pemegang `helpdesk.internal`. Lihat [HELPDESK-NOTIFICATIONS.md](HELPDESK-NOTIFICATIONS.md).

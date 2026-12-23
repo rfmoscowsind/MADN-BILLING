@@ -15,6 +15,7 @@ use App\Http\Controllers\CustomerLifecycleController;
 use App\Http\Controllers\FinanceReportController;
 use App\Http\Controllers\IdentitySecurityController;
 use App\Http\Controllers\HelpdeskController;
+use App\Http\Controllers\TicketAttachmentController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\InstallationOrderController;
 use App\Http\Controllers\InvoiceAdjustmentController;
@@ -138,6 +139,9 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::post('/tickets/{ticket}/assign', [HelpdeskController::class, 'assign'])->whereUuid('ticket');
             Route::post('/tickets/{ticket}/state', [HelpdeskController::class, 'state'])->whereUuid('ticket');
             Route::get('/tickets/{ticket}/history', [HelpdeskController::class, 'history'])->whereUuid('ticket');
+            Route::get('/tickets/{ticket}/attachments', [TicketAttachmentController::class, 'index'])->whereUuid('ticket');
+            Route::post('/tickets/{ticket}/attachments', [TicketAttachmentController::class, 'store'])->whereUuid('ticket')->middleware('throttle:20,1,ticket-attachment-');
+            Route::get('/ticket-attachments/{attachment}', [TicketAttachmentController::class, 'download'])->whereUuid('attachment');
             Route::get('/notification-templates', [NotificationController::class, 'templates']);
             Route::put('/notification-templates/{event}/{channel}', [NotificationController::class, 'saveTemplate'])->where('event', '[a-z][a-z0-9_.-]{1,99}')->whereIn('channel', ['in_app','email','wa','fcm']);
             Route::post('/notifications/preview', [NotificationController::class, 'preview']);
