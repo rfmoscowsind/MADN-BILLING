@@ -49,6 +49,11 @@ final class InvoiceSettlement
                 if (! DB::table('payment_correction_items')->where('organization_id', $organization)->where('recovery_invoice_id', $invoice->id)->exists()) {
                     return false;
                 }
+            } elseif ($invoice->kind === 'booster') {
+                if ($sub->status !== 'active' || ! DB::table('booster_orders')->where('organization_id', $organization)->where('invoice_id', $invoice->id)
+                    ->where('status', 'awaiting_payment')->where('price_idr', $invoice->amount_idr)->exists()) {
+                    return false;
+                }
             } elseif ($invoice->kind !== 'recurring' || ! in_array($sub->status, ['active', 'terminating', 'terminated'], true)) {
                 return false;
             }
@@ -102,6 +107,8 @@ final class InvoiceSettlement
                     ->update(['status' => 'ready_for_provisioning', 'version' => 3, 'updated_at' => $now]);
             } elseif ($invoice->kind === 'plan_change') {
                 SubscriptionChanges::paid($organization, $invoice->id);
+            } elseif ($invoice->kind === 'booster') {
+                Boosters::paid($organization, $invoice->id);
             }
             Audit::record('invoice.paid', $actor, $organization, $invoice->id, ['payment_id' => $payment,
                 'interruption_review_pending' => DB::table('billing_review_items')->where('organization_id', $organization)
