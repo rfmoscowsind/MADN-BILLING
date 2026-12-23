@@ -32,6 +32,10 @@ GET list/detail conventions implied for resources below where authorized. POST m
 | Hotspot | GET /hotspots/:id/products; POST /voucher-orders, /vouchers/redeem, /hotspots/:id/trials | narrow public onboarding; bounded idempotent grant |
 | System | GET/PATCH /settings; GET /audit-events, /health/summary | staff scoped, secrets never returned; public health minimal |
 
+## M4.1 helpdesk and notifications
+
+Implemented organization routes are detailed in [HELPDESK-NOTIFICATIONS.md](HELPDESK-NOTIFICATIONS.md): `GET/POST /tickets`, `GET /tickets/{ticket}`, `POST /tickets/{ticket}/messages|assign|state`, `GET /tickets/{ticket}/history`; `GET /notification-templates`, `PUT /notification-templates/{event}/{channel}`, `POST /notifications/preview`, `POST /notifications`, `GET /notifications`, `POST /notifications/{notification}/read`, and `GET /notifications/{notification}/deliveries`. Access is tenant- and MembershipScope-bound; message history is append-only and internal notes are filtered. Notification templates use an allowlist and the in-app inbox is canonical; external channels are never sent by this slice.
+
 ## Representative contracts (synthetic data)
 ### Combined checkout
 POST /checkouts, Idempotency-Key required.
