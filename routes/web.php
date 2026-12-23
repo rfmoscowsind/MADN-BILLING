@@ -21,6 +21,7 @@ use App\Http\Controllers\NetworkPlanController;
 use App\Http\Controllers\NetworkProfileController;
 use App\Http\Controllers\NocController;
 use App\Http\Controllers\ObservedBindingController;
+use App\Http\Controllers\OltController;
 use App\Http\Controllers\OpticalController;
 use App\Http\Controllers\OrganizationController;
 use App\Http\Controllers\PaymentCorrectionController;
@@ -215,6 +216,8 @@ Route::prefix('api/v1')->middleware(NoStore::class)->group(function (): void {
             Route::get('/network/intents/{intent}/manifest', [ProvisioningPreviewController::class, 'show'])->whereUuid('intent');
             Route::post('/network/intents/{intent}/reconcile-preview', [ProvisioningPreviewController::class, 'compare'])->whereUuid('intent');
             Route::get('/network/bindings', [ObservedBindingController::class, 'index']);
+            Route::get('/olts', [OltController::class, 'index']);
+            Route::get('/olts/{olt}/ons', [OltController::class, 'ons'])->whereIn('olt', ['hsgq', 'global']);
             Route::post('/network/bindings/discover', [ObservedBindingController::class, 'discover']);
             Route::post('/network/bindings', [ObservedBindingController::class, 'bind']);
             Route::post('/network/bindings/{binding}/release', [ObservedBindingController::class, 'release'])->whereUuid('binding');
