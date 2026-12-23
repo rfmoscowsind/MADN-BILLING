@@ -14,10 +14,15 @@ type BoosterProduct = { id: string; code: string; name: string; download_kbps: n
 type BoosterOrder = { id: string; booster_product_id: string; status: string; price_idr: number; starts_at: string | null; expires_at: string | null; invoice_id: string | null };
 type BoosterOptions = { effective: { base_revision: number; base_download_kbps: number; base_upload_kbps: number; download_kbps: number; upload_kbps: number; booster_id: string | null; booster_expires_at: string | null }; products: BoosterProduct[] };
 type Diagnostic = { id: string; network_path: string; ssid: string | null; signal_dbm: number | null; speedtest_direction: string | null; speedtest_mbps: number | string | null; created_at: string };
+type PortalNotification = { id: string; subscription_id: string | null; event: string; title: string; body: string; read_at: string | null; created_at: string };
+type Ticket = { id: string; subject: string; state: string; priority: string; created_at: string };
+type TicketMessage = { id: string; kind: string; body: string; created_at: string };
+type DnsProfile = { mode: string; enabled: boolean; version: number; sync_state: string; last_error: string | null } | null;
+const dnsModes: [string, string][] = [['nonblocking_forwarding','Forwarding tanpa blokir'],['adblock','Blokir iklan'],['security_adblock','Keamanan + blokir iklan'],['security_only','Keamanan saja'],['nonblocking_recursion','Rekursi penuh tanpa blokir']];
 const props = defineProps<{ accounts: Account[]; disabled: boolean }>();
 const accountId = ref(props.accounts[0]?.binding_id ?? '');
 const account = computed(() => props.accounts.find(row => row.binding_id === accountId.value));
-const tab = ref<'services'|'invoices'|'payments'>('services');
+const tab = ref<'services'|'invoices'|'payments'|'notifications'|'tickets'>('services');
 const services = ref<Page<Service>|null>(null);
 const invoices = ref<Page<Invoice>|null>(null);
 const payments = ref<Page<Payment>|null>(null);
@@ -43,6 +48,17 @@ const boosterOrders = ref<BoosterOrder[]>([]);
 const diagService = ref<Service | null>(null);
 const diagnostics = ref<Diagnostic[] | null>(null);
 const diagForm = ref({ network_path: 'wifi', ssid: '', signal_dbm: '', speedtest_direction: 'download', speedtest_bytes: '', speedtest_duration_ms: '', notes: '' });
+const notifications = ref<Page<PortalNotification> | null>(null);
+const unreadOnly = ref(false);
+const tickets = ref<Page<Ticket> | null>(null);
+const ticketForm = ref({ subject: '', priority: 'normal', body: '' });
+const ticketDetail = ref<(Ticket & { messages: TicketMessage[] }) | null>(null);
+const replyBody = ref('');
+const dnsService = ref<Service | null>(null);
+const dnsProfile = ref<DnsProfile>(null);
+const dnsMode = ref('adblock');
+const dnsReason = ref<string | null>(null);
+const dnsLoaded = ref(false);
 const busy = computed(() => props.disabled || loading.value || saving.value);
 defineExpose({ canLeave: () => !busy.value });
 let generation = 0;
@@ -59,6 +75,8 @@ async function load(page = 1) {
     if (target === 'services') services.value = null;
     if (target === 'invoices') { invoices.value = null; checkouts.value = null; provider.value = null; }
     if (target === 'payments') payments.value = null;
+    if (target === 'notifications') notifications.value = null;
+    if (target === 'tickets') { tickets.value = null; ticketDetail.value = null; }
     try {
         if (target === 'services') {
             const data = await request<Page<Service>>(path + '/services?page=' + page);
@@ -66,6 +84,12 @@ async function load(page = 1) {
         } else if (target === 'payments') {
             const data = await request<Page<Payment>>(path + '/payments?page=' + page);
             if (generation === current) payments.value = data;
+        } else if (target === 'notifications') {
+            const data = await request<Page<PortalNotification>>(path + '/notifications?page=' + page + (unreadOnly.value ? '&unread=1' : ''));
+            if (generation === current) notifications.value = data;
+        } else if (target === 'tickets') {
+            const data = await request<Page<Ticket>>(path + '/tickets?page=' + page);
+            if (generation === current) tickets.value = data;
         } else {
             const [a,b] = await Promise.all([request<Page<Invoice>>(path + '/invoices?page=' + page),api<Page<Checkout>,Provider>(path + '/checkouts')]);
             if (generation !== current) return;
@@ -191,9 +215,78 @@ async function submitDiagnostic() {
         await openDiagnostics(service);
     } catch (e) { error.value = fail(e); } finally { saving.value = false; }
 }
-watch(accountId,()=>{generation++;usageGeneration++;boosterService.value=null;booster.value=null;boosterOrders.value=[];diagService.value=null;diagnostics.value=null;services.value=null;invoices.value=null;payments.value=null;selected.value=[];checkouts.value=null;provider.value=null;confirmed.value=false;key.value='';channel.value='';traffic.value=null;usageService.value=null;usageError.value='';notice.value='';error.value='';loading.value=false;if(account.value)void load();});
+
+async function openDns(service: Service) {
+    if (busy.value) return;
+    const path = base.value;
+    dnsService.value = service; dnsProfile.value = null; dnsReason.value = null; dnsLoaded.value = false; error.value = ''; notice.value = '';
+    try {
+        const response = await api<DnsProfile, { reason: string | null; modes: string[] }>(path + '/services/' + service.id + '/dns-profile');
+        if (base.value !== path) return;
+        dnsProfile.value = response.data ?? null;
+        dnsReason.value = response.meta?.reason ?? null;
+        dnsMode.value = response.data?.mode ?? 'adblock';
+        dnsLoaded.value = true;
+    } catch (e) { error.value = fail(e); }
+}
+async function saveDns() {
+    const service = dnsService.value;
+    if (!service || busy.value) return;
+    const path = base.value;
+    saving.value = true; error.value = ''; notice.value = '';
+    try {
+        await request(path + '/services/' + service.id + '/dns-profile', 'PUT', { mode: dnsMode.value, enabled: true });
+        if (base.value !== path) return;
+        notice.value = 'Pilihan DNS tersimpan. Perubahan diterapkan bertahap tanpa memutus koneksi.';
+        await openDns(service);
+    } catch (e) { error.value = fail(e); } finally { saving.value = false; }
+}
+async function markRead(row: PortalNotification) {
+    if (busy.value || row.read_at) return;
+    const path = base.value;
+    saving.value = true; error.value = '';
+    try {
+        await request(path + '/notifications/' + row.id + '/read', 'POST', {});
+        if (base.value !== path) return;
+        await load(notifications.value?.current_page ?? 1);
+    } catch (e) { error.value = fail(e); } finally { saving.value = false; }
+}
+async function openTicket(row: Ticket) {
+    if (busy.value) return;
+    const path = base.value;
+    ticketDetail.value = null; error.value = '';
+    try {
+        const data = await request<Ticket & { messages: TicketMessage[] }>(path + '/tickets/' + row.id);
+        if (base.value === path) ticketDetail.value = data;
+    } catch (e) { error.value = fail(e); }
+}
+async function submitTicket() {
+    if (busy.value) return;
+    const path = base.value;
+    saving.value = true; error.value = ''; notice.value = '';
+    try {
+        await request(path + '/tickets', 'POST', { subject: ticketForm.value.subject, priority: ticketForm.value.priority, body: ticketForm.value.body || null });
+        if (base.value !== path) return;
+        ticketForm.value = { subject: '', priority: 'normal', body: '' };
+        notice.value = 'Tiket bantuan terkirim. Balasan admin akan tampil di tiket ini.';
+        await load(tickets.value?.current_page ?? 1);
+    } catch (e) { error.value = fail(e); } finally { saving.value = false; }
+}
+async function sendReply() {
+    const ticket = ticketDetail.value;
+    if (!ticket || busy.value || !replyBody.value.trim()) return;
+    const path = base.value;
+    saving.value = true; error.value = '';
+    try {
+        await request(path + '/tickets/' + ticket.id + '/messages', 'POST', { body: replyBody.value });
+        if (base.value !== path) return;
+        replyBody.value = '';
+        await openTicket(ticket);
+    } catch (e) { error.value = fail(e); } finally { saving.value = false; }
+}
+watch(accountId,()=>{generation++;usageGeneration++;boosterService.value=null;booster.value=null;boosterOrders.value=[];diagService.value=null;diagnostics.value=null;notifications.value=null;tickets.value=null;ticketDetail.value=null;dnsService.value=null;dnsProfile.value=null;dnsReason.value=null;dnsLoaded.value=false;services.value=null;invoices.value=null;payments.value=null;selected.value=[];checkouts.value=null;provider.value=null;confirmed.value=false;key.value='';channel.value='';traffic.value=null;usageService.value=null;usageError.value='';notice.value='';error.value='';loading.value=false;if(account.value)void load();});
 watch(()=>props.accounts,rows=>{if(!rows.some(x=>x.binding_id===accountId.value))accountId.value=rows[0]?.binding_id??'';});
-const pageInfo=computed(()=>tab.value==='services'?services.value:tab.value==='invoices'?invoices.value:payments.value);
+const pageInfo=computed(()=>tab.value==='services'?services.value:tab.value==='invoices'?invoices.value:tab.value==='notifications'?notifications.value:tab.value==='tickets'?tickets.value:payments.value);
 onMounted(()=>void load());
 </script>
 <template>
@@ -202,10 +295,10 @@ onMounted(()=>void load());
             <label v-if="accounts.length>1" class="admin-select">Akun layanan<select v-model="accountId" :disabled="busy"><option v-for="row in accounts" :key="row.binding_id" :value="row.binding_id">{{row.customer_name}} · {{row.organization_name}}</option></select></label>
             <button type="button" class="secondary-button" :disabled="busy" @click="load(pageInfo?.current_page??1)">Muat ulang</button>
         </div>
-        <nav class="portal-tabs" aria-label="Navigasi pelanggan"><button v-for="item in ([['services','Layanan'],['invoices','Tagihan'],['payments','Riwayat pembayaran']] as const)" :key="item[0]" type="button" class="secondary-button" :aria-pressed="tab===item[0]" :disabled="busy" @click="chooseTab(item[0])">{{item[1]}}</button></nav>
+        <nav class="portal-tabs" aria-label="Navigasi pelanggan"><button v-for="item in ([['services','Layanan'],['invoices','Tagihan'],['payments','Riwayat pembayaran'],['notifications','Notifikasi'],['tickets','Bantuan']] as const)" :key="item[0]" type="button" class="secondary-button" :aria-pressed="tab===item[0]" :disabled="busy" @click="chooseTab(item[0])">{{item[1]}}</button></nav>
         <p v-if="error" class="form-error" role="alert">{{error}}</p><p v-if="notice" class="form-notice" role="status">{{notice}}</p><p v-if="loading" role="status">Memuat data…</p>
         <template v-if="tab==='services'">
-            <div class="portal-services"><article v-for="row in services?.data" :key="row.id" class="connection-card"><p>{{row.location_label}}</p><h2>{{row.product_name}}</h2><p>{{status(row.status)}} · {{rupiah(row.monthly_price_idr)}}/bulan</p><div class="connection-speed">{{(row.download_kbps/1000).toLocaleString('id-ID')}} <small>Mbps · paket layanan</small></div><p>Aktivasi {{row.activated_at?displayTime(row.activated_at):'belum dikonfirmasi'}}</p><button type="button" :disabled="busy" @click="usage(row)">Lihat pemakaian</button><button type="button" :disabled="busy" @click="openBoosters(row)">Booster</button><button type="button" :disabled="busy" @click="openDiagnostics(row)">Diagnostik</button></article></div>
+            <div class="portal-services"><article v-for="row in services?.data" :key="row.id" class="connection-card"><p>{{row.location_label}}</p><h2>{{row.product_name}}</h2><p>{{status(row.status)}} · {{rupiah(row.monthly_price_idr)}}/bulan</p><div class="connection-speed">{{(row.download_kbps/1000).toLocaleString('id-ID')}} <small>Mbps · paket layanan</small></div><p>Aktivasi {{row.activated_at?displayTime(row.activated_at):'belum dikonfirmasi'}}</p><button type="button" :disabled="busy" @click="usage(row)">Lihat pemakaian</button><button type="button" :disabled="busy" @click="openBoosters(row)">Booster</button><button type="button" :disabled="busy" @click="openDiagnostics(row)">Diagnostik</button><button type="button" :disabled="busy" @click="openDns(row)">DNS</button></article></div>
             <div v-if="services&&!services.data.length" class="empty-state"><strong>Belum ada layanan</strong>Layanan yang sudah dihubungkan ke akun Anda akan muncul di sini.</div>
             <section v-if="usageService" class="section-gap"><div class="admin-heading"><h2>{{usageService.product_name}} · pemakaian</h2><form class="customer-filter" @submit.prevent="usage(usageService!)"><label>Sumber<select v-model="source" :disabled="busy"><option value="radius">Accounting</option><option value="routeros">Router</option></select></label><label>Rentang<select v-model.number="hours" :disabled="busy"><option :value="1">1 jam</option><option :value="6">6 jam</option><option :value="24">24 jam</option><option :value="168">7 hari · per jam</option><option :value="720">30 hari · harian</option></select></label><button type="submit" :disabled="busy">Tampilkan</button></form></div><p v-if="usageError" class="empty-state" role="status">{{usageError}}</p><p v-if="hours>24" class="timestamp">Riwayat menampilkan interval yang sudah selesai. Bagian yang belum tersimpan atau berada sebelum kepemilikan akun tetap kosong.</p><UsageChart v-if="traffic" :traffic="traffic"/></section>
             <section v-if="boosterService" class="section-gap"><div class="admin-heading"><h2>{{boosterService.product_name}} · booster</h2><button type="button" class="secondary-button" :disabled="busy" @click="openBoosters(boosterService!)">Muat ulang</button></div>
@@ -230,6 +323,15 @@ onMounted(()=>void load());
                 <div v-if="diagnostics&&diagnostics.length" class="table-scroll"><table class="compact-table"><thead><tr><th>Waktu</th><th>Jalur</th><th>SSID</th><th>Sinyal</th><th class="number">Mbps</th></tr></thead><tbody><tr v-for="row in diagnostics" :key="row.id"><td>{{displayTime(row.created_at)}}</td><td>{{row.network_path}}</td><td>{{row.ssid??'-'}}</td><td>{{row.signal_dbm??'-'}}</td><td class="number">{{row.speedtest_mbps??'-'}}</td></tr></tbody></table></div>
                 <div v-else-if="diagnostics" class="empty-state"><strong>Belum ada laporan</strong>Laporan diagnostik yang Anda kirim akan tampil di sini.</div>
             </section>
+            <section v-if="dnsService" class="section-gap"><div class="admin-heading"><h2>{{dnsService.product_name}} · pilihan DNS</h2><button type="button" class="secondary-button" :disabled="busy" @click="openDns(dnsService!)">Muat ulang</button></div>
+                <p v-if="dnsLoaded&&dnsProfile">Mode aktif: {{dnsProfile.mode}} · versi {{dnsProfile.version}} · status sinkronisasi {{dnsProfile.sync_state}}</p>
+                <p v-if="dnsLoaded&&dnsReason==='no_resolver'" class="timestamp">Server DNS belum tersedia di organisasi; pilihan tersimpan sebagai menunggu.</p>
+                <form class="identity-form admin-editor" @submit.prevent="saveDns">
+                    <label>Mode DNS<select v-model="dnsMode" :disabled="busy"><option v-for="item in dnsModes" :key="item[0]" :value="item[0]">{{item[1]}}</option></select></label>
+                    <button type="submit" :disabled="busy||!dnsLoaded">Simpan pilihan DNS</button>
+                </form>
+                <p class="timestamp">Perubahan mode DNS tidak memutus koneksi dan tidak mengubah perangkat Anda.</p>
+            </section>
         </template>
         <template v-else-if="tab==='invoices'">
             <div class="portal-invoice-list"><label v-for="row in invoices?.data" :key="row.id" class="portal-invoice"><input v-if="row.status==='open' && row.kind!=='reversal_recovery' && row.kind!=='manual_recovery' && provider?.enabled" type="checkbox" :checked="selected.some(x=>x.id===row.id)" :disabled="busy || (!selected.some(x=>x.id===row.id)&&selected.length>=50)" @change="chooseInvoice(row)" :aria-label="'Pilih invoice '+row.id"><div><h3>{{row.kind==='installation'?'Pemasangan':row.kind==='plan_change'?'Perubahan paket':row.kind.includes('recovery')?'Tagihan koreksi':'Tagihan layanan'}}</h3><p>Jatuh tempo {{row.due_on}}<template v-if="row.period_start"> · {{row.period_start}} — {{row.period_end}}</template></p><span class="status-badge" :class="row.status">{{status(row.status)}}</span></div><span class="amount">{{rupiah(row.net_idr)}}</span></label></div>
@@ -237,6 +339,27 @@ onMounted(()=>void load());
             <p v-if="provider&&!provider.enabled" class="timestamp">Pembayaran online belum tersedia. Hubungi admin untuk pembayaran manual yang terverifikasi.</p>
             <form v-if="selected.length&&provider?.enabled" class="identity-form admin-editor" @submit.prevent="checkout"><h3>{{selected.length}} tagihan · {{rupiah(amount)}}</h3><p v-if="provider.sandbox">Mode uji pembayaran. Jangan gunakan uang nyata.</p><label>Bank virtual account<select v-model="channel" :disabled="busy"><option v-for="item in provider.channels" :key="item" :value="item">{{item}}</option></select></label><p>Biaya penyedia ditampilkan setelah nomor pembayaran berhasil dibuat.</p><label class="check-row"><input v-model="confirmed" type="checkbox" :disabled="busy" required>Saya memilih seluruh nilai tagihan di atas.</label><button type="submit" :disabled="busy||!confirmed||!channel">Buat pembayaran</button></form>
             <section v-if="checkouts?.data.length" class="section-gap"><h2>Permintaan pembayaran</h2><article v-for="row in checkouts.data" :key="row.id" class="checkout-card"><div class="admin-heading"><strong>{{row.channel}} · {{status(row.status)}}</strong><span>{{row.total_idr!==null?rupiah(row.total_idr):'Total belum tersedia'}}</span></div><code v-if="row.pay_code" class="checkout-code">{{row.pay_code}}</code><p>Pokok {{rupiah(row.principal_idr)}} · biaya {{row.fee_customer_idr!==null?rupiah(row.fee_customer_idr):'belum tersedia'}} · berlaku sampai {{displayTime(row.expires_at)}}</p><button v-if="row.pay_code&&provider?.enabled" type="button" class="secondary-button section-gap" :disabled="busy" @click="refresh(row)">Periksa pembayaran</button></article><div v-if="checkouts.last_page>1" class="admin-pagination"><button type="button" class="secondary-button" :disabled="busy||checkouts.current_page<=1" @click="loadCheckouts(checkouts.current_page-1)">Pembayaran sebelumnya</button><span>{{checkouts.current_page}} / {{checkouts.last_page}}</span><button type="button" class="secondary-button" :disabled="busy||checkouts.current_page>=checkouts.last_page" @click="loadCheckouts(checkouts.current_page+1)">Pembayaran berikutnya</button></div></section>
+        </template>
+        <template v-else-if="tab==='notifications'">
+            <div class="admin-heading"><h2>Notifikasi</h2><label class="check-row"><input v-model="unreadOnly" type="checkbox" :disabled="busy" @change="load(1)">Hanya yang belum dibaca</label></div>
+            <div v-if="notifications?.data.length" class="table-scroll"><table class="compact-table"><thead><tr><th>Waktu</th><th>Judul</th><th>Isi</th><th></th></tr></thead><tbody><tr v-for="row in notifications.data" :key="row.id"><td>{{displayTime(row.created_at)}}</td><td>{{row.title}}</td><td>{{row.body}}</td><td><button v-if="!row.read_at" type="button" class="secondary-button" :disabled="busy" @click="markRead(row)">Tandai dibaca</button><span v-else class="timestamp">Dibaca</span></td></tr></tbody></table></div>
+            <div v-else-if="notifications" class="empty-state"><strong>Belum ada notifikasi</strong>Pemberitahuan tagihan dan layanan akan tampil di sini.</div>
+        </template>
+        <template v-else-if="tab==='tickets'">
+            <form class="identity-form admin-editor" @submit.prevent="submitTicket"><h3>Buat tiket bantuan</h3>
+                <label>Subjek<input v-model="ticketForm.subject" :disabled="busy" maxlength="200" required></label>
+                <label>Prioritas<select v-model="ticketForm.priority" :disabled="busy"><option value="low">Rendah</option><option value="normal">Normal</option><option value="high">Tinggi</option><option value="urgent">Mendesak</option></select></label>
+                <label>Pesan awal (opsional)<input v-model="ticketForm.body" :disabled="busy" maxlength="20000"></label>
+                <button type="submit" :disabled="busy||!ticketForm.subject">Kirim tiket</button>
+            </form>
+            <div v-if="tickets?.data.length" class="table-scroll"><table class="compact-table"><thead><tr><th>Waktu</th><th>Subjek</th><th>Status</th><th>Prioritas</th><th></th></tr></thead><tbody><tr v-for="row in tickets.data" :key="row.id"><td>{{displayTime(row.created_at)}}</td><td>{{row.subject}}</td><td>{{row.state}}</td><td>{{row.priority}}</td><td><button type="button" class="secondary-button" :disabled="busy" @click="openTicket(row)">Buka</button></td></tr></tbody></table></div>
+            <div v-else-if="tickets" class="empty-state"><strong>Belum ada tiket</strong>Tiket bantuan yang Anda buat akan tampil di sini.</div>
+            <section v-if="ticketDetail" class="section-gap"><div class="admin-heading"><h2>{{ticketDetail.subject}}</h2><button type="button" class="secondary-button" :disabled="busy" @click="openTicket(ticketDetail!)">Muat ulang</button></div>
+                <p class="timestamp">Status {{ticketDetail.state}} · prioritas {{ticketDetail.priority}}</p>
+                <div v-if="ticketDetail.messages.length" class="table-scroll"><table class="compact-table"><thead><tr><th>Waktu</th><th>Pesan</th></tr></thead><tbody><tr v-for="msg in ticketDetail.messages" :key="msg.id"><td>{{displayTime(msg.created_at)}}</td><td>{{msg.body}}</td></tr></tbody></table></div>
+                <div v-else class="empty-state"><strong>Belum ada balasan</strong>Pesan Anda akan tampil di sini.</div>
+                <form class="identity-form admin-editor" @submit.prevent="sendReply"><label>Balasan<input v-model="replyBody" :disabled="busy" maxlength="20000" required></label><button type="submit" :disabled="busy||!replyBody.trim()">Kirim balasan</button></form>
+            </section>
         </template>
         <template v-else><div v-if="payments?.data.length" class="table-scroll"><table class="compact-table"><thead><tr><th>Tanggal</th><th>Metode</th><th class="number">Pokok</th><th class="number">Biaya penyedia</th></tr></thead><tbody><tr v-for="row in payments.data" :key="row.id"><td>{{displayTime(row.verified_at)}}</td><td>{{row.method}}</td><td class="number">{{rupiah(row.amount_idr)}}</td><td class="number">{{rupiah(row.gateway_fee_idr)}}</td></tr></tbody></table></div><div v-else-if="payments" class="empty-state"><strong>Belum ada pembayaran terverifikasi</strong>Riwayat mengikuti pembayaran yang sudah diterima dan diperiksa.</div></template>
         <div v-if="pageInfo&&pageInfo.last_page>1" class="admin-pagination"><button type="button" class="secondary-button" :disabled="busy||pageInfo.current_page<=1" @click="load(pageInfo.current_page-1)">Sebelumnya</button><span>{{pageInfo.current_page}} / {{pageInfo.last_page}}</span><button type="button" class="secondary-button" :disabled="busy||pageInfo.current_page>=pageInfo.last_page" @click="load(pageInfo.current_page+1)">Berikutnya</button></div>
