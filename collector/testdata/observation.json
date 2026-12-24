@@ -1,0 +1,1 @@
+{"observed_at":"2026-01-01T00:00:00Z","state":"complete","reason":"","sessions":[{"session_key":"qa-generation-1","subscriber_key":"qa-subscriber-1","uptime_seconds":60,"download_bytes":1000,"upload_bytes":200}]}

@@ -24,7 +24,7 @@ All sections map to PRD IDs. Each slice must include authorized API, persistence
 | Work order & inventory (R09) | assets, serials, stock movements, assignment, work evidence | install/relocate/repair/retrieve; free ONT loan, inspection; cuti exemption; 45-day isolation follow-up | no duplicate serial assignment; no release until confirmed return; no automatic damage fee/termination |
 | Notification (R07) | templates, inbox, delivery attempts, settings | channel/event override; safe allowlisted template variables; preview/test-send, audit, dedup; in-app + FCM, optional WA/email | payment vs restoration separate; failure not block billing; unknown placeholder rejected; no arbitrary template code; cancel paid reminders |
 | Smart DNS (R07) | desired profile per subscription, sync status | five modes, source identity mapping, no reconnect | two resolvers agree, policy/cache isolation, address reuse handling, no session restart; stale mapping removed |
-| Hotspot/voucher (R08) | voucher products, redemptions, usage grants, cooldown | accumulated/continuous modes, trial caps, narrow payment access | reconnect no reset, quota/time whichever first, combined trial pool cap, no unrestricted unknown client; simulate duplicate redemption |
+| Hotspot/voucher (R08) | voucher products, redemptions, usage grants, cooldown | accumulated/continuous modes, trial caps, narrow recorded grant | reconnect no reset, quota/time whichever first, combined trial pool cap, duplicate redemption rejected; NAS enforcement remains out of scope |
 | Customer/technician UI (R07/R09) | client-side state only | scoped portal views, mobile diagnostics, technician work order; optional local draft | no cross-account access; Wi-Fi vs cellular test path labeled, bounded speedtest; stale data labeled; real errors and offline behavior |
 | Settings/audit/health | versioned policies, audit events, readiness | typed settings with validation, scope and reason; health/backlog, safe exports | secrets redacted; no retrospective invoice mutation; role checks and explicit sensitive action confirmation |
 
@@ -38,5 +38,8 @@ Keep separate:
 - Ticket: open, assigned, in progress, waiting, resolved, closed, reopened.
 Transitions require transaction, permission, preconditions and audit. Names are proposed contract; implement only states needed per slice.
 
-## Telemetry defaults proposed, validate first
-Status/traffic 30–60s, optics 5m, ACS 5–15m, inventory 15–60m, RADIUS interim 5m plus events. Raw 30d, 5m 90d, hourly 1y, daily 3y, monthly long-term; confirm storage and retention rules. Aggregate before deleting raw; financial retention separate.
+## Approved telemetry retention
+
+The V2 owner decisions replace the original proposed retention figures. Standard retains raw data for 30 days, minute aggregates for 90 days, hourly aggregates for 12 calendar months and daily aggregates for two calendar years. Hemat uses 7/30 days, six months and one year; Extended uses 90/180 days, 24 months and five years. A calendar cutoff clamps month-end and leap-day boundaries. Aggregate coverage, configured storage capacity and an actual matching restored backup gate raw purge; financial, audit and independent session-closure history are outside that purge scope.
+
+Polling cadence remains a per-source operational setting that requires measured device behavior: proposed status/traffic 30–60 seconds, optics five minutes, ACS 5–15 minutes, inventory 15–60 minutes, and RADIUS interim five minutes plus events. These proposed rates are not observed capacity claims.
