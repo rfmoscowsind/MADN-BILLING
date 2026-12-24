@@ -222,7 +222,7 @@ function duration(value: number | null): string {
 <template>
     <section class="noc-workspace" aria-labelledby="noc-heading">
         <div class="admin-heading">
-            <div><h3 id="noc-heading">Pengamatan jaringan</h3><p>Pilih sumber untuk melihat kualitas data, pemakaian terukur, dan riwayat sesi.</p></div>
+            <div><h3 id="noc-heading">NOC</h3></div>
             <button type="button" class="secondary-button" :disabled="disabled || anyLoading || !canRead" @click="refresh">Perbarui</button>
         </div>
         <p v-if="!canRead" role="alert" class="form-error">Akses NOC tidak tersedia untuk akun ini.</p>
@@ -318,43 +318,43 @@ function duration(value: number | null): string {
 .noc-workspace h4 { font-size: 15px; margin: 0; }
 .noc-filters { display: grid; grid-template-columns: minmax(0, 2fr) minmax(140px, 1fr); gap: 12px; margin: 14px 0 10px; align-items: end; }
 .noc-filters label, .noc-search label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; min-width: 0; }
-.noc-filters select, .noc-search input { width: 100%; min-height: 40px; padding: 7px 9px; border: 1px solid #81968d; border-radius: 6px; background: #fff; color: #182523; font: inherit; }
-.noc-workspace select:focus-visible, .noc-workspace input:focus-visible, .noc-workspace summary:focus-visible, .noc-table-wrap:focus-visible { outline: 3px solid #558b7e; outline-offset: 2px; }
-.noc-health { background: #fff; border: 1px solid #dce2de; border-left: 3px solid #9a6700; border-radius: 6px; padding: 12px 14px; margin: 12px 0; }
-.noc-health.good { border-left-color: #147056; }
+.noc-filters select, .noc-search input { width: 100%; min-height: 40px; padding: 7px 9px; border: 1px solid #81968d; border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; }
+.noc-workspace select:focus-visible, .noc-workspace input:focus-visible, .noc-workspace summary:focus-visible, .noc-table-wrap:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.noc-health { background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--warning); border-radius: 6px; padding: 12px 14px; margin: 12px 0; }
+.noc-health.good { border-left-color: var(--good); }
 .noc-health-title { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; align-items: center; }
 .noc-badge { border: 1px solid #d6ded9; border-radius: 4px; padding: 2px 7px; font-size: 12px; }
 .noc-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin: 12px 0; }
-.noc-metrics dt { color: #52635b; font-size: 12px; }
+.noc-metrics dt { color: var(--sub); font-size: 12px; }
 .noc-metrics dd { margin: 3px 0 0; font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.noc-caption { color: #52635b; font-size: 12px; margin-top: 5px; }
+.noc-caption { color: var(--sub); font-size: 12px; margin-top: 5px; }
 .noc-search { display: flex; align-items: end; gap: 8px; margin-top: 16px; }
 .noc-search label { flex: 1; }
 .noc-search button { min-height: 40px; padding: 6px 12px; }
 .noc-service-filter { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-.noc-empty { padding: 12px 0; color: #52635b; }
-.noc-section { border-top: 1px solid #dce2de; padding-top: 16px; margin-top: 18px; }
+.noc-empty { padding: 12px 0; color: var(--sub); }
+.noc-section { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 18px; }
 .noc-section > [role="status"], .noc-section > .form-error { margin-top: 12px; }
-.noc-chart { margin: 12px 0; border: 1px solid #dce2de; border-radius: 6px; padding: 4px 10px 10px; background: #fff; }
+.noc-chart { margin: 12px 0; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px 10px; background: var(--surface); }
 .noc-chart svg { display: block; width: 100%; height: auto; }
-.noc-chart text { font: 12px system-ui, sans-serif; fill: #52635b; }
-.noc-grid { stroke: #e6ebe8; stroke-dasharray: 3 4; }
+.noc-chart text { font: 12px system-ui, sans-serif; fill: var(--sub); }
+.noc-grid { stroke: var(--line); stroke-dasharray: 3 4; }
 .noc-axis { stroke: #81968d; }
-.noc-download { fill: #147056; background: #147056; }
+.noc-download { fill: var(--good); background: var(--good); }
 .noc-upload { fill: #215cb1; background: #215cb1; }
-.noc-unknown { fill: #9a6700; background: #9a6700; }
-.noc-chart figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; color: #52635b; font-size: 12px; }
+.noc-unknown { fill: var(--warning); background: var(--warning); }
+.noc-chart figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; color: var(--sub); font-size: 12px; }
 .noc-legend { display: inline-flex; gap: 5px; align-items: center; }
 .noc-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
-.noc-details > summary { cursor: pointer; color: #174c42; padding: 8px 0; font-weight: 600; }
+.noc-details > summary { cursor: pointer; color: var(--accent); padding: 8px 0; font-weight: 600; }
 .noc-table-wrap { overflow-x: auto; margin: 10px 0; }
 .noc-table-wrap table { border-collapse: collapse; width: 100%; text-align: left; font-size: 12px; font-variant-numeric: tabular-nums; }
-.noc-table-wrap th, .noc-table-wrap td { padding: 8px 10px; border-bottom: 1px solid #dce2de; vertical-align: top; }
-.noc-table-wrap th { color: #52635b; font-weight: 600; background: #f2f5f3; white-space: nowrap; }
+.noc-table-wrap th, .noc-table-wrap td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.noc-table-wrap th { color: var(--sub); font-weight: 600; background: var(--soft); white-space: nowrap; }
 .noc-table-wrap td { min-width: 120px; overflow-wrap: anywhere; }
 .noc-table-wrap small { font-size: 11px; }
 .noc-table-wrap details { margin-top: 4px; }
-.noc-table-wrap summary { cursor: pointer; color: #174c42; }
-.noc-conflict { color: #815900; }
+.noc-table-wrap summary { cursor: pointer; color: var(--accent); }
+.noc-conflict { color: var(--warning); }
 @media (max-width: 540px) { .noc-filters, .noc-service-filter { grid-template-columns: 1fr; } .noc-metrics { grid-template-columns: 1fr 1fr; } .noc-chart { padding: 2px 4px 8px; } .noc-chart figcaption { padding: 0 5px; } }
 </style>

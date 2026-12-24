@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
 import { pendingWrites, request } from './api';
 import SubscriptionWorkspace from './SubscriptionWorkspace.vue';
 import BillingPolicyPanel from './BillingPolicyPanel.vue';
@@ -18,6 +18,7 @@ const canEdit = computed(() => ['customers.manage', 'customers.edit'].some(p => 
 const restricted = computed(() => props.organization.access_scope?.all === false);
 const customers = ref<Customer[]>([]);
 const locations = ref<Location[]>([]);
+const drawer = ref<HTMLDialogElement>();
 const selected = ref<Customer | null>(null);
 const q = ref('');
 const segmentFilter = ref<'' | Segment>('');
@@ -57,6 +58,7 @@ function message(e: unknown) { return e instanceof Error ? e.message : 'Perminta
 function segmentLabel(value: Segment) { return value === 'business' ? 'Bisnis' : 'Residensial'; }
 function clearDetail() {
     detailVersion++;
+    drawer.value?.close();
     selected.value = null; serviceLocation.value = null; portalOpen.value = false; locations.value = []; locationForm.value = false;
     locationError.value = ''; locationTotal.value = 0; locationPage.value = 1; locationLast.value = 1;
     loadingLocations.value = false;
@@ -104,6 +106,7 @@ async function loadLocations(customer: Customer, next = 1) {
 async function selectCustomer(customer: Customer) {
     customerForm.value = false; clearDetail(); notice.value = ''; error.value = '';
     selected.value = customer;
+    void nextTick(() => drawer.value?.showModal());
     await loadLocations(customer);
 }
 function openCustomer(customer?: Customer) {
@@ -154,7 +157,7 @@ onMounted(() => void load());
 <template>
     <div class="customer-workspace">
         <div class="admin-heading">
-            <h3>Daftar pelanggan</h3>
+            <h3>Pelanggan</h3>
             <button v-if="canCreate" type="button" :disabled="busy" @click="openCustomer()">Tambah pelanggan</button>
         </div>
         <form class="customer-filter" @submit.prevent="applyFilter">
@@ -187,7 +190,7 @@ onMounted(() => void load());
         </div>
         <ul v-if="!loading && !error" class="admin-records">
             <li v-for="customer in customers" :key="customer.id">
-                <div><strong>{{ customer.name }}</strong><p>{{ segmentLabel(customer.segment) }} · {{ customer.phone ?? 'Tanpa nomor kontak' }}</p>
+                <div><button type="button" class="customer-name" :disabled="busy" @click="selectCustomer(customer)">{{ customer.name }}</button><p>{{ segmentLabel(customer.segment) }} · {{ customer.phone ?? 'Tanpa nomor kontak' }}</p>
                     <p v-if="customer.email">{{ customer.email }}</p></div>
                 <div class="record-actions">
                     <button type="button" class="secondary-button" :aria-pressed="selected?.id === customer.id" :disabled="busy" @click="selectCustomer(customer)">Lokasi</button>
@@ -201,15 +204,18 @@ onMounted(() => void load());
             <span>Halaman {{ page }} / {{ lastPage }}</span>
             <button class="secondary-button" type="button" :disabled="busy || page >= lastPage" @click="clearDetail(); load(page + 1)">Berikutnya</button>
         </div>
-        <section v-if="selected" class="admin-section" aria-labelledby="customer-locations-heading">
+        <dialog v-if="selected" ref="drawer" class="customer-drawer" @cancel.prevent="!busy && clearDetail()" :aria-label="selected.name">
+          <section aria-labelledby="customer-locations-heading">
             <div class="admin-heading">
-                <div><h3 id="customer-locations-heading">Lokasi pemasangan</h3><p>{{ selected.name }} · {{ locationTotal }} lokasi</p><p class="account-id">{{ selected.id }}</p></div>
+                <div><h3>{{ selected.name }}</h3><p>{{ selected.phone ?? selected.id }}</p></div>
                 <div class="record-actions">
                     <button v-if="canCreate" type="button" :disabled="busy" @click="openLocation()">Tambah lokasi</button>
                     <button type="button" class="secondary-button" :disabled="busy" @click="clearDetail">Tutup</button>
                 </div>
             </div>
+            <div class="admin-toolbar"><h4 id="customer-locations-heading">Lokasi pemasangan</h4><span>{{locationTotal}}</span></div>
             <p v-if="locationError" class="form-error" role="alert">{{ locationError }}</p>
+            <p v-if="error" role="alert" class="form-error">{{error}}</p><p v-if="notice" role="status" class="form-notice">{{notice}}</p>
             <form v-if="locationForm && (editingLocation ? canEdit : canCreate)" class="identity-form admin-editor" @submit.prevent="saveLocation">
                 <h4>{{ editingLocation ? 'Edit lokasi' : 'Lokasi baru' }}</h4>
                 <label>Nama lokasi<input v-model="label" required maxlength="100" placeholder="Rumah, kantor, cabang" :disabled="busy"></label>
@@ -240,6 +246,7 @@ onMounted(() => void load());
                 <div class="admin-heading"><h3>{{ serviceLocation.label }}</h3><button type="button" class="secondary-button" :disabled="busy" @click="serviceLocation = null">Tutup layanan</button></div>
                 <SubscriptionWorkspace :key="serviceLocation.id" :organization="organization" :customer="selected.id" :location="serviceLocation.id" :disabled="busy" />
             </div>
-        </section>
+          </section>
+        </dialog>
     </div>
 </template>

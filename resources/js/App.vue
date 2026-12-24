@@ -53,26 +53,19 @@ onUnmounted(() => {
     <main class="page app-shell">
         <a class="skip-link" href="#main-workspace">Ke ruang kerja</a>
         <header class="masthead">
-            <span class="brand-mark" aria-hidden="true">M</span>
-            <div class="brand-name"><strong>MADNNET</strong><span class="brand-sub">Customer & network operations</span></div>
-            <div class="masthead-actions"><span class="service-status" role="status"><span class="indicator" :class="status" aria-hidden="true"></span>{{ label }}</span><ThemeToggle /></div>
+            <div class="logo">
+                <svg viewBox="0 0 32 32" aria-hidden="true" width="32" height="32"><rect width="32" height="32" rx="8" fill="#2054d6"/><path d="M7 23V9l9 10 9-10v14" stroke="white" stroke-width="3" fill="none" stroke-linejoin="round"/><circle cx="16" cy="9" r="2" fill="#71e6da"/></svg>
+                <strong>MADN Network</strong>
+            </div>
+            <div id="account-slot"></div>
+            <details class="health">
+                <summary :aria-label="label" :title="label"><span class="indicator" :class="status"></span><span v-if="status==='unavailable'">{{ label }}</span></summary>
+                <div class="account-pop"><strong role="status">{{ label }}</strong> <time>{{checkedAt}}</time>
+                    <button class="secondary-button" type="button" :disabled="status==='checking'" @click="checkHealth">Periksa ulang</button>
+                </div>
+            </details>
+            <ThemeToggle />
         </header>
         <div id="main-workspace"><IdentityPanel /></div>
-        <details class="service-health" aria-labelledby="status-heading">
-            <summary id="status-heading">Status sistem <span class="indicator" :class="status" aria-hidden="true"></span></summary>
-            <div class="status-row">
-                <div>
-                    <h2 aria-live="polite">
-                        <span class="indicator" :class="status" aria-hidden="true"></span>{{ label }}
-                    </h2>
-                    <p v-if="status === 'ready'">Layanan aplikasi dapat dihubungi.</p>
-                    <p v-else-if="status === 'unavailable'">Layanan sedang tidak tersedia. Coba periksa kembali.</p>
-                    <p v-else>Memeriksa koneksi aplikasi.</p>
-                </div>
-                <button type="button" :disabled="status === 'checking'" @click="checkHealth">Periksa ulang</button>
-            </div>
-            <p class="timestamp" v-if="checkedAt">Pemeriksaan terakhir {{ checkedAt }}</p>
-        </details>
-        <footer class="app-footer">MADNNET <span>Media Akses Data Nusantara</span></footer>
     </main>
 </template>

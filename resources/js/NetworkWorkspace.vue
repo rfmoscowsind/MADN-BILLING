@@ -72,7 +72,7 @@ onMounted(() => void load());
 </script>
 <template>
     <div>
-        <div class="admin-heading"><h3>Inventaris dan rencana jaringan</h3><button type="button" class="secondary-button" :disabled="navigationBusy" @click="load(rows?.current_page ?? 1)">Muat ulang</button></div>
+        <div class="admin-heading"><h3>Jaringan</h3><button type="button" class="secondary-button" :disabled="navigationBusy" @click="load(rows?.current_page ?? 1)">Muat ulang</button></div>
         <p>Data inventaris dan status sinkronisasi. Perubahan perangkat hanya berjalan jika adapter dan organisasi diaktifkan di konfigurasi server.</p>
         <div class="customer-filter"><label>Tampilkan<select v-model="resource" :disabled="navigationBusy" @change="load()"><option v-for="item in options" :key="item.value" :value="item.value">{{ item.label }}</option></select></label></div>
         <p v-if="notice" role="status" class="form-notice">{{ notice }}</p>

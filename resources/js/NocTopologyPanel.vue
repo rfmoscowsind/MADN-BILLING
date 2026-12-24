@@ -75,13 +75,13 @@ onBeforeUnmount(() => { disposed = true; clear(); });
 </template>
 
 <style scoped>
-.noc-topology { margin-top: 18px; padding: 12px; border: 1px solid #dce2de; border-radius: 6px; min-width: 0; }
+.noc-topology { margin-top: 18px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
 .noc-topology-heading, .noc-topology-result { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 9px; }
 .noc-topology-heading h4 { margin: 0; font-size: 14px; }
 .noc-topology button { min-height: 36px; padding: 6px 10px; font-size: 12px; }
 .noc-topology-result { margin-top: 12px; }
 .noc-topology-result > div { min-width: 0; overflow-wrap: anywhere; }
 .noc-topology-result strong { font-size: 13px; }
-.noc-topology-note, .noc-topology-result p { margin: 7px 0 0; color: #52635b; font-size: 12px; line-height: 1.6; }
+.noc-topology-note, .noc-topology-result p { margin: 7px 0 0; color: var(--sub); font-size: 12px; line-height: 1.6; }
 .noc-topology > .form-error { margin-top: 12px; }
 </style>

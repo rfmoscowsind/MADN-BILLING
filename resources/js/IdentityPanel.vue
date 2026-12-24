@@ -206,32 +206,45 @@ async function logout() {
     finally { loading.value = false; }
 }
 onMounted(load);
+const accountMenu = ref<HTMLDetailsElement>();
+const security = ref<HTMLDetailsElement>();
+function closeAccount() {
+    if (accountMenu.value) accountMenu.value.open = false;
+}
+function showSecurity() {
+    closeAccount();
+    if (!security.value) return;
+    security.value.open = true;
+    security.value.querySelector('summary')?.focus();
+    security.value.scrollIntoView({block:'start'});
+}
 </script>
 
 <template>
     <section class="status-panel identity-panel" :class="{ authenticated: !!user }" aria-labelledby="identity-heading">
-        <p v-if="!user" class="eyebrow">AKUN MADNNET</p>
+
         <p v-if="error" role="alert" class="form-error">{{ error }}</p>
         <p v-if="notice" role="status" class="form-notice">{{ notice }}</p>
         <p v-if="loading && !user" aria-live="polite">Memproses akun…</p>
         <template v-else-if="user">
-            <div class="account-bar">
+            <Teleport to="#account-slot"><div class="account-bar" @keydown.esc="closeAccount">
                 <div class="status-row">
                     <div>
                         <h2 id="identity-heading">Halo, {{ user.name }}</h2>
-                        <p>{{ user.phone }} · {{ user.phone_verified ? 'Terverifikasi' : 'Belum terverifikasi' }}</p>
                     </div>
                 </div>
-                <details class="account-info">
-                    <summary>Akun &amp; akses</summary>
+                <details ref="accountMenu" class="account-info">
+                    <summary>Akun</summary>
                     <div class="account-pop">
+                        <p>{{ user.name }} · {{ user.phone }} · {{ user.phone_verified ? 'Terverifikasi' : 'Belum terverifikasi' }}</p>
+                        <button class="secondary-button" type="button" @click="showSecurity">Keamanan akun</button>
                         <p><strong>ID akun</strong> <span class="account-id">{{ user.id }}</span></p>
                         <p v-if="user.organizations.length === 0 && !portalAccounts.length">Admin dapat menghubungkan layanan pelanggan setelah verifikasi identitas.</p>
                         <ul v-else class="organization-list">
                             <li v-for="organization in user.organizations" :key="organization.id">
                                 <strong>{{ organization.name }}</strong> · {{ organization.is_owner ? 'Owner' : 'Member' }}
                                 <p>{{ organization.permissions.length }} izin aktif · MFA {{ organization.mfa_required ? 'wajib' : 'opsional' }}</p>
-                                <button v-if="organization.is_owner && user.mfa_enabled" class="secondary-button" type="button" :disabled="loading" @click="selectSecurity('policy', organization)">
+                                <button v-if="organization.is_owner && user.mfa_enabled" class="secondary-button" type="button" :disabled="loading" @click="showSecurity(); selectSecurity('policy', organization)">
                                     {{ organization.mfa_required ? 'Jadikan MFA opsional' : 'Wajibkan MFA' }}
                                 </button>
                             </li>
@@ -244,14 +257,14 @@ onMounted(load);
                     <button type="button" class="secondary-button" :aria-pressed="workspaceMode === 'customer'" :disabled="navigationBusy" @click="chooseWorkspace('customer')">Layanan saya</button>
                 </div>
                 <button type="button" class="secondary-button account-logout" :disabled="navigationBusy" @click="logout">Keluar</button>
-            </div>
+            </div></Teleport>
             <p v-if="portalLoading && !hasAdmin" role="status">Memuat layanan Anda…</p>
             <p v-if="portalError" class="form-error" role="alert">{{ portalError }} <button type="button" class="secondary-button" :disabled="portalLoading" @click="loadPortal">Coba lagi</button></p>
             <p v-if="portalMfaRequired" role="status">Aktifkan MFA untuk membuka layanan yang mewajibkan verifikasi dua langkah.</p>
             <OrganizationAdmin v-if="hasAdmin && workspaceMode === 'admin'" ref="adminWorkspace" :organizations="user.organizations" :account-id="user.id" :disabled="loading" />
             <PortalWorkspace v-else-if="portalAccounts.length" ref="customerWorkspace" :key="user.id" :accounts="portalAccounts" :disabled="loading" />
             <div v-else-if="!hasAdmin && !portalLoading && !portalError" class="empty-state"><strong>Layanan belum dihubungkan</strong>Hubungi admin untuk menghubungkan akun dengan layanan Anda.</div>
-            <details class="security-section account-info" :open="securityMode !== 'none' || !!recoveryCodes.length || !user.phone_verified || (!user.mfa_enabled && (user.mfa_required || portalMfaRequired))">
+            <details ref="security" class="security-section account-info" :open="securityMode !== 'none' || !!recoveryCodes.length || !user.phone_verified || (!user.mfa_enabled && (user.mfa_required || portalMfaRequired))">
                 <summary>Keamanan akun</summary>
                 <p>MFA {{ user.mfa_enabled ? 'aktif' : 'belum aktif' }}.<template v-if="user.mfa_required && !user.mfa_enabled"> Aktifkan MFA untuk membuka akses organisasi yang mewajibkannya.</template></p>
                 <div class="security-actions">

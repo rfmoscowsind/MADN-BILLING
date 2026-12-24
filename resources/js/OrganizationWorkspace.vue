@@ -1,17 +1,17 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, ref, watch } from 'vue';
 import { api, pendingWrites, request } from './api';
-import CustomerWorkspace from './CustomerWorkspace.vue';
+const CustomerWorkspace = defineAsyncComponent(() => import('./CustomerWorkspace.vue'));
 import CatalogWorkspace from './CatalogWorkspace.vue';
 import InstallationQueue from './InstallationQueue.vue';
 import WorkOrderWorkspace from './WorkOrderWorkspace.vue';
 import AssetWorkspace from './AssetWorkspace.vue';
-import FinanceWorkspace from './FinanceWorkspace.vue';
+const FinanceWorkspace = defineAsyncComponent(() => import('./FinanceWorkspace.vue'));
 import NetworkWorkspace from './NetworkWorkspace.vue';
 import DnsWorkspace from './DnsWorkspace.vue';
-import NocWorkspace from './NocWorkspace.vue';
-import OpticalWorkspace from './OpticalWorkspace.vue';
-import TopologyWorkspace from './TopologyWorkspace.vue';
+const NocWorkspace = defineAsyncComponent(() => import('./NocWorkspace.vue'));
+const OpticalWorkspace = defineAsyncComponent(() => import('./OpticalWorkspace.vue'));
+const TopologyWorkspace = defineAsyncComponent(() => import('./TopologyWorkspace.vue'));
 import OverviewWorkspace from './OverviewWorkspace.vue';
 import AccessScopesWorkspace from './AccessScopesWorkspace.vue';
 import AccessScopeEditor from './AccessScopeEditor.vue';
@@ -30,6 +30,7 @@ type AuditEvent = { id: number; event: string; actor_id: string | null; subject_
 type Page<T> = { data: T[]; current_page: number; last_page: number; total: number };
 type Tab = 'overview' | 'access-scopes' | 'compensations' | 'retention' | 'roles' | 'members' | 'audit-events' | 'customers' | 'products' | 'installation-orders' | 'finance' | 'network' | 'dns' | 'noc' | 'optical' | 'topology' | 'helpdesk' | 'notifications' | 'hotspot' | 'work-orders' | 'assets';
 const props = defineProps<{ organization: { id: number; is_owner: boolean; permissions: string[]; access_scope?: AccessScope }; disabled: boolean }>();
+const expanded = ref(false);
 const tab = ref<Tab>('overview');
 const permitted = (permission: string) => props.organization.permissions.includes(permission);
 const canRole = (operation: string) => permitted('roles.manage') || permitted('roles.' + operation);
@@ -41,7 +42,7 @@ const tabs = computed(() => ([
     { id: 'noc', label: 'NOC', permission: 'telemetry.read' },
     { id: 'network', label: 'Jaringan', permission: 'network.read' },
     { id: 'dns', label: 'DNS', permission: 'dns.read' },
-    { id: 'topology', label: 'Topologi', permission: 'network.read' },
+    { id: 'topology', label: 'GIS & Topologi', permission: 'network.read' },
     { id: 'optical', label: 'Optik', permission: 'network.read' },
     { id: 'finance', label: 'Keuangan', permission: 'billing.read' },
     { id: 'helpdesk', label: 'Tiket', permission: 'helpdesk.read' },
@@ -53,7 +54,7 @@ const tabs = computed(() => ([
     { id: 'customers', label: 'Pelanggan', permission: 'customers.read' },
     { id: 'compensations', label: 'Kompensasi', permission: 'billing.read' },
     { id: 'access-scopes', label: 'Area & POP', permission: 'organization.read' },
-    { id: 'retention', label: 'Penyimpanan telemetry', permission: 'telemetry.read' },
+    { id: 'retention', label: 'Retensi data', permission: 'telemetry.read' },
     { id: 'hotspot', label: 'Hotspot', permission: 'hotspot.read' },
     { id: 'roles', label: 'Role', permission: 'roles.read' },
     { id: 'members', label: 'Anggota', permission: 'members.read' },
@@ -68,6 +69,29 @@ const tabs = computed(() => ([
         && (item.id !== 'compensations' || props.organization.permissions.includes('subscriptions.read'))
         && (!['audit-events','retention','optical','topology'].includes(item.id) || props.organization.access_scope?.all || props.organization.is_owner);
 }));
+const icons: Record<Tab, string> = {
+    'overview': 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+    'noc': 'M2 12h5l3-8 4 16 3-8h5',
+    'network': 'M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4',
+    'dns': 'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0m0 0h18M12 3q-8 9 0 18 8-9 0-18',
+    'topology': 'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15',
+    'optical': 'M3 6h6v12H3zM9 12h6M15 6v12M15 6h6m-6 6h6m-6 6h6',
+    'finance': 'M4 3h16v18l-4-2-4 2-4-2-4 2zM8 8h8m-8 5h5',
+    'helpdesk': 'M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4zM9 5v14',
+    'notifications': 'M5 11a7 7 0 1 1 14 0l2 6H3zM10 21h4',
+    'installation-orders': 'M4 4h16v16H4zM8 12h8M12 8v8',
+    'work-orders': 'M8 5H4v16h16V5h-4M8 3h8v4H8zM8 14l3 3 5-6',
+    'assets': 'M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10',
+    'products': 'M3 5h18v6H3zM3 14h18v5H3zM7 8h1M7 16h1',
+    'customers': 'M8 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0M4 21v-2a8 6 0 0 1 16 0v2',
+    'compensations': 'M4 5v6h6M4 11a9 9 0 1 1 1 6',
+    'access-scopes': 'M12 21Q-3 6 12 3q15 3 0 18M9 10a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
+    'retention': 'M3 6a9 3 0 1 0 18 0 9 3 0 1 0-18 0v12a9 3 0 0 0 18 0V6M3 12a9 3 0 0 0 18 0',
+    'hotspot': 'M2 8q10-9 20 0M5 12q7-6 14 0M8 16q4-4 8 0M12 20h.1',
+    'roles': 'M12 3l8 3v6q0 6-8 10-8-4-8-10V6zM9 12l2 2 4-5',
+    'members': 'M3 21v-3a6 5 0 0 1 12 0v3M5 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0M17 4q6 3 0 6m0 4q5 1 4 7',
+    'audit-events': 'M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h4',
+};
 const tabGroupOrder = [
     { id: 'operasional', label: 'Operasional', ids: ['overview', 'helpdesk', 'notifications', 'installation-orders', 'work-orders', 'assets'] },
     { id: 'jaringan', label: 'Jaringan', ids: ['noc', 'network', 'dns', 'topology', 'optical', 'hotspot', 'retention'] },
@@ -176,6 +200,8 @@ function canLeave(): boolean {
 defineExpose({ canLeave });
 function chooseTab(next: Tab, openRequest: TopologyOpenRequest | null = null) {
     if (busy.value || (next !== tab.value && !canLeave())) return;
+    expanded.value=false;
+    window.scrollTo(0, 0);
     closeEditors(); notice.value = ''; topologyRequest.value = next === 'topology' ? openRequest : null; tab.value = next; void load();
 }
 function openTopology(openRequest: TopologyOpenRequest): void {
@@ -270,13 +296,22 @@ function displayTime(value: string) {
 <template>
     <div class="workspace-shell">
         <aside class="workspace-sidebar">
+            <slot />
+            <div class="menu-container" :class="{expanded}">
+            <button type="button" class="secondary-button all-modules" :aria-expanded="expanded" aria-controls="modules" @click="expanded=!expanded" :aria-label="expanded?'Tutup menu':'Semua menu'">
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path :d="expanded?'M5 5L19 19M5 19L19 5':'M3 5H21M3 12H21M3 19H21'"/></svg>
+            </button>
+            <nav id="modules" aria-label="Menu administrasi organisasi">
             <div v-for="group in tabGroups" :key="group.id" class="sidebar-group">
                 <p class="sidebar-label">{{ group.label }}</p>
-                <nav class="admin-tabs" aria-label="Menu administrasi organisasi">
+                <div class="admin-tabs">
                     <button v-for="item in group.items" :key="item.id" type="button" class="secondary-button"
-                        :aria-pressed="tab === item.id" :disabled="busy" @click="chooseTab(item.id)">{{ item.label }}</button>
-                </nav>
+                        :aria-pressed="tab === item.id" :disabled="busy" @click="chooseTab(item.id)">
+                        <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path :d="icons[item.id]" /></svg>
+                        {{ item.label }}</button>
+                </div>
             </div>
+            </nav></div>
         </aside>
         <section class="workspace-content">
         <OverviewWorkspace v-if="tab === 'overview'" :organization="organization" :disabled="disabled" />

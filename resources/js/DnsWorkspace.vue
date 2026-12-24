@@ -69,7 +69,7 @@ onMounted(() => { if (canRead.value) void load(); });
 
 <template>
     <section class="admin-editor section-gap" aria-labelledby="dns-heading" :aria-busy="loading">
-        <div class="admin-heading"><div><h3 id="dns-heading">Smart DNS</h3><p>Kebijakan per layanan dan status kesepakatan resolver.</p></div>
+        <div class="admin-heading"><div><h3 id="dns-heading">Smart DNS</h3></div>
             <button type="button" class="secondary-button" :disabled="busy || !canRead" @click="load">Muat ulang</button></div>
         <p v-if="!canRead" role="alert" class="form-error">Akses DNS tidak diizinkan.</p>
         <p v-if="error" role="alert" class="form-error">{{ error }}</p><p v-if="notice" role="status" class="form-notice">{{ notice }}</p>

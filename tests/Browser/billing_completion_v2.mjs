@@ -346,6 +346,7 @@ try {
     });
 
     await run(3, async () => {
+        await page.locator('dialog.customer-drawer > section > .admin-heading').getByRole('button', { name: 'Tutup', exact: true }).click();
         await menu.getByRole('button', { name: 'Kompensasi', exact: true }).click();
         const content = page.locator('.workspace-content');
         await (await formSelect(content, 'Sasaran')).selectOption('subscriptions');

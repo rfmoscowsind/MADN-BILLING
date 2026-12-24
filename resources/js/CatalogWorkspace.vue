@@ -57,7 +57,7 @@ onMounted(() => void load());
 
 <template>
     <div>
-        <div class="admin-heading"><h3>Katalog paket internet</h3><button v-if="manage" :disabled="busy" type="button" @click="open()">Tambah paket</button></div>
+        <div class="admin-heading"><h3>Paket internet</h3><button v-if="manage" :disabled="busy" type="button" @click="open()">Tambah paket</button></div>
         <form class="customer-filter" @submit.prevent="query = q.trim(); load()">
             <label>Pencarian<input v-model="q" maxlength="120" :disabled="busy" placeholder="Kode atau nama paket"></label>
             <button type="submit" class="secondary-button" :disabled="busy">Cari</button>

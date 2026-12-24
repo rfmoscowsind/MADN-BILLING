@@ -55,6 +55,7 @@ const metadataForm = ref<HTMLFormElement | null>(null);
 let epoch = 0; let listVersion = 0; let detailVersion = 0; let candidateVersion = 0; let historyVersion = 0;
 let nextId = 1; let disposed = false;
 const busy = computed(() => props.disabled || detailLoading.value || saving.value || evidenceBusy.value);
+const emptyMap: TopologyDraft = {...emptyTopology(), enclosures:[], nodes:[]};
 const opened = computed(() => creating.value || detail.value !== null);
 const dirty = computed(() => opened.value && JSON.stringify(draft.value) !== original.value);
 const mapComponentId = computed(() => activeSection.value === 'telemetry' && !dirty.value ? telemetryComponentId.value ?? nodeId.value : nodeId.value);
@@ -244,11 +245,41 @@ function id(prefix: string): string {
     while (used.has(value)) value = prefix + '-' + nextId++;
     return value;
 }
-function selectEnclosure(value: string): void { enclosureId.value = value; activeSection.value = 'enclosures'; }
+function selectEnclosure(value: string): void {
+    if (busy.value) return;
+    enclosureId.value = value; activeSection.value = 'enclosures';
+    nodeId.value = nodes.value.find(n=>n.enclosure_id===value)?.id ?? null;
+    linkId.value = draft.value.links.find(l=>l.to===nodeId.value || l.from===nodeId.value)?.id ?? null;
+}
+function selectLink(id:string) {
+    const link=draft.value.links.find(l=>l.id===id);
+    if(!link || busy.value) return;
+    if(!selectedEnclosureNodes.value.some(n=>n.id===link.from || n.id===link.to)) selectConnection(link.to);
+    linkId.value=id; chooseSection('links');
+}
+function setRoute(id:string, coords:[number,number][]) {
+    if(disabledEditor.value || coords.length<2 || coords.length>64 || selectedLink.value?.id!==id) return;
+    selectedLink.value.geometry={type:'LineString',coordinates:coords};
+}
+function locate(id:string,[longitude,latitude]:[number,number]) {
+    if(disabledEditor.value || selectedEnclosure.value?.id!==id) return;
+    const row=selectedEnclosure.value;
+    const before=point(row);
+    // Only move endpoints that were anchored to this location. Preserve surveyed offsets.
+    for(const link of draft.value.links) {
+        const path=link.geometry?.coordinates;
+        if(!path?.length || !before) continue;
+        for(const [node,index] of [[link.from,0],[link.to,path.length-1]] as const) {
+            if(nodes.value.find(n=>n.id===node)?.enclosure_id===id && path[index][0]===before[0] && path[index][1]===before[1]) path[index]=[longitude,latitude];
+        }
+    }
+    row.longitude=longitude; row.latitude=latitude;
+}
 function selectConnection(value: string): void {
     const node = nodes.value.find(row => row.id === value);
     if (!node || busy.value) return;
     nodeId.value = value; enclosureId.value = node.enclosure_id; activeSection.value = 'nodes';
+    linkId.value = draft.value.links.find(l=>l.to===value || l.from===value)?.id ?? null;
 }
 function selectEvidenceComponent(value: string): void {
     nodeId.value = value;
@@ -407,7 +438,7 @@ watch(() => [props.openRequest, busy.value, canObserve.value] as const, ([openRe
 
 <template>
     <section class="gis-workspace" aria-labelledby="gis-heading">
-        <div class="admin-heading"><div><h3 id="gis-heading">Topologi jaringan</h3><p>Lokasi, jalur serat, kapasitas port, dan pemetaan layanan per PON.</p></div><button v-if="canManage" type="button" :disabled="busy" @click="create">Topologi baru</button></div>
+        <div class="admin-heading"><div><h3 id="gis-heading">GIS &amp; Topologi</h3></div><button v-if="canManage" type="button" :disabled="busy" @click="create">Topologi baru</button></div>
         <p v-if="!canRead" role="alert" class="form-error">Akses topologi memerlukan izin jaringan dan layanan.</p>
         <template v-else>
             <div class="gis-picker"><label>Status<select aria-label="Status topologi" :value="listState" :disabled="busy || listLoading" @change="chooseState"><option value="active">Aktif</option><option value="archived">Arsip</option></select></label><label class="gis-grow">Topologi tersimpan<select aria-label="Topologi tersimpan" :value="detail?.id ?? ''" :disabled="busy || listLoading || !list?.data.length" @change="chooseTopology"><option value="">{{ listLoading ? 'Memuat topologi…' : 'Pilih topologi' }}</option><option v-if="detail && !list?.data.some(row => row.id === detail?.id)" :value="detail.id">{{ detail.document.name }}</option><option v-for="row in list?.data ?? []" :key="row.id" :value="row.id">{{ row.name }} · {{ row.olt_ref }} / {{ row.pon_ref }} · v{{ row.version }}</option></select></label><button type="button" class="secondary-button" :disabled="busy || listLoading" @click="loadList(list?.current_page ?? 1)">Muat daftar</button></div>
@@ -416,18 +447,20 @@ watch(() => [props.openRequest, busy.value, canObserve.value] as const, ([openRe
             <div v-if="list && list.last_page > 1" class="admin-pagination" aria-label="Halaman topologi"><button type="button" class="secondary-button" :disabled="busy || listLoading || list.current_page <= 1" @click="loadList(list.current_page - 1)">Sebelumnya</button><span>{{ list.current_page }} / {{ list.last_page }} · {{ list.total }} topologi</span><button type="button" class="secondary-button" :disabled="busy || listLoading || list.current_page >= list.last_page" @click="loadList(list.current_page + 1)">Berikutnya</button></div>
             <p v-if="detailLoading" role="status">Memuat topologi…</p>
             <p v-if="error" role="alert" class="form-error">{{ error }}</p><p v-if="notice" role="status" class="form-notice">{{ notice }}</p>
+            <TopologyMap v-if="!opened && !detailLoading" :document="emptyMap" :selected="null" :selectable="false" />
             <template v-if="opened">
-                <div class="gis-state"><span class="gis-badge">{{ creating ? 'Draft baru' : detail?.state === 'archived' ? 'Diarsipkan' : 'Versi ' + detail?.version }}</span><span v-if="dirty" class="gis-warning" role="status">Perubahan belum disimpan</span><span v-if="detail" class="gis-note">Diperbarui {{ displayTopologyTime(detail.updated_at) }}</span><div class="gis-actions"><button v-if="detail" type="button" class="secondary-button" :disabled="busy" @click="loadDetail(detail.id)">Muat ulang versi tersimpan</button><button type="button" class="secondary-button" :disabled="busy" @click="close">Tutup</button></div></div>
+                <div class="gis-state"><span class="gis-badge">{{ creating ? 'Draft baru' : detail?.state === 'archived' ? 'Diarsipkan' : 'Versi ' + detail?.version }}</span><span v-if="dirty" class="gis-warning" role="status">Perubahan belum disimpan</span><span v-if="detail" class="gis-note">Diperbarui {{ displayTopologyTime(detail.updated_at) }}</span><div class="gis-actions"><button v-if="detail" type="button" class="secondary-button" :disabled="busy" @click="loadDetail(detail.id)">Muat ulang</button><button type="button" class="secondary-button" :disabled="busy" @click="close">Tutup</button></div></div>
+                <TopologyMap :key="detail?.id ?? 'draft'" :document="draft" :selected="mapEnclosureId" :selected-component="mapComponentId"
+                    :disabled="busy" :editable="editable" :link="linkId" :services="detail?.services"
+                    :observation="detail && detail.state==='active' && canObserve && !dirty ? {organization,id:detail.id,version:detail.version} : null"
+                    @link="selectLink" @route="setRoute" @locate="locate" @select="selectEnclosure" @component="selectConnection" />
+                <dl v-if="detail && !dirty" class="gis-metrics"><div><dt>Output tercatat</dt><dd>{{ detail.capacity.total_outputs }}</dd></div><div><dt>Terhubung / kosong</dt><dd>{{ detail.capacity.occupied_outputs }} / {{ detail.capacity.free_outputs }}</dd></div><div><dt>Layanan dipetakan</dt><dd>{{ detail.capacity.mapped_services }}</dd></div><div><dt>Aktif administratif</dt><dd>{{ detail.capacity.active_services }}</dd></div></dl>
                 <form ref="metadataForm" class="gis-metadata gis-grid" @submit.prevent="save"><label class="gis-span-two">Nama topologi<input v-model="draft.name" required maxlength="100" :disabled="disabledEditor" aria-label="Nama topologi"></label><label>Referensi OLT<input v-model="draft.olt_ref" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.:\/\-]*" :disabled="disabledEditor" aria-label="Referensi OLT"></label><label>Referensi PON<input v-model="draft.pon_ref" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.:\/\-]*" :disabled="disabledEditor" aria-label="Referensi PON"></label><button type="submit" class="gis-visually-hidden" tabindex="-1" aria-hidden="true">Simpan</button></form>
-                <p class="gis-note">Satu topologi mencatat satu pohon PON. Penyimpanan memperbarui dokumentasi jaringan; konfigurasi perangkat dikelola terpisah.</p>
-                <dl v-if="detail" class="gis-metrics"><div><dt>Output tercatat</dt><dd>{{ detail.capacity.total_outputs }}</dd></div><div><dt>Terhubung / kosong</dt><dd>{{ detail.capacity.occupied_outputs }} / {{ detail.capacity.free_outputs }}</dd></div><div><dt>Layanan dipetakan</dt><dd>{{ detail.capacity.mapped_services }}</dd></div><div><dt>Layanan berstatus aktif</dt><dd>{{ detail.capacity.active_services }}</dd></div></dl>
-                <p v-if="detail" class="gis-note">Kapasitas mengikuti versi tersimpan. Status layanan aktif adalah status administrasi, bukan pengamatan online.</p>
-                <TopologyMap :document="draft" :selected="mapEnclosureId" :selected-component="mapComponentId" :disabled="busy" :preview="dirty || creating" @select="selectEnclosure" @component="selectConnection" />
                 <nav class="gis-tabs" aria-label="Bagian topologi"><button v-for="section in sections" :key="section.id" type="button" class="secondary-button" :aria-pressed="activeSection === section.id" :disabled="busy" @click="chooseSection(section.id)">{{ section.label }}<span v-if="section.count !== null"> · {{ section.count }}</span></button></nav>
 
                 <section v-if="activeSection === 'enclosures'" class="gis-panel" aria-labelledby="gis-locations-heading">
                     <div class="admin-heading"><h4 id="gis-locations-heading">Lokasi dan enclosure</h4><button v-if="editable" type="button" class="secondary-button" :disabled="busy || enclosures.length >= 128" @click="addEnclosure">Tambah lokasi</button></div>
-                    <label class="gis-select">Lokasi dipilih<select v-model="enclosureId" aria-label="Lokasi dipilih" :disabled="busy"><option v-for="row in enclosures" :key="row.id" :value="row.id">{{ row.label }} · {{ enclosureLabels[row.kind] }}</option></select></label>
+                    <label class="gis-select">Lokasi dipilih<select :value="enclosureId" aria-label="Lokasi dipilih" @change="selectEnclosure(($event.target as HTMLSelectElement).value)" :disabled="busy"><option v-for="row in enclosures" :key="row.id" :value="row.id">{{ row.label }} · {{ enclosureLabels[row.kind] }}</option></select></label>
                     <template v-if="selectedEnclosure">
                         <fieldset class="gis-editor" :disabled="disabledEditor"><legend>{{ selectedEnclosure.id }}</legend><div class="gis-grid"><label>Nama lokasi<input v-model="selectedEnclosure.label" required maxlength="100" aria-label="Nama lokasi"></label><label>Jenis lokasi<select v-model="selectedEnclosure.kind" aria-label="Jenis lokasi" :disabled="nodes.some(row => row.kind === 'root' && row.enclosure_id === selectedEnclosure?.id)"><option v-for="(label, kind) in enclosureLabels" :key="kind" :value="kind">{{ label }}</option></select></label><label>Lintang WGS84<input v-model.number="selectedEnclosure.latitude" type="number" min="-90" max="90" step="any" placeholder="Kosong bila belum diketahui" aria-label="Lintang lokasi"></label><label>Bujur WGS84<input v-model.number="selectedEnclosure.longitude" type="number" min="-180" max="180" step="any" placeholder="Kosong bila belum diketahui" aria-label="Bujur lokasi"></label></div><p class="gis-note">Koordinat diisi berpasangan. Lokasi tanpa koordinat tetap tersimpan dan dapat dipilih lewat daftar.</p></fieldset>
                         <div v-if="selectedCapacity" class="gis-capacity"><strong>Kapasitas lokasi · versi {{ detail?.version }}</strong><p>{{ selectedCapacity.occupied_outputs }} output terhubung, {{ selectedCapacity.free_outputs }} siap · {{ selectedCapacity.reserved_outputs }} cadangan · {{ selectedCapacity.faulty_outputs }} rusak · {{ selectedCapacity.descendant_terminals }} terminal di bawahnya · {{ selectedCapacity.mapped_services }} layanan dipetakan.</p></div>
@@ -438,7 +471,7 @@ watch(() => [props.openRequest, busy.value, canObserve.value] as const, ([openRe
 
                 <section v-else-if="activeSection === 'nodes'" class="gis-panel" aria-labelledby="gis-components-heading">
                     <div class="admin-heading"><h4 id="gis-components-heading">Komponen dan output</h4><div v-if="editable" class="gis-actions"><button type="button" class="secondary-button" :disabled="busy || nodes.length >= 256 || allOutputs >= 2047" @click="addNode('splitter')">Tambah splitter</button><button type="button" class="secondary-button" :disabled="busy || nodes.length >= 256" @click="addNode('terminal')">Tambah terminal</button></div></div>
-                    <label class="gis-select">Komponen dipilih<select v-model="nodeId" aria-label="Komponen dipilih" :disabled="busy"><option v-for="row in nodes" :key="row.id" :value="row.id">{{ row.label }} · {{ nodeLabels[row.kind] }} · {{ row.id }}</option></select></label>
+                    <label class="gis-select">Komponen dipilih<select :value="nodeId" aria-label="Komponen dipilih" @change="selectConnection(($event.target as HTMLSelectElement).value)" :disabled="busy"><option v-for="row in nodes" :key="row.id" :value="row.id">{{ row.label }} · {{ nodeLabels[row.kind] }} · {{ row.id }}</option></select></label>
                     <template v-if="selectedNode"><fieldset class="gis-editor" :disabled="disabledEditor"><legend>{{ selectedNode.id }}</legend><div class="gis-grid"><label>Nama komponen<input v-model="selectedNode.label" required maxlength="100" aria-label="Nama komponen"></label><label>Lokasi komponen<select v-model="selectedNode.enclosure_id" required aria-label="Lokasi komponen"><option v-for="row in enclosures.filter(row => selectedNode?.kind !== 'root' || row.kind === 'olt')" :key="row.id" :value="row.id">{{ row.label }}</option></select></label><template v-if="selectedNode.kind === 'splitter'"><label>Jenis splitter<select v-model="selectedNode.splitter_type" aria-label="Jenis splitter" @change="changeSplitter"><option value="plc">PLC · 1:N</option><option value="fbt">FBT · rasio khusus</option></select></label><label>Jumlah output<input :value="selectedNode.outputs?.length" type="number" required min="2" max="128" step="1" aria-label="Jumlah output splitter" @change="resizeOutputs"></label></template></div>
                         <p v-if="selectedNode.kind === 'root'" class="gis-note">PON memiliki port output <strong>out</strong>. Komponen ini menjadi awal semua jalur.</p>
                         <template v-if="selectedNode.kind === 'splitter'"><p v-if="selectedNode.splitter_type === 'fbt'" class="gis-note" :class="{ 'gis-warning': Math.abs(ratioTotal(selectedNode) - 100) > 0.000001 }">Total rasio {{ ratioTotal(selectedNode).toLocaleString('id-ID', { maximumFractionDigits: 6 }) }}% · harus 100%.</p><p v-else class="gis-note">PLC 1:{{ selectedNode.outputs?.length }} membagi rasio secara merata. Loss untuk setiap kanal diisi pada simulasi optik.</p><div class="gis-table-wrap"><table><thead><tr><th scope="col">Port output</th><th v-if="selectedNode.splitter_type === 'fbt'" scope="col">Rasio (%)</th><th scope="col">Status port</th><th scope="col">Sambungan dalam draft</th></tr></thead><tbody><tr v-for="(output, index) in selectedNode.outputs" :key="index"><td><input v-model="output.port" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" :disabled="outputOccupied(selectedNode.id, output.port)" :aria-label="'Nama output ' + (index + 1)"></td><td v-if="selectedNode.splitter_type === 'fbt'"><input v-model.number="output.ratio_percent" type="number" required min="0.000001" max="100" step="any" :aria-label="'Rasio output ' + (index + 1)"></td><td><select :value="output.state ?? 'available'" :disabled="outputOccupied(selectedNode.id, output.port)" :aria-label="'Status port output ' + (index + 1)" @change="changeOutputState(output, $event)"><option value="available">Tersedia</option><option value="reserved">Dicadangkan</option><option value="faulty">Rusak</option></select></td><td>{{ draft.links.find(link => link.from === selectedNode?.id && link.port === output.port)?.to ? nodeLabel(draft.links.find(link => link.from === selectedNode?.id && link.port === output.port)!.to) : 'Kosong' }}</td></tr></tbody></table></div><p class="gis-note">Lepas sambungan sebelum mengganti nama atau menghapus output yang sudah terhubung.</p></template>
@@ -448,7 +481,7 @@ watch(() => [props.openRequest, busy.value, canObserve.value] as const, ([openRe
                 <section v-else-if="activeSection === 'links'" class="gis-panel" aria-labelledby="gis-links-heading">
                     <div class="admin-heading"><h4 id="gis-links-heading">Sambungan dan rute serat</h4><button v-if="editable" type="button" class="secondary-button" :disabled="busy || draft.links.length >= 512 || nodes.length < 2" @click="addLink">Tambah sambungan</button></div>
                     <p v-if="!draft.links.length" class="gis-note">Belum ada sambungan. Tambahkan splitter atau terminal, lalu hubungkan dari output PON.</p>
-                    <label v-else class="gis-select">Sambungan dipilih<select v-model="linkId" aria-label="Sambungan dipilih" :disabled="busy"><option v-for="row in draft.links" :key="row.id" :value="row.id">{{ row.id }} · {{ nodeLabel(row.from) }} → {{ nodeLabel(row.to) }}</option></select></label>
+                    <label v-else class="gis-select">Sambungan dipilih<select :value="linkId" aria-label="Sambungan dipilih" @change="selectLink(($event.target as HTMLSelectElement).value)" :disabled="busy"><option v-for="row in draft.links" :key="row.id" :value="row.id">{{ row.id }} · {{ nodeLabel(row.from) }} → {{ nodeLabel(row.to) }}</option></select></label>
                     <template v-if="selectedLink"><fieldset class="gis-editor" :disabled="disabledEditor"><legend>{{ selectedLink.id }}</legend><div class="gis-grid"><label>Komponen asal<select v-model="selectedLink.from" required aria-label="Komponen asal sambungan" @change="changeLinkFrom"><option value="">Pilih asal</option><option v-for="row in nodes.filter(row => row.kind !== 'terminal')" :key="row.id" :value="row.id">{{ row.label }} · {{ row.id }}</option></select></label><label>Output asal<select v-model="selectedLink.port" required aria-label="Output asal sambungan"><option value="">Pilih output</option><option v-for="port in nodePorts(nodes.find(node => node.id === selectedLink?.from))" :key="port" :value="port" :disabled="outputOccupied(selectedLink.from, port, selectedLink.id) || !outputAvailable(nodes.find(node => node.id === selectedLink?.from), port)">{{ port }}</option></select></label><label>Komponen tujuan<select v-model="selectedLink.to" required aria-label="Komponen tujuan sambungan"><option value="">Pilih tujuan</option><option v-for="row in nodes.filter(row => row.kind !== 'root')" :key="row.id" :value="row.id" :disabled="row.id === selectedLink.from || targetOccupied(row.id, selectedLink.id)">{{ row.label }} · {{ row.id }}</option></select></label><label>Panjang fisik (m), opsional<input v-model.number="selectedLink.physical_length_m" type="number" min="0" max="10000000" step="any" aria-label="Panjang fisik sambungan" placeholder="Isi dari pengukuran / catatan"></label></div><p class="gis-note">Panjang kabel dicatat terpisah dari koordinat rute. Nilai ini tidak otomatis menentukan loss optik.</p>
                         <div class="gis-actions"><button v-if="!selectedLink.geometry" type="button" class="secondary-button" @click="addRoute">Tambah rute dari koordinat lokasi</button><template v-else><button type="button" class="secondary-button" :disabled="selectedLink.geometry.coordinates.length >= 64" @click="addWaypoint">Tambah titik antara</button><button type="button" class="secondary-button" @click="removeRoute">Hapus rute dari draft</button></template></div>
                         <template v-if="selectedLink.geometry"><p class="gis-note">Urutan rute dari awal ke akhir, maksimal 64 titik. Titik awal/akhir dapat disesuaikan dengan hasil survei.</p><div class="gis-table-wrap"><table><thead><tr><th scope="col">Titik</th><th scope="col">Bujur</th><th scope="col">Lintang</th><th scope="col">Aksi</th></tr></thead><tbody><tr v-for="(coordinate, index) in selectedLink.geometry.coordinates" :key="index"><th scope="row">{{ index + 1 }}</th><td><input v-model.number="coordinate[0]" type="number" required min="-180" max="180" step="any" :aria-label="'Bujur titik rute ' + (index + 1)"></td><td><input v-model.number="coordinate[1]" type="number" required min="-90" max="90" step="any" :aria-label="'Lintang titik rute ' + (index + 1)"></td><td><button type="button" class="secondary-button" :disabled="selectedLink.geometry.coordinates.length <= 2" :aria-label="'Hapus titik rute ' + (index + 1)" @click="selectedLink.geometry.coordinates.splice(index, 1)">Hapus</button></td></tr></tbody></table></div></template>
@@ -480,48 +513,48 @@ watch(() => [props.openRequest, busy.value, canObserve.value] as const, ([openRe
 <style scoped>
 .gis-workspace { font-size: 14px; min-width: 0; }
 .gis-workspace h4 { font-size: 15px; margin: 0; }
-.gis-workspace input, .gis-workspace select, .gis-workspace textarea { width: 100%; min-width: 0; min-height: 39px; padding: 7px 9px; border: 1px solid #81968d; border-radius: 6px; background: #fff; color: #182523; font: inherit; }
-.gis-workspace input:disabled, .gis-workspace select:disabled, .gis-workspace textarea:disabled { background: #f2f5f3; color: #52635b; }
-.gis-workspace input:focus-visible, .gis-workspace select:focus-visible, .gis-workspace textarea:focus-visible, .gis-table-wrap:focus-visible { outline: 3px solid #558b7e; outline-offset: 2px; }
+.gis-workspace input, .gis-workspace select, .gis-workspace textarea { width: 100%; min-width: 0; min-height: 39px; padding: 7px 9px; border: 1px solid #81968d; border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; }
+.gis-workspace input:disabled, .gis-workspace select:disabled, .gis-workspace textarea:disabled { background: var(--soft); color: var(--sub); }
+.gis-workspace input:focus-visible, .gis-workspace select:focus-visible, .gis-workspace textarea:focus-visible, .gis-table-wrap:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .gis-workspace label { display: grid; gap: 4px; font-size: 12px; font-weight: 600; min-width: 0; }
 .gis-picker { display: flex; align-items: end; gap: 10px; margin: 16px 0 10px; }
 .gis-picker > label:first-child { width: 125px; }
 .gis-grow { flex: 1; }
 .gis-actions, .gis-state, .gis-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .gis-actions button, .gis-tabs button, .gis-table-wrap button, .gis-picker button { min-height: 36px; padding: 6px 10px; font-size: 12px; }
-.gis-state { border-top: 1px solid #dce2de; padding-top: 15px; margin-top: 12px; }
+.gis-state { border-top: 1px solid var(--line); padding-top: 15px; margin-top: 12px; }
 .gis-state > .gis-actions { margin-left: auto; }
-.gis-badge { border: 1px solid #b8cfc3; border-radius: 4px; padding: 3px 7px; background: #edf5f0; color: #26563f; font-size: 12px; }
-.gis-note { color: #52635b; font-size: 12px; line-height: 1.6; margin: 8px 0; }
-.gis-warning { color: #815900; font-size: 12px; line-height: 1.5; }
+.gis-badge { border: 1px solid var(--line); border-radius: 4px; padding: 3px 7px; background: var(--soft); color: var(--good); font-size: 12px; }
+.gis-note { color: var(--sub); font-size: 12px; line-height: 1.6; margin: 8px 0; }
+.gis-warning { color: var(--warning); font-size: 12px; line-height: 1.5; }
 .gis-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .gis-span-two { grid-column: span 2; }
 .gis-metadata { margin: 14px 0 8px; }
 .gis-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 15px 0 0; }
-.gis-metrics dt { font-size: 12px; color: #52635b; }
+.gis-metrics dt { font-size: 12px; color: var(--sub); }
 .gis-metrics dd { font-size: 18px; font-weight: 650; margin: 4px 0 0; font-variant-numeric: tabular-nums; }
-.gis-tabs { border-bottom: 1px solid #dce2de; padding-bottom: 10px; margin: 12px 0; }
-.gis-tabs [aria-pressed="true"] { background: #e6f1eb; border-color: #497b65; color: #174c42; }
+.gis-tabs { border-bottom: 1px solid var(--line); padding-bottom: 10px; margin: 12px 0; }
+.gis-tabs [aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .gis-panel { min-width: 0; padding: 6px 0 12px; }
 .gis-panel > .admin-heading { margin-bottom: 12px; }
 .gis-select { max-width: 100%; margin: 10px 0; }
-.gis-editor { border: 1px solid #dce2de; border-radius: 6px; padding: 12px; margin: 14px 0; min-width: 0; }
-.gis-editor legend { padding: 0 5px; color: #52635b; font-size: 12px; }
-.gis-capacity { border-left: 3px solid #7f9d8b; background: #f2f6f3; padding: 10px 12px; margin: 12px 0; font-size: 12px; }
+.gis-editor { border: 1px solid var(--line); border-radius: 6px; padding: 12px; margin: 14px 0; min-width: 0; }
+.gis-editor legend { padding: 0 5px; color: var(--sub); font-size: 12px; }
+.gis-capacity { border-left: 3px solid #7f9d8b; background: var(--soft); padding: 10px 12px; margin: 12px 0; font-size: 12px; }
 .gis-capacity p { margin: 5px 0 0; }
 .gis-table-wrap { overflow-x: auto; margin: 12px 0; }
 .gis-table-wrap table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
-.gis-table-wrap th, .gis-table-wrap td { padding: 8px 9px; border-bottom: 1px solid #dce2de; vertical-align: top; }
-.gis-table-wrap th { color: #52635b; background: #f2f5f3; font-weight: 600; }
+.gis-table-wrap th, .gis-table-wrap td { padding: 8px 9px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.gis-table-wrap th { color: var(--sub); background: var(--soft); font-weight: 600; }
 .gis-table-wrap td { min-width: 115px; overflow-wrap: anywhere; }
-.gis-table-wrap small { display: block; color: #52635b; font-size: 11px; margin-top: 4px; overflow-wrap: anywhere; }
+.gis-table-wrap small { display: block; color: var(--sub); font-size: 11px; margin-top: 4px; overflow-wrap: anywhere; }
 .gis-table-wrap input { min-width: 100px; }
 .gis-table-wrap td button { margin-top: 4px; }
 .gis-search { display: flex; align-items: end; gap: 8px; margin: 14px 0; }
 .gis-search label { flex: 1; }
-.gis-save { border-top: 1px solid #dce2de; padding-top: 15px; margin-top: 14px; }
+.gis-save { border-top: 1px solid var(--line); padding-top: 15px; margin-top: 14px; }
 .gis-save .gis-actions { margin-top: 10px; }
-.gis-history-preview { border: 1px solid #dce2de; border-radius: 6px; padding: 12px; margin-top: 12px; }
+.gis-history-preview { border: 1px solid var(--line); border-radius: 6px; padding: 12px; margin-top: 12px; }
 .gis-visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 @media (max-width: 650px) { .gis-picker { flex-wrap: wrap; } .gis-picker > label:first-child { width: 95px; } .gis-picker > .gis-grow { min-width: 175px; } .gis-grid { grid-template-columns: 1fr; } .gis-span-two { grid-column: auto; } .gis-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .gis-state > .gis-actions { margin-left: 0; width: 100%; } }
 </style>
