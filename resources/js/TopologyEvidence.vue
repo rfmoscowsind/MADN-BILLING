@@ -197,23 +197,23 @@ async function save(): Promise<void> {
 .field-evidence h4 { font-size: 17px; }
 .field-evidence h5 { font-size: 15px; margin: 0 0 12px; }
 .field-evidence h6 { font-size: 12px; margin: 10px 0 4px; }
-.evidence-explanation, .evidence-heading p, .evidence-time span { color: #52635b; font-size: 12px; line-height: 1.65; }
-.evidence-warning { border-left: 3px solid #ac7a24; padding: 9px 12px; background: #fff8e9; color: #775419; font-size: 13px; }
-.evidence-form { border: 1px solid #dce2de; background: #f8faf9; padding: 14px; border-radius: 6px; margin: 16px 0; }
+.evidence-explanation, .evidence-heading p, .evidence-time span { color: var(--sub); font-size: 12px; line-height: 1.65; }
+.evidence-warning { border-left: 3px solid #ac7a24; padding: 9px 12px; background: var(--warning-bg); color: #775419; font-size: 13px; }
+.evidence-form { border: 1px solid var(--line); background: var(--soft); padding: 14px; border-radius: 6px; margin: 16px 0; }
 .evidence-form fieldset { margin: 0; border: 0; padding: 0; min-width: 0; }
 .evidence-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .evidence-grid label { display: grid; gap: 5px; font-size: 12px; min-width: 0; }
-.evidence-grid input, .evidence-grid select, .evidence-grid textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: 9px; border: 1px solid #cbd5ce; border-radius: 4px; color: #23372d; background: #fff; font: inherit; }
+.evidence-grid input, .evidence-grid select, .evidence-grid textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: 9px; border: 1px solid #cbd5ce; border-radius: 4px; color: #23372d; background: var(--surface); font: inherit; }
 .evidence-grid textarea { resize: vertical; }
 .evidence-wide { grid-column: 1 / -1; }
 .evidence-time { display: flex; flex-wrap: wrap; align-items: end; gap: 5px; }
 .evidence-time span { width: 100%; }
 .evidence-form fieldset > button { margin-top: 12px; }
 .evidence-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-.evidence-counts > div { background: #f4f7f5; border: 1px solid #e0e6e2; padding: 10px; border-radius: 4px; }
-.evidence-counts dt { font-size: 11px; color: #52635b; line-height: 1.5; }
+.evidence-counts > div { background: var(--soft); border: 1px solid #e0e6e2; padding: 10px; border-radius: 4px; }
+.evidence-counts dt { font-size: 11px; color: var(--sub); line-height: 1.5; }
 .evidence-counts dd { margin: 5px 0 0; font-size: 22px; font-weight: 600; }
-.evidence-empty { background: #f4f7f5; border-radius: 4px; font-size: 13px; padding: 12px; line-height: 1.6; }
+.evidence-empty { background: var(--soft); border-radius: 4px; font-size: 13px; padding: 12px; line-height: 1.6; }
 .evidence-candidate { border: 1px solid #e5d6b5; border-left: 3px solid #ac7a24; border-radius: 4px; padding: 12px; margin: 12px 0; }
 .evidence-candidate .evidence-heading { margin-top: 0; }
 .evidence-breakdown { font-size: 12px; line-height: 1.65; }
@@ -224,12 +224,12 @@ async function save(): Promise<void> {
 .evidence-ids { font-size: 10px; color: #6b786f; overflow-wrap: anywhere; }
 .evidence-table { max-width: 100%; overflow-x: auto; margin: 12px 0; }
 .evidence-table table { width: 100%; border-collapse: collapse; font-size: 12px; }
-.evidence-table th, .evidence-table td { padding: 10px 8px; text-align: left; border-bottom: 1px solid #dce2de; vertical-align: top; }
-.evidence-table th { background: #f4f7f5; font-weight: 500; }
+.evidence-table th, .evidence-table td { padding: 10px 8px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+.evidence-table th { background: var(--soft); font-weight: 500; }
 .evidence-table td { min-width: 160px; overflow-wrap: anywhere; }
 .evidence-table p { margin: 8px 0; }
-.evidence-table small { display: block; margin-top: 5px; color: #52635b; font-size: 11px; line-height: 1.6; }
+.evidence-table small { display: block; margin-top: 5px; color: var(--sub); font-size: 11px; line-height: 1.6; }
 .evidence-table button { text-align: left; }
-.evidence-history { border-top: 1px solid #dce2de; margin-top: 18px; padding-top: 6px; }
+.evidence-history { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 6px; }
 @media (max-width: 650px) { .evidence-grid, .evidence-service-groups { grid-template-columns: 1fr; } .evidence-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .evidence-form { padding: 10px; } }
 </style>

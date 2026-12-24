@@ -48,7 +48,7 @@ onMounted(()=>void load());
 <template>
 <section class="admin-section">
   <div class="admin-heading"><h3>Import pelanggan legacy</h3><button type="button" class="secondary-button" :disabled="disabledNow" @click="load()">Muat ulang</button></div>
-  <p>Gunakan JSON normalisasi atau export BILLINGNEW v1 yang telah dipetakan ke revisi paket dan disertai jumlah record serta total saldo awal independen. Maksimal 100 layanan, 200 invoice terbuka, 512 KiB. Tidak mengambil alih jaringan atau mengimpor riwayat pembayaran.</p>
+  <details><summary>Format dan batas impor</summary><p>Gunakan JSON normalisasi atau export BILLINGNEW v1 yang telah dipetakan ke revisi paket dan disertai jumlah record serta total saldo awal independen. Maksimal 100 layanan, 200 invoice terbuka, 512 KiB. Tidak mengambil alih jaringan atau mengimpor riwayat pembayaran.</p></details>
   <p v-if="error" role="alert" class="form-error">{{error}}</p><p v-if="notice" role="status" class="form-notice">{{notice}}</p>
   <form v-if="manage" class="identity-form admin-editor" @submit.prevent="stage"><label>File JSON normalisasi / BILLINGNEW v1<input type="file" accept="application/json,.json" :disabled="disabledNow" @change="selectFile"></label><p v-if="fileName">{{fileName}}</p><div class="security-actions"><button v-if="input?.format==='billingnew-v1'" type="button" class="secondary-button" :disabled="disabledNow" @click="reviewSource">Periksa kelengkapan sumber</button><button type="submit" :disabled="disabledNow||!input||(input.format==='billingnew-v1'&&(!readiness?.ready_for_planning||readiness.needs_batching))">Periksa dan simpan snapshot</button></div></form>
   <section v-if="readiness" class="admin-editor">

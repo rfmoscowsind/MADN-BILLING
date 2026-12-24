@@ -291,7 +291,7 @@ onMounted(()=>void load());
 </script>
 <template>
     <section class="portal-workspace" aria-label="Portal pelanggan">
-        <div class="admin-heading"><div class="workspace-heading"><p class="eyebrow">LAYANAN SAYA</p><h1>{{ account?.customer_name }}</h1><p>{{ account?.organization_name }}</p></div>
+        <div class="admin-heading"><div class="workspace-heading"><h1>{{ account?.customer_name }}</h1><p>{{ account?.organization_name }}</p></div>
             <label v-if="accounts.length>1" class="admin-select">Akun layanan<select v-model="accountId" :disabled="busy"><option v-for="row in accounts" :key="row.binding_id" :value="row.binding_id">{{row.customer_name}} · {{row.organization_name}}</option></select></label>
             <button type="button" class="secondary-button" :disabled="busy" @click="load(pageInfo?.current_page??1)">Muat ulang</button>
         </div>

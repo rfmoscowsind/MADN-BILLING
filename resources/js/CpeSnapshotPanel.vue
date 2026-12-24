@@ -137,23 +137,23 @@ onBeforeUnmount(() => { disposed = true; clear(); });
 </template>
 
 <style scoped>
-.cpe-panel { margin-top: 18px; padding-top: 16px; border-top: 1px solid #dce2de; font-size: 13px; }
+.cpe-panel { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; }
 .cpe-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
 .cpe-heading h4 { margin: 0; font-size: 15px; }
 .cpe-heading button { min-height: 38px; padding: 6px 10px; font-size: 13px; }
-.cpe-note { font-size: 12px; color: #52635b; margin-top: 6px; }
+.cpe-note { font-size: 12px; color: var(--sub); margin-top: 6px; }
 .cpe-empty, .cpe-message, .cpe-panel > .form-error { margin-top: 12px; }
-.cpe-state { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; border-left: 3px solid #9a6700; padding-left: 9px; margin-top: 14px; }
-.cpe-state.fresh { border-color: #147056; }
-.cpe-state span { color: #52635b; font-size: 12px; }
+.cpe-state { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; border-left: 3px solid var(--warning); padding-left: 9px; margin-top: 14px; }
+.cpe-state.fresh { border-color: var(--good); }
+.cpe-state span { color: var(--sub); font-size: 12px; }
 .cpe-times { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
-.cpe-times dt, .cpe-fields dt { color: #52635b; font-size: 12px; }
+.cpe-times dt, .cpe-fields dt { color: var(--sub); font-size: 12px; }
 .cpe-times dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; }
 .cpe-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 12px 0; }
-.cpe-fields > div { padding: 9px 0; border-top: 1px solid #e5eae7; min-width: 0; }
+.cpe-fields > div { padding: 9px 0; border-top: 1px solid var(--line); min-width: 0; }
 .cpe-fields dd { margin: 3px 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
-.cpe-quality { font-size: 11px; color: #52635b; }
-.cpe-quality.uncertain { color: #815900; }
-.cpe-field-time { font-size: 11px; color: #52635b; margin-top: 2px; }
+.cpe-quality { font-size: 11px; color: var(--sub); }
+.cpe-quality.uncertain { color: var(--warning); }
+.cpe-field-time { font-size: 11px; color: var(--sub); margin-top: 2px; }
 @media (max-width: 560px) { .cpe-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cpe-times { grid-template-columns: 1fr; } }
 </style>

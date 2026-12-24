@@ -43,18 +43,19 @@ onMounted(() => { if (canRead.value) void load(); });
 
 <template>
   <section class="admin-editor section-gap" aria-labelledby="workorders-title" :aria-busy="loading">
-    <div class="admin-heading"><div><h3 id="workorders-title">Work order lapangan</h3><p>Survey, instalasi, pemeliharaan, relokasi, dan retrieval.</p></div><button type="button" class="secondary-button" :disabled="busy || !canRead" @click="load">Muat ulang</button></div>
+    <div class="admin-heading"><div><h3 id="workorders-title">Work order lapangan</h3></div><button type="button" class="secondary-button" :disabled="busy || !canRead" @click="load">Muat ulang</button></div>
     <p v-if="!canRead" role="alert" class="form-error">Akses work order tidak tersedia untuk akun ini.</p>
     <template v-else>
       <p v-if="error" role="alert" class="form-error">{{ error }}</p><p v-if="notice" role="status" class="form-notice">{{ notice }}</p><p v-if="loading" role="status">Memuat work order…</p>
-      <form v-if="canCreate" class="identity-form admin-editor" @submit.prevent="createOrder">
-        <h4>Buat work order</h4>
+      <details v-if="canCreate" class="quick-add"><summary>Work order baru</summary>
+        <form class="identity-form" @submit.prevent="createOrder">
         <label>Jenis<select v-model="kind" :disabled="busy"><option value="survey">Survey</option><option value="install">Instalasi</option><option value="maintenance">Pemeliharaan</option><option value="relocation">Relokasi</option><option value="retrieval">Retrieval</option></select></label>
         <label>Prioritas<select v-model="priority" :disabled="busy"><option value="low">Rendah</option><option value="normal">Normal</option><option value="high">Tinggi</option><option value="urgent">Mendesak</option></select></label>
         <label>Ringkasan<input v-model="summary" maxlength="500" required :disabled="busy"></label>
         <label>ID subscription (opsional)<input v-model="subscription" maxlength="36" pattern="[0-9a-fA-F-]{36}" :disabled="busy"></label>
         <button type="submit" :disabled="busy || !summary.trim()">Buat work order</button>
       </form>
+      </details>
       <section v-if="followups.length" class="admin-editor section-gap"><h4>Tindak lanjut isolasi 45 hari</h4><ul class="admin-records"><li v-for="item in followups" :key="item.subscription_id"><div><strong>Layanan {{ item.subscription_id }}</strong><p>Penahanan sejak {{ item.hold_created_at }}</p></div><button v-if="canCreate" type="button" :disabled="busy" @click="createFollowup(item)">Buat retrieval</button></li></ul></section>
       <p v-if="!loading && !error && !orders.length" class="empty-state">Belum ada work order.</p>
       <ul v-if="orders.length" class="admin-records">

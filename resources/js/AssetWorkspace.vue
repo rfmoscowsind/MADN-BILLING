@@ -23,16 +23,18 @@ watch(()=>props.organization.id,()=>{if(canRead.value)void load();else rows.valu
 </script>
 <template>
   <section class="admin-editor section-gap" aria-labelledby="assets-title" :aria-busy="loading">
-    <div class="admin-heading"><div><h3 id="assets-title">Inventaris aset</h3><p>Serial per organisasi, penugasan layanan, kondisi, dan histori perpindahan.</p></div><button type="button" class="secondary-button" :disabled="busy || !canRead" @click="load">Muat ulang</button></div>
+    <div class="admin-heading"><div><h3 id="assets-title">Inventaris aset</h3></div><button type="button" class="secondary-button" :disabled="busy || !canRead" @click="load">Muat ulang</button></div>
     <p v-if="!canRead" role="alert" class="form-error">Akses aset tidak tersedia untuk akun ini.</p>
     <template v-else>
       <p v-if="error" role="alert" class="form-error">{{ error }}</p><p v-if="notice" role="status" class="form-notice">{{ notice }}</p><p v-if="loading" role="status">Memuat inventaris…</p>
-      <form v-if="canCreate" class="identity-form admin-editor" @submit.prevent="createAsset"><h4>Catat aset masuk</h4>
+      <details v-if="canCreate" class="quick-add"><summary>Aset masuk</summary>
+        <form class="identity-form" @submit.prevent="createAsset">
         <label>Jenis<select v-model="type" :disabled="busy"><option value="ont">ONT</option><option value="router">Router</option><option value="other">Lainnya</option></select></label>
         <label>Serial<input v-model="serial" required maxlength="120" :disabled="busy"></label><label>Label<input v-model="label" required maxlength="160" :disabled="busy"></label>
         <label>Kondisi<select v-model="condition" :disabled="busy"><option value="new">Baru</option><option value="good">Baik</option><option value="damaged">Rusak</option><option value="faulty">Cacat</option></select></label>
         <label class="check-row"><input v-model="loan" type="checkbox" :disabled="busy"> Aset pinjaman</label><button type="submit" :disabled="busy || !serial.trim() || !label.trim()">Tambah aset</button>
       </form>
+      </details>
       <p v-if="!loading && !error && !rows.length" class="empty-state">Belum ada aset.</p>
       <ul v-if="rows.length" class="admin-records"><li v-for="row in rows" :key="row.id" class="asset-item"><div><strong>{{ row.label }} · {{ row.serial }}</strong><p>{{ row.asset_type }} · {{ row.condition }} · {{ row.state }} · {{ row.loan ? 'pinjaman' : 'milik organisasi' }}</p><p v-if="row.current_subscription_id" class="account-id">Layanan {{ row.current_subscription_id }}</p></div>
         <div class="record-actions"><button type="button" class="secondary-button" :disabled="busy" @click="showMovements(row)">Riwayat</button></div>

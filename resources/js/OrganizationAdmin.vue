@@ -29,17 +29,18 @@ function chooseOrganization(event: Event): void {
 </script>
 
 <template>
-    <section v-if="available.length" class="organization-admin" aria-labelledby="organization-admin-heading">
+    <section v-if="available.length" class="organization-admin" aria-label="Organisasi">
+        <OrganizationWorkspace v-if="organization" ref="workspace" :key="accountId + ':' + organization.id"
+            :organization="organization" :disabled="disabled">
         <div class="organization-context">
-            <h3 id="organization-admin-heading">Organisasi</h3>
-            <label v-if="available.length > 1" class="admin-select">Organisasi
+
+            <label v-if="available.length > 1" class="admin-select">
                 <select :value="selected" aria-label="Organisasi" :disabled="disabled || pendingWrites > 0" @change="chooseOrganization">
                     <option v-for="org in available" :key="org.id" :value="org.id">{{ org.name }}</option>
                 </select>
             </label>
-            <p v-else>{{ available[0]?.name }}</p>
+            <p v-else :title="available[0]?.name">{{ available[0]?.name }}</p>
         </div>
-        <OrganizationWorkspace v-if="organization" ref="workspace" :key="accountId + ':' + organization.id"
-            :organization="organization" :disabled="disabled" />
+        </OrganizationWorkspace>
     </section>
 </template>

@@ -84,7 +84,7 @@ onMounted(() => { void load(); });
 
 <template>
     <section class="admin-section" aria-labelledby="hotspot-heading" :aria-busy="loading">
-        <header class="workspace-heading"><h1 id="hotspot-heading">Hotspot & voucher</h1><p>Kelola produk, batch voucher, pemakaian dan kebijakan trial. Pemberian akses hanya dicatat di aplikasi.</p></header>
+        <header class="workspace-heading"><h1 id="hotspot-heading">Hotspot & voucher</h1></header>
         <nav class="admin-tabs" aria-label="Bagian hotspot">
             <button v-for="item in tabs" :key="item.id" class="secondary-button" type="button" :aria-pressed="tab === item.id" :disabled="busy" @click="choose(item.id)">{{ item.label }}</button>
         </nav>
