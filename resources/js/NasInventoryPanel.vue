@@ -52,7 +52,7 @@ onUnmounted(() => { generation++; if (clock !== undefined) window.clearInterval(
 <template>
     <section class="admin-editor section-gap" aria-labelledby="nas-inventory-heading" :aria-busy="loading">
         <div class="admin-heading">
-            <div><h3 id="nas-inventory-heading">{{ nas.name || 'NAS' }} · inventaris perangkat</h3><p>Pembacaan profil dan kapabilitas yang teramati.</p></div>
+            <div><h3 id="nas-inventory-heading">Inventaris perangkat</h3></div>
             <button type="button" :disabled="busy" @click="load(true)">Baca dari NAS</button>
         </div>
         <p v-if="error" role="alert" class="form-error">{{ error }}</p>

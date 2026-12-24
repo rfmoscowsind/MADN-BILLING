@@ -2,16 +2,16 @@
 import { computed, ref } from 'vue';
 import { request } from './api';
 type Resource = 'domains' | 'nas' | 'pools' | 'mappings' | 'intents' | 'ipv6-pools' | 'ipv6-reservations';
-const props = defineProps<{organizationId:number;resource:Resource;disabled:boolean}>();
+const props = defineProps<{organizationId:number;resource:Resource;disabled:boolean;domains:{id:string;name?:string}[]}>();
 const emit=defineEmits<{changed:[]}>();
 const name=ref('');const domain=ref('');const nas=ref('');const pool=ref('');const network=ref('');const externalPool=ref('');
 const authority=ref<'local'|'radius'>('local');const allocation=ref<'fixed'|'dynamic_pppoe'>('fixed');
 const product=ref('');const revision=ref(1);const localProfile=ref('');const radiusGroup=ref('');
 const subscription=ref('');const mapping=ref('');const accessMode=ref<'pppoe_fixed'|'pppoe_dynamic'|'ipoe_fixed'|'static_fixed'>('pppoe_fixed');const address=ref('');const username=ref('');const mac=ref('');const circuit=ref('');
 const delegationLength=ref(56);const reservationKind=ref<'delegated'|'excluded'>('delegated');const intentId=ref('');const reason=ref('');
-const loading=ref(false);const error=ref('');const notice=ref('');
+const loading=ref(false);const error=ref('');
 const busy=computed(()=>props.disabled||loading.value);
-const title=computed(()=>({domains:'Tambah routing domain',nas:'Tambah NAS',pools:'Tambah pool IP',mappings:'Tambah mapping profil',intents:'Reservasi layanan','ipv6-pools':'Tambah pool IPv6','ipv6-reservations':'Reservasi / exclusion IPv6'})[props.resource]);
+const manualDomain=ref(false);
 async function save(){
     if(busy.value)return;
     const base='/organizations/'+props.organizationId;
@@ -30,19 +30,28 @@ async function save(){
                 ip_address:accessMode.value==='pppoe_dynamic'?null:address.value.trim(),pppoe_username:['ipoe_fixed','static_fixed'].includes(accessMode.value)?null:username.value.trim(),
                 mac_address:['ipoe_fixed','static_fixed'].includes(accessMode.value)?mac.value.trim():null,circuit_id:['ipoe_fixed','static_fixed'].includes(accessMode.value)?circuit.value.trim():null};break;
     }
-    loading.value=true;error.value='';notice.value='';
-    try{await request(path,'POST',body);notice.value='Rencana tersimpan. Tidak ada konfigurasi perangkat yang ditulis.';emit('changed');}
+    loading.value=true;error.value='';
+    try{await request(path,'POST',body);emit('changed');}
     catch(e){error.value=e instanceof Error?e.message:'Gagal menyimpan rencana.';}
     finally{loading.value=false;}
 }
 </script>
 <template>
-    <details class="admin-section">
-        <summary>{{title}}</summary>
-        <form class="identity-form admin-editor" @submit.prevent="save">
-            <p v-if="error" role="alert" class="form-error">{{error}}</p><p v-if="notice" role="status" class="form-notice">{{notice}}</p>
+        <form class="identity-form" @submit.prevent="save">
+            <p v-if="error" role="alert" class="form-error">{{error}}</p>
             <label v-if="resource==='domains'||resource==='nas'||resource==='pools'||resource==='ipv6-pools'">Nama<input v-model="name" required maxlength="100" :disabled="busy"></label>
-            <label v-if="resource==='nas'||resource==='pools'||resource==='ipv6-pools'">ID routing domain<input v-model="domain" required maxlength="36" :disabled="busy"></label>
+            <template v-if="resource==='nas'||resource==='pools'||resource==='ipv6-pools'">
+                <label v-if="domains.length && !manualDomain">Routing domain
+                    <select v-model="domain" required :disabled="busy">
+                        <option value="">Pilih domain</option>
+                        <option v-for="item in domains" :key="item.id" :value="item.id">{{item.name}}</option>
+                    </select>
+                </label>
+                <label v-else>ID routing domain<input v-model="domain" required maxlength="36" :disabled="busy"></label>
+                <button v-if="domains.length" type="button" class="manual-id" :disabled="busy" @click="manualDomain=!manualDomain; domain=''">
+                    {{manualDomain?'Pilih dari daftar':'Masukkan ID domain lain'}}
+                </button>
+            </template>
             <template v-if="resource==='nas'"><label>Sumber autentikasi<select v-model="authority" :disabled="busy"><option value="local">MikroTik lokal</option><option value="radius">RADIUS (verifikasi lab diperlukan)</option></select></label></template>
             <template v-if="resource==='pools'">
                 <label>Jaringan IPv4 (CIDR /8–/30)<input v-model="network" required maxlength="18" placeholder="192.0.2.0/24" :disabled="busy"></label>
@@ -74,5 +83,4 @@ async function save(){
             </template>
             <button type="submit" :disabled="busy">{{loading?'Menyimpan…':'Simpan rencana'}}</button>
         </form>
-    </details>
 </template>

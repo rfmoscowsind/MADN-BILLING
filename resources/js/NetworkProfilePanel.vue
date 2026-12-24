@@ -4,7 +4,7 @@ import { request } from './api';
 import type { Page } from './catalog';
 type Operation = { id: string; mapping_id: string; mode: string; status: string; version: number; preview_sha256: string; expires_at: string; desired: Record<string, string>; preview: unknown; last_error: string | null; applied_at: string | null };
 type Mapping = { id: string; local_profile: string; radius_group: string; nas_id: string; product_revision: number };
-const props = defineProps<{ organization: { id: number; permissions: string[]; access_scope?: { all: boolean } }; disabled: boolean }>();
+const props = defineProps<{ active:boolean; organization: { id: number; permissions: string[]; access_scope?: { all: boolean } }; disabled: boolean }>();
 const rows = ref<Page<Operation> | null>(null);
 const selected = ref<Operation | null>(null);
 const mapping = ref('');
@@ -53,21 +53,25 @@ async function confirm() {
     } catch (e) { error.value = e instanceof Error ? e.message : 'Konfirmasi gagal. Buat preview baru jika kondisi profil berubah.'; }
     finally { loading.value = false; }
 }
+watch(()=>props.active, active=>{ if(active && canManage.value && !mappingLoading.value) void loadMappings(mappings.value?.current_page); });
 onMounted(() => { void load(); if (canManage.value) void loadMappings(); });
 </script>
 <template>
     <section class="admin-panel" aria-labelledby="managed-profile-title" :aria-busy="loading">
-        <div class="admin-heading"><h3 id="managed-profile-title">Profil jaringan terkelola</h3><button class="secondary-button" type="button" :disabled="disabled || loading" @click="load()">Muat ulang</button></div>
-        <p>Profil mengikuti kecepatan revisi produk pada mapping. Adopsi memerlukan profil yang cocok; rekonsiliasi hanya mengubah profil yang sudah dimiliki aplikasi dan dikonfirmasi operator.</p>
+        <div class="admin-heading"><h3 id="managed-profile-title">Riwayat operasi</h3><button class="secondary-button" type="button" :disabled="disabled || loading" @click="load()">Muat ulang</button></div>
+        <details v-if="canManage && mappings?.data.length"><summary>Aturan profil</summary><p>Profil mengikuti kecepatan revisi produk pada mapping. Adopsi memerlukan profil yang cocok; rekonsiliasi hanya mengubah profil yang sudah dimiliki aplikasi dan dikonfirmasi operator.</p></details>
         <p v-if="error" class="error" role="alert">{{ error }}</p><p v-if="notice" class="notice" role="status">{{ notice }}</p>
         <form v-if="canManage" class="admin-form" @submit.prevent="preview">
             <p v-if="mappingError" class="form-error" role="alert">{{ mappingError }} <button type="button" class="secondary-button" :disabled="busy" @click="loadMappings()">Coba lagi</button></p>
+            <template v-if="mappings?.data.length">
             <label>Mapping profil<select v-model="mapping" required :disabled="busy"><option value="">Pilih profil yang sudah dipetakan</option><option v-for="row in mappings?.data" :key="row.id" :value="row.id">{{ row.local_profile }} · {{ row.radius_group }} · revisi {{ row.product_revision }} · NAS {{ row.nas_id.slice(0,8) }}</option></select></label>
-            <p v-if="mappings && !mappings.data.length" class="empty-state">Belum ada mapping profil. Tambahkan mapping pada inventaris jaringan terlebih dahulu.</p>
+
             <div v-if="mappings && mappings.last_page > 1" class="admin-pagination"><button type="button" class="secondary-button" :disabled="busy || mappings.current_page <= 1" @click="loadMappings(mappings.current_page-1)">Mapping sebelumnya</button><span>{{ mappings.current_page }} / {{ mappings.last_page }}</span><button type="button" class="secondary-button" :disabled="busy || mappings.current_page >= mappings.last_page" @click="loadMappings(mappings.current_page+1)">Mapping berikutnya</button></div>
             <label>Operasi<select v-model="mode" :disabled="disabled || loading"><option value="create">Buat profil baru</option><option value="adopt">Adopsi profil yang cocok</option><option value="reconcile">Perbaiki profil terkelola</option></select></label>
             <label>Alasan<textarea v-model="reason" required maxlength="500" rows="2" :disabled="disabled || loading" /></label>
-            <button type="submit" :disabled="disabled || loading || !mapping.trim() || !reason.trim()">Baca preview aktual</button>
+            <button type="submit" :disabled="disabled || loading || !mapping.trim() || !reason.trim()">Pratinjau</button>
+            </template>
+            <p v-else-if="mappings" class="empty-state">Tambahkan mapping profil untuk memulai.</p>
         </form>
         <div v-if="selected" class="admin-panel">
             <h4>Preview versi {{ selected.version }} · {{ selected.status }}</h4>
@@ -81,8 +85,8 @@ onMounted(() => { void load(); if (canManage.value) void loadMappings(); });
             <table><thead><tr><th scope="col">Operasi</th><th scope="col">Versi</th><th scope="col">Status</th><th scope="col">Hasil</th><th scope="col">Detail</th></tr></thead>
                 <tbody><tr v-for="row in rows.data" :key="row.id"><td>{{ row.mode }}</td><td>{{ row.version }}</td><td>{{ row.status }}</td><td>{{ row.last_error ?? (row.applied_at ? new Date(row.applied_at).toLocaleString('id-ID') : 'Menunggu verifikasi') }}</td><td><button type="button" class="secondary-button" :disabled="disabled || loading" @click="selected = row">Lihat</button></td></tr></tbody>
             </table>
-            <div class="pagination"><button type="button" :disabled="loading || rows.current_page <= 1" @click="load(rows.current_page - 1)">Sebelumnya</button><span>{{ rows.current_page }} / {{ rows.last_page }}</span><button type="button" :disabled="loading || rows.current_page >= rows.last_page" @click="load(rows.current_page + 1)">Berikutnya</button></div>
+            <div v-if="rows.last_page>1" class="admin-pagination"><button type="button" :disabled="loading || rows.current_page <= 1" @click="load(rows.current_page - 1)">Sebelumnya</button><span>{{ rows.current_page }} / {{ rows.last_page }}</span><button type="button" :disabled="loading || rows.current_page >= rows.last_page" @click="load(rows.current_page + 1)">Berikutnya</button></div>
         </div>
-        <p v-else-if="!error">Belum ada operasi profil terkelola.</p>
+        <p v-else-if="!error && (!canManage || mappings?.data.length)">Belum ada operasi profil.</p>
     </section>
 </template>

@@ -70,6 +70,16 @@ try {
             await tab.click();
             await page.waitForLoadState('networkidle');
             assert.equal(await tab.getAttribute('aria-pressed'),'true');
+            if (label.trim()==='Jaringan') {
+                const network = page.locator('.network-page');
+                await network.getByRole('button',{name:/^NAS/,pressed:true}).waitFor();
+                assert.equal(await network.locator('form:visible').count(),0);
+                assert.equal(await button('Muat ulang',network).count(),1);
+                await button('Tambah NAS',network).click();
+                await network.getByRole('dialog',{name:'Tambah NAS'}).waitFor();
+                await page.keyboard.press('Escape');
+                await network.getByRole('dialog').waitFor({state:'hidden'});
+            }
             assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),label);
         }
     }
