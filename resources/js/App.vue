@@ -7,6 +7,11 @@ const services = [...new Map(rows.map(r=>[r.id,r])).values()]
 const devices = rows.filter(r=>r.model)
 const search = ref('')
 const visible = computed(()=>rows.filter(r=>[r.location,r.owner,r.model,r.serial,r.plan].join(' ').toLowerCase().includes(search.value.trim().toLowerCase())))
+const settings = ref(false)
+const source = ref('acs')
+const sources = [{key:'acs',name:'GenieACS',port:7557},{key:'router',name:'MikroTik',port:8728}]
+const inventory = computed(()=> (p?.network?.[source.value]?.rows ?? []).filter((row:string[])=>row.join(' ').toLowerCase().includes(search.value.trim().toLowerCase())))
+const stamp = (v:string)=> v ? new Date(v).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'})+' WIB' : 'Belum sinkron'
 const show = ref(false)
 const date = (value:string) => new Date(value).toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'})
 </script>
@@ -26,17 +31,38 @@ const date = (value:string) => new Date(value).toLocaleDateString('id-ID',{day:'
  </form></div>
 </div>
 <template v-else>
-<header><div class="brand"><svg viewBox="0 0 40 40"><rect width="40" height="40" rx="11" fill="#08a88a"/><path d="M8 28V12l12 14 12-14v16M15 12l5 6 5-6" fill="none" stroke="white" stroke-width="3.2" stroke-linejoin="round"/></svg>MADN Network</div><div class="row"><span class="muted">{{p.name}}</span>
+<header><div class="brand"><svg viewBox="0 0 40 40"><rect width="40" height="40" rx="11" fill="#08a88a"/><path d="M8 28V12l12 14 12-14v16M15 12l5 6 5-6" fill="none" stroke="white" stroke-width="3.2" stroke-linejoin="round"/></svg>MADN Network</div><div class="row"><button v-if="p.admin" @click="settings=!settings">{{settings?"Ringkasan":"Pengaturan"}}</button><span class="muted">{{p.name}}</span>
 <form method="post" action="/logout"><input type="hidden" name="_token" :value="csrf"><button>Keluar</button></form></div></header>
 <main>
-<div class="row between"><h1>{{p.admin?'Ringkasan admin':'Halo, '+p.name}}</h1><span v-if="p.demo" class="pill warn">QA · Data contoh</span></div>
-<div v-if="p.admin" class="stats">
-<section v-for="[label,n] in [['Pelanggan',p.customers],['Langganan',services.length],['Online',devices.filter(d=>d.online===true).length],['Offline',devices.filter(d=>d.online===false).length]]" :key="label"><small>{{label}}</small><strong class="value">{{n}}</strong></section>
+<div class="row between"><h1>{{p.admin?'Ringkasan admin':'Halo, '+p.name}}</h1><span v-if="p.demo" class="pill warn">{{p.admin?"QA · Akun contoh":"QA · Data contoh"}}</span></div>
+<p v-if="error || p.notice" role="status" :class="error?'red':'green'">{{error || p.notice}}</p>
+<div v-if="p.admin && settings" class="connections wide">
+<section v-for="s in sources" :key="s.key"><h2>{{s.name}}</h2>
+<form method="post" :action="'/settings/'+s.key">
+<input type="hidden" name="_token" :value="csrf">
+<label>Alamat IPv4<input name="host" required :value="p.network[s.key]?.host"></label>
+<label>Port<input name="port" type="number" required :value="p.network[s.key]?.port ?? s.port"></label>
+<label>Pengguna<input name="username" autocomplete="off" :value="p.network[s.key]?.username"></label>
+<label>Kata sandi<input type="password" name="password" autocomplete="new-password" placeholder="Kosongkan jika tetap"></label>
+<label>Interval (detik)<input type="number" min="30" max="3600" name="seconds" required :value="p.network[s.key]?.seconds ?? 60"></label>
+<button class="primary">Simpan dan sinkronkan</button></form></section>
 </div>
+<template v-else-if="p.admin">
+<div class="stats">
+<section v-for="[label,n] in [['Pelanggan',p.customers],['Langganan',services.length],['Perangkat ACS',p.network.acs?.rows.length ?? '—'],['Sesi PPPoE',p.network.router?.rows.filter((r:string[])=>r[0].startsWith('PPPoE')).length ?? '—']]" :key="label"><small>{{label}}</small><strong class="value">{{n}}</strong></section>
+</div>
+<section class="wide">
+<div class="row between"><h2>Inventaris jaringan</h2><input type="search" v-model="search" placeholder="Cari serial, nama, IP" aria-label="Cari perangkat"></div>
+<div class="tabs"><button v-for="s in sources" :key="s.key" :class="{active:source===s.key}" @click="source=s.key;search=''">{{s.name}}</button></div>
+<div class="row between"><small :class="{red:p.network[source]?.failed}">{{p.network[source]?.failed?'Gagal · Data terakhir':'Sinkronisasi'}} {{stamp(p.network[source]?.time)}} · {{inventory.length}} hasil</small>
+<form class="sync" method="post" :action="'/settings/'+source"><input type="hidden" name="_token" :value="csrf"><button name="refresh" value="1">Perbarui</button></form></div>
+<div class="scroll"><table><thead><tr><th>{{source==='acs'?'Model':'Sesi / Queue'}}</th><th>{{source==='acs'?'Serial':'IP / Target'}}</th><th>{{source==='acs'?'Kontak terakhir':'Uptime / Rate (bps)'}}</th></tr></thead>
+<tbody><tr v-for="(row,i) in inventory" :key="i"><td>{{row[0]}}</td><td>{{row[1]}}</td><td>{{source==='acs'?stamp(row[2]):row[2]}}</td></tr></tbody></table></div>
+</section></template>
 <div v-else class="grid">
 <div v-for="r in services" :key="r.id" class="hero"><small>{{r.location}}</small><strong class="value">{{r.plan}}</strong>Jatuh tempo · {{r.due_date?date(r.due_date):'Belum diatur'}}</div>
 </div>
-<section class="wide">
+<section v-if="!p.admin" class="wide">
 <div class="row between"><h2>Perangkat {{p.admin?'pelanggan':'saya'}} · {{devices.length}}</h2><input type="search" v-model="search" aria-label="Cari perangkat" placeholder="Cari lokasi, model, serial"></div>
 <p v-if="!visible.length" class="muted">{{rows.length?'Tidak ada hasil.':'Belum ada langganan.'}}</p>
 <div class="row between line" v-for="r in visible" :key="r.id+'-'+r.model+'-'+r.serial">
