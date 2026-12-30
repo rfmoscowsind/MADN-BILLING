@@ -3,7 +3,7 @@ Scope frozen 2026-12-15. This is a suggested implementation order, not release a
 
 | Slice | Deliverable | Depends on | Exit checks |
 |---|---|---|---|
-| M0.1 | Laravel/Vue baseline, env examples, CI local tests, core PostgreSQL migration | none | reproducible local start, no secrets, health endpoint, real PG integration |
+| M0.1 | Laravel/Vue baseline, env examples, repeatable LXC QA checks, core PostgreSQL migration | none | reproducible local start, no secrets, health endpoint, real PG integration |
 | M0.2 | organization-aware users, roles/scope, auth, audit, phone registration/admin binding | M0.1 | cross-account tests, session/recovery tests, permission deny default |
 | M1.1 | accounts/locations/subscriptions, product and installation order, basic UI | M0.2 | multi-location/service, versioned product, isolated fixtures |
 | M1.2 | billing calendar, invoices, hold/resume engine, discounts | M1.1 | month-end/grace/proration tests, duplicate scheduler, service isolation |
@@ -40,4 +40,4 @@ Deliver: smallest working diff, migrations if needed, API contract, UI states, t
 Status: planned / implemented / verified / deployed (independent). Never report success without evidence.
 
 ## First task
-M0.1 only: inspect repo and choose supported Laravel/PG/Node versions compatible with environment; initialize minimal running application with real PostgreSQL test configuration, local setup instructions and CI checks. Do not create all domain models/controllers at once. M0.2 follows after review. No production credentials, no deployment, no dependency on legacy DB for initial tests.
+M0.1 only: inspect repo and choose supported Laravel/PG/Node versions compatible with environment; initialize minimal running application with real PostgreSQL test configuration, local setup instructions and repeatable LXC checks. Do not create all domain models/controllers at once. M0.2 follows after review. No production credentials, no deployment, no dependency on legacy DB for initial tests.

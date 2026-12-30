@@ -2,7 +2,7 @@
 
 Greenfield OSS/BSS platform for ISP customer management, billing, payments, network provisioning, monitoring and field operations.
 
-**Status:** M0.1 foundation is being implemented on branch codex/m0-1-foundation. It is not deployed or production-ready. BILLINGNEW is a migration/reference source, not the codebase to rewrite.
+**Status:** M0.1 foundation is implemented on branch codex/m0-1-foundation and is being verified in isolated LXC QA. It is not deployed or production-ready. BILLINGNEW is a migration/reference source, not the codebase to rewrite.
 
 ## Start here
 
@@ -29,7 +29,7 @@ Greenfield OSS/BSS platform for ISP customer management, billing, payments, netw
 
 M0.1 contains a minimal Laravel/Vue app, a PostgreSQL user/session migration, liveness at /up, and a readiness endpoint at /api/v1/health/ready. It does not implement login, roles, customer records, payment or network integration; those belong to later slices.
 
-**Staging note:** the three Step 00 CTs currently use Debian 12. Laravel 13 requires PHP 8.3 or newer, while Debian 13 supplies PHP 8.4. The app branch targets Debian 13/PHP 8.4; do not deploy it to the current Debian 12 CT until its runtime is upgraded or rebuilt.
+**Verification:** use an isolated non-production LXC and `scripts/qa-lxc.sh`. No GitHub Actions workflow is used. The optional migration step must point only to a fresh QA PostgreSQL database.
 
 ## Local setup
 
@@ -45,6 +45,16 @@ Create a local PostgreSQL database and role named madn_billing, then:
 6. Run Laravel and Vite in separate terminals: php artisan serve and npm run dev
 
 Never commit .env, generated app keys, customer data or live network settings.
+
+## LXC QA
+
+Run as a non-root account in an isolated LXC with PHP 8.4, Composer 2, PostgreSQL 17 and Node.js 24 on `PATH`:
+
+```sh
+bash scripts/qa-lxc.sh
+```
+
+To include the initial PostgreSQL migration, set `QA_DB_DATABASE` and `QA_DB_USERNAME` to a fresh, isolated QA database and run `bash scripts/qa-lxc.sh --migrate`. The script does not use an application `.env` for migration overrides.
 
 ## Health
 
