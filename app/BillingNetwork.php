@@ -31,13 +31,15 @@ class BillingNetwork
     public function sample(): void
     {
         Cache::lock('traffic-batch',50)->get(function(){
+            if (disk_free_space(storage_path()) < 536870912) throw new \RuntimeException('Collector paused: low disk space');
             $devices=DB::table('devices')->whereNotNull('method')->get();
             $sessions=collect($this->read('/ppp/active/print','service,name,uptime,address'))->whereStrict('service','pppoe')->groupBy('name');
             $queues=collect($this->read('/queue/simple/print','.id,name,target,bytes,rate'));
             $byName=$queues->groupBy('name');
             $byIp=$queues->groupBy(fn($q)=>preg_replace('~/32$~','',$q['target']??''));
             $stamp=now()->utc()->toIso8601String();
-            $previous=DB::table('traffic_samples')->selectRaw('distinct on (device_id) *')->orderBy('device_id')->orderByDesc('sampled_at')->get()->keyBy('device_id');
+            $previous=collect(DB::select('SELECT last_sample.* FROM devices d CROSS JOIN LATERAL
+                (SELECT * FROM traffic_samples WHERE device_id=d.id ORDER BY sampled_at DESC LIMIT 1) last_sample'))->keyBy('device_id');
             $batch=[];
             foreach($devices as $d){
                 $ppp=$d->method==='PPPoE';
@@ -52,7 +54,7 @@ class BillingNetwork
                 foreach([1=>'up',2=>'down'] as $i=>$key){
                     $row[$key]=(int)$bytes[$i];
                     $row[$key.'_bps']=(int)$rate[$i];
-                    $row[$key.'_delta']=$old && $old->source===$q['.id'] && $row[$key]>=$old->$key ? $row[$key]-$old->$key : null;
+                    $row[$key.'_delta']=$old && time()-strtotime($old->sampled_at)<=30 && $old->source===$q['.id'] && $row[$key]>=$old->$key ? $row[$key]-$old->$key : null;
                 }
                 $batch[]=$row;
             }

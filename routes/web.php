@@ -88,8 +88,8 @@ Route::post('/admin/operations/{action}',function(Request $request,string $actio
         return response()->json(['rows'=>is_file($file)?json_decode(file_get_contents($file),true):[]])->header('Cache-Control','no-store');
     }
     if ($action==='traffic') {
-        $rows=DB::table('traffic_samples as t')->join('devices as d','d.id','=','t.device_id')
-            ->selectRaw('distinct on (device_id) t.*, d.identity,d.method')->orderBy('device_id')->orderByDesc('sampled_at')->get();
+        $rows=DB::select('SELECT t.*, d.identity,d.method FROM devices d CROSS JOIN LATERAL
+            (SELECT * FROM traffic_samples WHERE device_id=d.id ORDER BY sampled_at DESC LIMIT 1) t ORDER BY d.id');
         return ['state'=>cache('traffic-state'),'rows'=>$rows];
     }
     if ($action==='toggle') {
