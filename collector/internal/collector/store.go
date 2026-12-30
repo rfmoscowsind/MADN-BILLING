@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -196,7 +197,7 @@ func errorCode(err error) string {
 	if err == nil {
 		return ""
 	}
-	var pe *pgx.PgError
+	var pe *pgconn.PgError
 	if errors.As(err, &pe) {
 		return "database_error"
 	}

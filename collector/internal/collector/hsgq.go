@@ -34,7 +34,7 @@ func readHSGQ(ctx context.Context, cfg Config) ([]OLTSample, error) {
 	if cfg.HSGQVersion == "1" {
 		version = gosnmp.Version1
 	}
-	client := gosnmp.NewGoSNMP()
+	client := &gosnmp.GoSNMP{}
 	client.Target = strings.Trim(cfg.HSGQAddress, "[]")
 	client.Port = cfg.HSGQPort
 	client.Community = cfg.HSGQCommunity
