@@ -24,7 +24,6 @@ type Config struct {
 	GlobalUser      string
 	GlobalPass      string
 	GlobalPONs      string
-	GlobalTLSVerify bool
 
 	HSGQID          string
 	HSGQAddress     string
@@ -57,7 +56,6 @@ func LoadConfig() (Config, error) {
 		GlobalUser:      get("GLOBAL_OLT_USER"),
 		GlobalPass:      os.Getenv("GLOBAL_OLT_PASS"),
 		GlobalPONs:      get("GLOBAL_OLT_PONS"),
-		GlobalTLSVerify: envBool("GLOBAL_OLT_TLS_VERIFY", true),
 		HSGQID:          get("HSGQ_OLT_ID"),
 		HSGQAddress:     get("HSGQ_ADDR"),
 		HSGQVersion:     strings.ToLower(get("HSGQ_VERSION")),
@@ -129,10 +127,3 @@ func LoadConfig() (Config, error) {
 	return c, nil
 }
 
-func envBool(key string, fallback bool) bool {
-	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
-	if v == "" {
-		return fallback
-	}
-	return v == "1" || v == "true" || v == "yes"
-}
