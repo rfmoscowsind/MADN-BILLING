@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ref,computed,onMounted} from 'vue'
+import {ref,computed,onMounted,onUnmounted} from 'vue'
 const props=defineProps<{csrf:string}>()
 const customers=ref<any[]>([]), services=ref<any[]>([]), options=ref<any[]>([])
 const current=ref(0), target=ref(0), search=ref(''), serial=ref(''), mode=ref(''), busy=ref(false), error=ref(''), note=ref('')
@@ -7,8 +7,16 @@ const choice=ref<any>(null)
 const selected=computed(()=>customers.value.find(c=>c.id===current.value))
 const list=computed(()=>customers.value.filter(c=>(c.name+' '+c.phone+' '+(c.email||'')).toLowerCase().includes(search.value.trim().toLowerCase())))
 const owned=computed(()=>services.value.filter(s=>s.user_id===current.value))
+let timer: ReturnType<typeof setTimeout>
+onUnmounted(()=>clearTimeout(timer))
+function changed(event:Event) {
+ clearTimeout(timer)
+ serial.value=(event.target as HTMLInputElement).value.trim().toUpperCase()
+ options.value=[];choice.value=null;error.value=''
+ if(/^[A-Z0-9_.:-]{8,64}$/.test(serial.value))timer=setTimeout(()=>run('lookup'),650)
+}
 function open(view='',id=0) {
- mode.value=view; target.value=id; serial.value=''; options.value=[]; choice.value=null; error.value=''; note.value=''
+ clearTimeout(timer);mode.value=view; target.value=id; serial.value=''; options.value=[]; choice.value=null; error.value=''; note.value=''
 }
 async function api(action:string,body:any={}) {
  const res=await fetch('/admin/customers/'+action,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-TOKEN':props.csrf},body:JSON.stringify(body)})
@@ -17,12 +25,16 @@ async function api(action:string,body:any={}) {
  return data
 }
 async function run(action:string,event?:Event) {
+ clearTimeout(timer)
  if(busy.value)return
  busy.value=true; error.value=''; note.value=''
  try {
   if(action==='lookup'){
+   const query=serial.value
    options.value=[];choice.value=null
-   options.value=(await api(action,{serial:serial.value.trim()})).options
+   const result=await api(action,{serial:query})
+   if(query!==serial.value)return
+   options.value=result.options
    const valid=options.value.filter(o=>o.ok)
    if(valid.length===1)choice.value=valid[0]
    if(!valid.length)error.value='Belum ada WAN yang cocok. Periksa serial, status koneksi dan waktu inform.'
@@ -66,7 +78,7 @@ onMounted(()=>run('list'))
 <button class="primary" :disabled="busy">Simpan langganan</button></form>
 <form v-else-if="mode==='bind'" @submit.prevent="run('lookup')">
 <h3>{{owned.find(s=>s.id===target)?.location}} · Binding ONT</h3>
-<label>Serial ONT<input required :disabled="busy" v-model="serial" @input="options=[];choice=null;error=''" autocapitalize="characters"></label>
+<label>Serial ONT<input required :disabled="busy" :value="serial" @input="changed" autocapitalize="characters"></label>
 <button :disabled="busy" type="submit">Cari WAN</button>
 <label v-for="o in options" :key="o.path" class="candidate">
 <input type="radio" v-model="choice" :value="o" :disabled="!o.ok || busy">

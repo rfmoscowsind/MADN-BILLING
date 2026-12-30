@@ -33,8 +33,7 @@ Route::post('/admin/customers/{action}', function (Request $request, string $act
         }
         if ($action==='lookup') return response()->json(['options'=>$options])->header('Cache-Control','no-store');
         $request->validate(['subscription'=>'required|integer','choice'=>'required|array']);
-        $match = collect($options)->first(fn ($o)=>$o['ok'] && collect($o)->only(['serial','method','ip','identity','path'])->all() ===
-            collect($request->input('choice'))->only(['serial','method','ip','identity','path'])->all());
+        $match = collect($options)->first(fn ($o)=>$o['ok'] && collect(['serial','method','ip','identity','path'])->every(fn ($key) => $o[$key] === $request->input("choice.$key")));
         if (!$match) return response()->json(['message'=>'WAN berubah atau belum terverifikasi. Cari ulang.'],409);
         return DB::transaction(function () use ($request,$match) {
             $id = $request->integer('subscription');
