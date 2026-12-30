@@ -13,7 +13,7 @@ class Network
             $q = DB::table('network_sources')->where('kind', $kind);
             $s = $q->first();
             if (!$s || (!$force && $s->attempted_at && strtotime($s->attempted_at)+$s->seconds > time())) return;
-            $q->update(['attempted_at'=>now()]);
+            $q->update(['attempted_at'=>now()->utc()->toIso8601String()]);
             try {
                 if (!in_array("$s->host:$s->port", config("network.$kind"), true)) throw new \Exception();
                 $password = $s->password ? Crypt::decryptString($s->password) : '';
@@ -45,12 +45,26 @@ class Network
                         }
                     }
                 }
-                $q->update(['snapshot'=>Crypt::encrypt($rows),'synced_at'=>now(),'failed'=>false]);
+                $q->update(['snapshot'=>Crypt::encrypt($rows),'synced_at'=>now()->utc()->toIso8601String(),'failed'=>false]);
             } catch (\Throwable $e) {
                 logger()->warning('Inventory unavailable', ['kind'=>$kind,'type'=>$e::class]);
                 $q->update(['failed'=>true]);
             }
         });
+    }
+
+    public static function matchSerials($rows): void
+    {
+        $source = DB::table('network_sources')->where('kind','acs')->first();
+        if (!$source?->snapshot) return;
+        $devices = collect(Crypt::decrypt($source->snapshot))->groupBy(fn ($device) => $device[1]);
+        foreach ($rows as $row) {
+            $matches = $row->serial ? $devices->get($row->serial) : null;
+            if ($matches?->count() !== 1) continue;
+            [$row->model, , $row->observed_at] = $matches->first();
+            $row->online = null;
+            $row->inform = true;
+        }
     }
 
     public static function data(): array

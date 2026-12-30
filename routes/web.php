@@ -42,6 +42,10 @@ Route::middleware('auth')->group(function () {
                 'd.model', 'd.serial', 'd.observed_at',
                 DB::raw("case when d.observed_at >= now() - interval '5 minutes' then d.online end as online")]);
 
+        if (!$admin) {
+            \App\Network::matchSerials($rows);
+        }
+
         return response()->view('welcome', ['portal' => [
             'name' => $user->name, 'admin' => $admin, 'rows' => $rows,
             'customers' => $admin ? DB::table('users')->where('is_admin', false)->count() : null,

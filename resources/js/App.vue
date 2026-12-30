@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-type Row = {id:number,location:string,owner:string,plan:string,due_date:string|null,model:string|null,serial:string|null,online:boolean|null,observed_at:string|null}
+type Row = {inform?:boolean,id:number,location:string,owner:string,plan:string,due_date:string|null,model:string|null,serial:string|null,online:boolean|null,observed_at:string|null}
 const {portal:p, csrf, error, phone} = JSON.parse(document.getElementById('app')!.dataset.state!)
 const rows:Row[] = p?.rows ?? []
 const services = [...new Map(rows.map(r=>[r.id,r])).values()]
@@ -68,7 +68,7 @@ const date = (value:string) => new Date(value).toLocaleDateString('id-ID',{day:'
 <div class="row between line" v-for="r in visible" :key="r.id+'-'+r.model+'-'+r.serial">
 <div><b>{{p.admin?r.owner+' · ':''}}{{r.location}}</b><small>{{r.plan}}</small></div>
 <div><b>{{r.model || 'Perangkat belum tersedia'}}</b><small>{{r.serial || 'Tanpa serial'}}</small></div>
-<span class="pill" :class="{warn:r.online!==true}">{{r.online===null?'Belum terpantau':r.online?'Online':'Offline'}}</span>
+<span class="pill" :class="{warn:r.online!==true}">{{r.inform?'Kontak ACS · '+stamp(r.observed_at || ''):r.online===null?'Belum terpantau':r.online?'Online':'Offline'}}</span>
 </div></section>
 </main>
 </template>
