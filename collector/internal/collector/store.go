@@ -19,22 +19,22 @@ type Store struct {
 }
 
 type TrafficSample struct {
-	At              time.Time
-	SourceKey       string
-	Identity        string
-	Method          string
-	SourceID        string
-	Target          *string
-	TxBytes         int64
-	RxBytes         int64
-	TxBPS           *int64
-	RxBPS           *int64
-	TxDelta         *int64
-	RxDelta         *int64
-	UptimeSeconds   *int64
-	Online          *bool
+	At               time.Time
+	SourceKey        string
+	Identity         string
+	Method           string
+	SourceID         string
+	Target           *string
+	TxBytes          int64
+	RxBytes          int64
+	TxBPS            *int64
+	RxBPS            *int64
+	TxDelta          *int64
+	RxDelta          *int64
+	UptimeSeconds    *int64
+	Online           *bool
 	DisconnectReason *string
-	Quality         string
+	Quality          string
 }
 
 type OLTSample struct {
@@ -54,11 +54,11 @@ type OLTSample struct {
 }
 
 type ACSSample struct {
-	At          time.Time
-	Serial      string
+	At           time.Time
+	Serial       string
 	ProductClass *string
 	Manufacturer *string
-	LastInform  *time.Time
+	LastInform   *time.Time
 }
 
 func OpenStore(ctx context.Context, dsn string) (*Store, error) {

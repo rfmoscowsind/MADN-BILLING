@@ -26,18 +26,18 @@ type Config struct {
 	GlobalPONs      string
 	GlobalTLSVerify bool
 
-	HSGQID        string
-	HSGQAddress   string
-	HSGQPort      uint16
-	HSGQVersion   string
-	HSGQCommunity string
-	HSGQOIDStatus string
-	HSGQOIDSerial string
-	HSGQOIDReason string
-	HSGQOIDRX     string
-	HSGQOIDTX     string
-	HSGQOIDRXOLT  string
-	HSGQPON       int
+	HSGQID          string
+	HSGQAddress     string
+	HSGQPort        uint16
+	HSGQVersion     string
+	HSGQCommunity   string
+	HSGQOIDStatus   string
+	HSGQOIDSerial   string
+	HSGQOIDReason   string
+	HSGQOIDRX       string
+	HSGQOIDTX       string
+	HSGQOIDRXOLT    string
+	HSGQPON         int
 	HSGQOpticsScale float64
 
 	HTTPTimeout time.Duration
