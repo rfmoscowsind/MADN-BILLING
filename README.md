@@ -2,7 +2,7 @@
 
 Greenfield OSS/BSS platform for ISP customer management, billing, payments, network provisioning, monitoring and field operations.
 
-**Status:** M0.1 foundation is implemented on branch codex/m0-1-foundation and is being verified in isolated LXC QA. It is not deployed or production-ready. BILLINGNEW is a migration/reference source, not the codebase to rewrite.
+**Status:** M0.1 foundation is implemented and verified in isolated LXC QA on branch codex/m0-1-foundation. It is not deployed or production-ready. BILLINGNEW is a migration/reference source, not the codebase to rewrite.
 
 ## Start here
 
