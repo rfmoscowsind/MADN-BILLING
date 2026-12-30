@@ -1,0 +1,24 @@
+[Unit]
+Description=MADN Billing read-only network collector
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=madn-collector
+Group=madn-collector
+EnvironmentFile=/etc/madn-collector/collector.env
+WorkingDirectory=/opt/madn-collector
+ExecStart=/usr/local/bin/madn-collector
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/madn-collector
+MemoryMax=1536M
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target
