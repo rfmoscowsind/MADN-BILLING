@@ -78,3 +78,5 @@ Route::post('/settings/{kind}', function (Request $request, string $kind) {
     \App\Network::collect($kind, true);
     return redirect('/dashboard')->with('notice','Status sinkronisasi tersedia di inventaris.');
 })->whereIn('kind',['acs','router'])->middleware(['auth','throttle:12,1']);
+
+require __DIR__.'/customers.php';

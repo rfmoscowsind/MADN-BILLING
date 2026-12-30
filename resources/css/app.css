@@ -9,3 +9,7 @@ header form{width:auto}header form button{padding:7px 12px}
 
 .connections{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr))}
 .connections form{width:100%}.sync{width:auto}table{width:100%}th,td{text-align:left;padding:12px 8px}
+
+header nav{flex-wrap:wrap;gap:4px}
+header nav button{padding:10px}
+@media(max-width:760px){header>.row{width:100%;justify-content:space-between}header nav button{font-size:12px;padding:8px 5px}header nav{gap:0}}

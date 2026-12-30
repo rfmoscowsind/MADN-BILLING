@@ -1,0 +1,94 @@
+<script setup lang="ts">
+import {ref,computed,onMounted} from 'vue'
+const props=defineProps<{csrf:string}>()
+const customers=ref<any[]>([]), services=ref<any[]>([]), options=ref<any[]>([])
+const current=ref(0), target=ref(0), search=ref(''), serial=ref(''), mode=ref(''), busy=ref(false), error=ref(''), note=ref('')
+const choice=ref<any>(null)
+const selected=computed(()=>customers.value.find(c=>c.id===current.value))
+const list=computed(()=>customers.value.filter(c=>(c.name+' '+c.phone+' '+(c.email||'')).toLowerCase().includes(search.value.trim().toLowerCase())))
+const owned=computed(()=>services.value.filter(s=>s.user_id===current.value))
+function open(view='',id=0) {
+ mode.value=view; target.value=id; serial.value=''; options.value=[]; choice.value=null; error.value=''; note.value=''
+}
+async function api(action:string,body:any={}) {
+ const res=await fetch('/admin/customers/'+action,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-TOKEN':props.csrf},body:JSON.stringify(body)})
+ const data=await res.json()
+ if(!res.ok) throw Error(data.message || 'Permintaan gagal')
+ return data
+}
+async function run(action:string,event?:Event) {
+ if(busy.value)return
+ busy.value=true; error.value=''; note.value=''
+ try {
+  if(action==='lookup'){
+   options.value=[];choice.value=null
+   options.value=(await api(action,{serial:serial.value.trim()})).options
+   const valid=options.value.filter(o=>o.ok)
+   if(valid.length===1)choice.value=valid[0]
+   if(!valid.length)error.value='Belum ada WAN yang cocok. Periksa serial, status koneksi dan waktu inform.'
+   return
+  }
+  if(action==='bind'){
+   await api(action,{subscription:target.value,choice:choice.value,serial:serial.value.trim()})
+   open();note.value='Perangkat berhasil diikat.'
+  } else if(event){
+   const result=await api(action,{...Object.fromEntries(new FormData(event.target as HTMLFormElement)),user_id:current.value})
+   if(result.customer){current.value=result.customer;search.value=''}
+   open(result.subscription?'bind':'subscribe',result.subscription)
+   note.value=result.subscription?'Langganan tersimpan.':'Profil tersimpan.'
+  }
+  const data=await api('list')
+  customers.value=data.customers;services.value=data.services
+  if(!current.value)current.value=customers.value[0]?.id || 0
+ }catch(e){error.value=e instanceof Error?e.message:'Koneksi gagal'}
+ finally{busy.value=false}
+}
+onMounted(()=>run('list'))
+</script>
+<template>
+<div class="directory">
+<section>
+<button class="primary" :disabled="busy" @click="open('create')">+ Pelanggan</button>
+<input type="search" placeholder="Cari nama atau nomor HP" aria-label="Cari pelanggan" v-model="search">
+<button class="person" v-for="c in list" :key="c.id" :disabled="busy" :aria-pressed="current===c.id" @click="current=c.id;open()"><b>{{c.name}}</b><small>{{c.phone}}</small></button>
+<small v-if="!list.length && !busy">Tidak ada pelanggan.</small>
+</section>
+<section>
+<div class="row between"><h2>{{mode==='create'?'Pelanggan baru':selected?.name || 'Pilih pelanggan'}}</h2>
+<button v-if="mode" :disabled="busy" @click="open()">Batal</button>
+<button v-else-if="selected" class="primary" @click="open('subscribe')">+ Langganan</button></div>
+<small v-if="selected && mode!=='create'">{{selected.phone}} {{selected.email}}</small>
+<form v-if="mode==='create'" @submit.prevent="run('create',$event)">
+<label>Nama<input required name="name"></label><label>Nomor HP<input type="tel" required name="phone"></label><label>Email (opsional)<input type="email" name="email"></label>
+<button :disabled="busy" class="primary">Simpan profil</button></form>
+<form v-else-if="mode==='subscribe'" @submit.prevent="run('subscribe',$event)">
+<label>Lokasi<input required name="location" placeholder="Rumah atau toko"></label><label>Paket<input required name="plan" placeholder="Nama paket"></label><label>Jatuh tempo<input type="date" name="due_date"></label>
+<button class="primary" :disabled="busy">Simpan langganan</button></form>
+<form v-else-if="mode==='bind'" @submit.prevent="run('lookup')">
+<h3>{{owned.find(s=>s.id===target)?.location}} · Binding ONT</h3>
+<label>Serial ONT<input required :disabled="busy" v-model="serial" @input="options=[];choice=null;error=''" autocapitalize="characters"></label>
+<button :disabled="busy" type="submit">Cari WAN</button>
+<label v-for="o in options" :key="o.path" class="candidate">
+<input type="radio" v-model="choice" :value="o" :disabled="!o.ok || busy">
+<span>{{o.method}} · {{o.ip}}<small>{{o.model}} · {{o.name}}</small><small>{{o.identity}} · {{o.ok?o.evidence:'Belum terverifikasi'}}</small></span></label>
+<button v-if="choice" type="button" class="primary" :disabled="busy" @click="run('bind')">Ikat ke {{selected.name}} · {{owned.find(s=>s.id===target)?.location}}</button>
+</form>
+<template v-else>
+<div v-for="s in owned" :key="s.id" class="line row between"><div><b>{{s.location}} · {{s.plan}}</b><small>Jatuh tempo {{s.due_date || 'belum diatur'}}</small>
+<p v-if="s.device">{{s.model}} · {{s.serial}}</p><small v-if="s.method">{{s.method}} · {{s.identity}} · {{s.wan_ip}}</small></div>
+<button v-if="!s.device" @click="open('bind',s.id)">Ikat ONT</button><span class="pill" v-else>Terikat</span></div>
+<p v-if="selected && !owned.length" class="muted">Belum ada langganan.</p></template>
+<p role="status" :class="error?'red':'green'">{{busy?'Memproses…':error || note}}</p>
+</section></div>
+</template>
+<style scoped>
+.directory{display:grid;grid-template-columns:290px 1fr;gap:16px;margin-top:18px;align-items:start}
+section:first-child{max-height:74vh;overflow:auto;padding:14px}
+.person,input[type=search]{display:block;width:100%;text-align:left}
+input[type=search],h3,p{margin:14px 0}
+.person{border:none}.person[aria-pressed=true]{background:#def5ee;color:#006452}
+form{width:min(100%,480px)}.candidate{display:flex;align-items:center;gap:12px;padding:12px;background:#f2f6f7;border-radius:10px;overflow-wrap:anywhere}
+.candidate input{width:18px;height:18px}
+button:disabled{opacity:.6;cursor:default}
+@media(max-width:760px){.directory{grid-template-columns:1fr}section:first-child{max-height:245px}}
+</style>

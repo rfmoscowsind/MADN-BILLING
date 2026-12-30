@@ -7,7 +7,8 @@ const services = [...new Map(rows.map(r=>[r.id,r])).values()]
 const devices = rows.filter(r=>r.model)
 const search = ref('')
 const visible = computed(()=>rows.filter(r=>[r.location,r.owner,r.model,r.serial,r.plan].join(' ').toLowerCase().includes(search.value.trim().toLowerCase())))
-const settings = ref(false)
+import Customers from './Customers.vue'
+const page = ref('Ringkasan')
 const source = ref('acs')
 const sources = [{key:'acs',name:'GenieACS',port:7557},{key:'router',name:'MikroTik',port:8728}]
 const inventory = computed(()=> (p?.network?.[source.value]?.rows ?? []).filter((row:string[])=>row.join(' ').toLowerCase().includes(search.value.trim().toLowerCase())))
@@ -31,12 +32,13 @@ const date = (value:string) => new Date(value).toLocaleDateString('id-ID',{day:'
  </form></div>
 </div>
 <template v-else>
-<header><div class="brand"><svg viewBox="0 0 40 40"><rect width="40" height="40" rx="11" fill="#08a88a"/><path d="M8 28V12l12 14 12-14v16M15 12l5 6 5-6" fill="none" stroke="white" stroke-width="3.2" stroke-linejoin="round"/></svg>MADN Network</div><div class="row"><button v-if="p.admin" @click="settings=!settings">{{settings?"Ringkasan":"Pengaturan"}}</button><span class="muted">{{p.name}}</span>
+<header><div class="brand"><svg viewBox="0 0 40 40"><rect width="40" height="40" rx="11" fill="#08a88a"/><path d="M8 28V12l12 14 12-14v16M15 12l5 6 5-6" fill="none" stroke="white" stroke-width="3.2" stroke-linejoin="round"/></svg>MADN Network</div><div class="row"><nav v-if="p.admin"><button v-for="tab in ['Ringkasan','Pelanggan','Pengaturan']" :key="tab" :class="{active:page===tab}" @click="page=tab">{{tab}}</button></nav><span class="muted">{{p.name}}</span>
 <form method="post" action="/logout"><input type="hidden" name="_token" :value="csrf"><button>Keluar</button></form></div></header>
 <main>
-<div class="row between"><h1>{{p.admin?'Ringkasan admin':'Halo, '+p.name}}</h1><span v-if="p.demo" class="pill warn">{{p.admin?"QA · Akun contoh":"QA · Data contoh"}}</span></div>
+<div class="row between"><h1>{{p.admin?page:'Halo, '+p.name}}</h1><span v-if="p.demo" class="pill warn">{{p.admin?"QA · Inventaris live":"QA · Data contoh"}}</span></div>
 <p v-if="error || p.notice" role="status" :class="error?'red':'green'">{{error || p.notice}}</p>
-<div v-if="p.admin && settings" class="connections wide">
+<Customers v-if="p.admin && page==='Pelanggan'" :csrf="csrf"/>
+<div v-else-if="p.admin && page==='Pengaturan'" class="connections wide">
 <section v-for="s in sources" :key="s.key"><h2>{{s.name}}</h2>
 <form method="post" :action="'/settings/'+s.key">
 <input type="hidden" name="_token" :value="csrf">
