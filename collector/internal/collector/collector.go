@@ -47,31 +47,43 @@ func (c *Collector) CollectOnce(ctx context.Context) error {
 
 func (c *Collector) Run(ctx context.Context) error {
 	next := map[string]time.Time{}
-	settingsRefresh := time.Time{}
 	intervals := map[string]time.Duration{}
 	running := map[string]bool{}
 	done := make(chan string, 4)
-	ticker := time.NewTicker(time.Second)
+	settingsUpdates := make(chan map[string]time.Duration, 1)
+	go func() {
+		for {
+			loadCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			updated, err := c.store.Settings(loadCtx)
+			cancel()
+			if err != nil {
+				c.logger.Error("collector settings unavailable", "error", err.Error())
+			} else {
+				select {
+				case settingsUpdates <- updated:
+				default:
+				}
+			}
+			timer := time.NewTimer(10 * time.Second)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+	}()
+	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case updated := <-settingsUpdates:
+			intervals = updated
 		case source := <-done:
 			running[source] = false
 		case now := <-ticker.C:
-			if now.Sub(settingsRefresh) >= 10*time.Second {
-				loadCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				updated, err := c.store.Settings(loadCtx)
-				cancel()
-				if err != nil {
-					c.logger.Error("collector settings unavailable", "error", err.Error())
-				} else {
-					intervals = updated
-				}
-				now = time.Now()
-				settingsRefresh = now
-			}
 			for _, source := range []string{"routeros", "acs", "olt_global", "olt_hsgq"} {
 				if !c.configured(source) || running[source] || now.Before(next[source]) {
 					continue
