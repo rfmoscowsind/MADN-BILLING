@@ -7,3 +7,7 @@ Artisan::command('inventory:sync', function () {
         \App\Network::collect($kind);
     }
 });
+
+Artisan::command('traffic:sample',function(){
+    (new \App\BillingNetwork)->sample();
+});

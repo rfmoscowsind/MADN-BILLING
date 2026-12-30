@@ -1,0 +1,67 @@
+<script setup lang="ts">
+import {ref,computed,onMounted,onUnmounted} from 'vue'
+const props=defineProps<{csrf:string,page:string}>()
+const plans=props.page==='Paket', olt=props.page==='OLT'
+const rows=ref<any[]>([]),profiles=ref<string[]>([]),state=ref<any>(),draft=ref<any>(null)
+const query=ref(''),filter=ref(''),busy=ref(false),error=ref(''),notice=ref('')
+const visible=computed(()=>rows.value.filter(r=>(!filter.value||r.olt===filter.value)&&Object.values(r).join(' ').toLowerCase().includes(query.value.toLowerCase().trim())))
+const date=(s:string)=>s?new Date(s).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'}):'—'
+const number=(v:number)=>v==null?'—':Number(v).toLocaleString('id-ID')
+async function call(action:string,data={}){
+ const res=await fetch('/admin/operations/'+action,{method:'POST',headers:{Accept:'application/json','Content-Type':'application/json','X-CSRF-TOKEN':props.csrf},body:JSON.stringify(data)})
+ const result=await res.json()
+ if(!res.ok)throw Error(result.message || 'Permintaan gagal')
+ return result
+}
+async function refresh(action='',data={}){
+ if(busy.value)return
+ busy.value=true;error.value='';notice.value=''
+ try{
+  if(action){await call(action,data);draft.value=null;notice.value='Perubahan tersimpan.';query.value=''}
+  const result=await call(plans?'plans':olt?'olt':'traffic')
+  profiles.value=result.profiles||[];rows.value=result.rows;state.value=result.state
+ }catch(e){error.value=e instanceof Error?e.message:'Koneksi gagal'}
+ finally{busy.value=false}
+}
+let timer:number
+onMounted(()=>{refresh();if(!plans&&!olt)timer=window.setInterval(()=>{if(!document.hidden)refresh()},10000)})
+onUnmounted(()=>clearInterval(timer))
+</script>
+<template>
+<section class="wide ops">
+<div class="row between">
+<div><h2>{{plans?'Katalog paket':olt?'Status ONU':'Trafik langganan'}} · {{visible.length}}</h2>
+<small v-if="plans">{{profiles.length}} profil PPPoE dari MikroTik</small>
+<small v-else-if="olt">Snapshot billing lama · Waktu WIB</small>
+<small v-else-if="state" :class="{red:Date.now()-Date.parse(state.time)>30000}">{{date(state.time)}} WIB · {{state.queues}} queue · {{state.matched}} dari {{state.bound}} terikat terbaca</small></div>
+<div class="row"><select v-if="olt" v-model="filter" aria-label="Filter OLT"><option value="">Semua OLT</option><option v-for="o in [...new Set(rows.map(r=>r.olt))]" :key="o">{{o}}</option></select>
+<input type="search" v-model="query" :placeholder="plans?'Cari paket atau profil':olt?'Cari serial atau ONU':'Cari IP atau username'" aria-label="Cari">
+<button :disabled="busy" @click="refresh()">Muat ulang</button>
+<button v-if="plans" class="primary" :disabled="busy || !profiles.length" @click="draft={name:'',speed:'',price:'',profile:''}">+ Paket</button></div></div>
+<p role="status" :class="error?'red':'green'">{{error||notice||(busy?'Memuat…':'')}}</p>
+<p v-if="plans && !busy && !profiles.length" class="red">Profil belum terbaca. Periksa koneksi MikroTik di Pengaturan.</p>
+<form v-if="draft" @submit.prevent="refresh('save',draft)">
+<label>Nama paket<input v-model.trim="draft.name" maxlength="100" required></label>
+<label>Kecepatan (Mbps)<input type="number" min="1" v-model.number="draft.speed" required></label>
+<label>Harga (Rp)<input type="number" min="0" v-model.number="draft.price" required></label>
+<label>Profil PPPoE<select v-model="draft.profile" required><option value="">Pilih profil</option><option v-for="p in profiles" :key="p">{{p}}</option></select></label>
+<div class="row"><button type="button" @click="draft=null">Batal</button><button class="primary" :disabled="busy">Simpan</button></div>
+</form>
+<div class="scroll"><table>
+<thead><tr><th v-for="h in plans?['Nama paket','Mbps','Harga','Profil PPPoE','Status','Aksi']:olt?['OLT','PON / ONU','Serial','Status','RX ONU','Alasan terakhir','Dibaca']:['Identitas','Upload','Download','Δ naik / turun (B)','Uptime','Dibaca']" :key="h">{{h}}</th></tr></thead>
+<tbody><tr v-for="r in visible" :key="r.id||r.device_id||r.olt+'-'+r.pon+'-'+r.onu">
+<template v-if="plans"><td><b>{{r.name}}</b></td><td>{{r.speed}}</td><td>Rp{{number(r.price)}}</td><td>{{r.profile}}</td><td><span class="pill" :class="{warn:!r.active}">{{r.active?'Aktif':'Nonaktif'}}</span></td>
+<td><button class="link" @click="draft={...r}">Edit</button><button :disabled="busy" @click="refresh('toggle',{id:r.id,active:!r.active})">{{r.active?'Nonaktifkan':'Aktifkan'}}</button></td></template>
+<template v-else-if="olt"><td>{{r.olt}}</td><td>{{r.pon}} / {{r.onu}}</td><td>{{r.serial||'—'}}</td><td>{{r.status||'Belum diketahui'}}</td><td>{{r.rx==null?'—':r.rx+' dBm'}}</td><td>{{r.reason||'—'}}</td><td>{{date(r.time)}}</td></template>
+<template v-else><td>{{r.identity}}<small>{{r.method}}</small></td><td>{{number(r.up_bps)}} bps</td><td>{{number(r.down_bps)}} bps</td><td>{{number(r.up_delta)}} / {{number(r.down_delta)}}</td><td>{{r.uptime||'—'}}</td><td>{{date(r.sampled_at)}}</td></template>
+</tr></tbody></table></div>
+<p v-if="!visible.length && !busy" class="muted">{{query?'Tidak ada hasil.':plans?'Belum ada paket.':olt?'Belum ada snapshot ONU.':'Belum ada sampel untuk langganan terikat.'}}</p>
+</section></template>
+<style scoped>
+.ops form{width:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));align-items:end;gap:12px;background:#f3f7f8;padding:14px;border-radius:10px}
+.ops form label,.ops form button{margin:0}.ops form input,.ops select{display:block;width:100%;padding:10px;background:white}
+.ops form .primary{background:var(--t)}.ops>.row select{width:auto}.ops p:not(:empty){margin:14px 0}
+.ops td{white-space:nowrap;font-variant-numeric:tabular-nums}.ops th{position:sticky;top:0;background:#f3f7f8}.scroll{max-height:65vh;margin-top:16px}
+.ops tbody tr:hover{background:#f2faf8}
+@media(max-width:850px){.ops>.row,.ops .row{flex-wrap:wrap}.ops input{max-width:100%}.ops{padding:12px}}
+</style>

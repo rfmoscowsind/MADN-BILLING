@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {ref,computed,onMounted,onUnmounted} from 'vue'
 const props=defineProps<{csrf:string}>()
-const customers=ref<any[]>([]), services=ref<any[]>([]), options=ref<any[]>([])
+const plans=ref<any[]>([]), customers=ref<any[]>([]), services=ref<any[]>([]), options=ref<any[]>([])
 const current=ref(0), target=ref(0), search=ref(''), serial=ref(''), mode=ref(''), busy=ref(false), error=ref(''), note=ref('')
 const choice=ref<any>(null)
 const selected=computed(()=>customers.value.find(c=>c.id===current.value))
@@ -50,7 +50,7 @@ async function run(action:string,event?:Event) {
    note.value=result.subscription?'Langganan tersimpan.':'Profil tersimpan.'
   }
   const data=await api('list')
-  customers.value=data.customers;services.value=data.services
+  customers.value=data.customers;services.value=data.services;plans.value=data.plans
   if(!current.value)current.value=customers.value[0]?.id || 0
  }catch(e){error.value=e instanceof Error?e.message:'Koneksi gagal'}
  finally{busy.value=false}
@@ -74,7 +74,7 @@ onMounted(()=>run('list'))
 <label>Nama<input required name="name"></label><label>Nomor HP<input type="tel" required name="phone"></label><label>Email (opsional)<input type="email" name="email"></label>
 <button :disabled="busy" class="primary">Simpan profil</button></form>
 <form v-else-if="mode==='subscribe'" @submit.prevent="run('subscribe',$event)">
-<label>Lokasi<input required name="location" placeholder="Rumah atau toko"></label><label>Paket<input required name="plan" placeholder="Nama paket"></label><label>Jatuh tempo<input type="date" name="due_date"></label>
+<label>Lokasi<input required name="location" placeholder="Rumah atau toko"></label><label>Paket<select required name="plan_id" style="display:block;width:100%"><option value="">{{plans.length?'Pilih paket':'Buat paket aktif di menu Paket'}}</option><option v-for="p in plans" :key="p.id" :value="p.id">{{p.name}} · {{p.speed}} Mbps · Rp{{Number(p.price).toLocaleString('id-ID')}}</option></select></label><label>Jatuh tempo<input type="date" name="due_date"></label>
 <button class="primary" :disabled="busy">Simpan langganan</button></form>
 <form v-else-if="mode==='bind'" @submit.prevent="run('lookup')">
 <h3>{{owned.find(s=>s.id===target)?.location}} · Binding ONT</h3>
@@ -86,7 +86,7 @@ onMounted(()=>run('list'))
 <button v-if="choice" type="button" class="primary" :disabled="busy" @click="run('bind')">Ikat ke {{selected.name}} · {{owned.find(s=>s.id===target)?.location}}</button>
 </form>
 <template v-else>
-<div v-for="s in owned" :key="s.id" class="line row between"><div><b>{{s.location}} · {{s.plan}}</b><small>Jatuh tempo {{s.due_date || 'belum diatur'}}</small>
+<div v-for="s in owned" :key="s.id" class="line row between"><div><b>{{s.location}} · {{s.plan}}</b><small v-if="s.plan_id">{{s.speed}} Mbps · Rp{{Number(s.price).toLocaleString('id-ID')}} · {{s.profile}}</small><small>Jatuh tempo {{s.due_date || 'belum diatur'}}</small>
 <p v-if="s.device">{{s.model}} · {{s.serial}}</p><small v-if="s.method">{{s.method}} · {{s.identity}} · {{s.wan_ip}}</small></div>
 <button v-if="!s.device" @click="open('bind',s.id)">Ikat ONT</button><span class="pill" v-else>Terikat</span></div>
 <p v-if="selected && !owned.length" class="muted">Belum ada langganan.</p></template>

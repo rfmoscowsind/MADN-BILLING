@@ -38,7 +38,7 @@ Route::middleware('auth')->group(function () {
             ->leftJoin('devices as d', 'd.subscription_id', '=', 's.id')
             ->when(!$admin, fn ($query) => $query->where('s.user_id', $user->id))
             ->orderBy('s.id')->orderBy('d.id')
-            ->get(['s.id', 's.location', 's.plan', 's.due_date', 'u.name as owner',
+            ->get(['s.id', 's.location', 's.plan', 's.speed', 's.price', 's.due_date', 'u.name as owner',
                 'd.model', 'd.serial', 'd.observed_at',
                 DB::raw("case when d.observed_at >= now() - interval '5 minutes' then d.online end as online")]);
 
@@ -80,3 +80,37 @@ Route::post('/settings/{kind}', function (Request $request, string $kind) {
 })->whereIn('kind',['acs','router'])->middleware(['auth','throttle:12,1']);
 
 require __DIR__.'/customers.php';
+
+Route::post('/admin/operations/{action}',function(Request $request,string $action,\App\BillingNetwork $router){
+    abort_unless($request->user()->is_admin,403);
+    if ($action==='olt') {
+        $file=storage_path('app/private/olt.json');
+        return response()->json(['rows'=>is_file($file)?json_decode(file_get_contents($file),true):[]])->header('Cache-Control','no-store');
+    }
+    if ($action==='traffic') {
+        $rows=DB::table('traffic_samples as t')->join('devices as d','d.id','=','t.device_id')
+            ->selectRaw('distinct on (device_id) t.*, d.identity,d.method')->orderBy('device_id')->orderByDesc('sampled_at')->get();
+        return ['state'=>cache('traffic-state'),'rows'=>$rows];
+    }
+    if ($action==='toggle') {
+        $request->validate(['id'=>'required|integer','active'=>'required|boolean']);
+        DB::table('plans')->where('id',$request->id)->update(['active'=>$request->boolean('active')]);
+        return ['ok'=>true];
+    }
+    try { $profiles=$router->profiles(); }
+    catch(Throwable $e) { $profiles=[]; }
+    if ($action==='plans') return ['profiles'=>$profiles,'rows'=>DB::table('plans')->orderBy('speed')->orderBy('name')->get()];
+    $data=$request->validate(['name'=>'required|string|max:100','speed'=>'required|integer|min:1|max:100000',
+        'price'=>'required|integer|min:0|max:999999999999','profile'=>'required|string|max:255']);
+    if (!in_array($data['profile'],$profiles,true)) return response()->json(['message'=>'Profil tidak tersedia di MikroTik.'],422);
+    try {
+        $data['updated_at']=now()->toIso8601String();
+        if($request->filled('id')){
+            $request->validate(['id'=>'integer|min:1']);
+            abort_unless(DB::table('plans')->where('id',$request->id)->update($data),404);
+        } else DB::table('plans')->insert($data+['created_at'=>$data['updated_at']]);
+    } catch(\Illuminate\Database\UniqueConstraintViolationException $e){
+        return response()->json(['message'=>'Nama paket sudah digunakan.'],409);
+    }
+    return ['ok'=>true];
+})->whereIn('action',['plans','save','toggle','traffic','olt'])->middleware(['auth','throttle:90,1']);
