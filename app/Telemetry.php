@@ -11,13 +11,16 @@ final class Telemetry
     {
         $db = new PDO(trim(file_get_contents('/etc/madn-telemetry/dsn')));
         $db->exec("SET statement_timeout='3s'");
+        $sources = $db->query("SELECT name, row_count, last_success_at, last_error_code
+            FROM collector_status")->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
         if ($action === 'olt') {
             $sql = "SELECT upper(olt_id) AS olt, pon_id AS pon, onu_id AS onu, serial,
                 initcap(status) AS status, rx_onu_dbm AS rx, reason, sampled_at AS time
-                FROM olt_samples o WHERE sampled_at > now()-interval '2 hours'
-                AND sampled_at=(SELECT max(sampled_at) FROM olt_samples WHERE olt_id=o.olt_id
-                  AND sampled_at>now()-interval '2 hours') ORDER BY olt,pon,onu";
-            return ['rows'=>$db->query($sql)->fetchAll(PDO::FETCH_ASSOC)];
+                FROM olt_samples o JOIN (
+                    SELECT olt_id, max(sampled_at) AS sampled_at FROM olt_samples
+                    WHERE sampled_at > now()-interval '2 hours' GROUP BY olt_id
+                ) latest USING (olt_id,sampled_at) ORDER BY olt,pon,onu";
+            return ['sources'=>$sources,'rows'=>$db->query($sql)->fetchAll(PDO::FETCH_ASSOC)];
         }
         $devices = DB::table('devices')->whereNotNull('identity')->whereNotNull('method')->get(['identity','method']);
         $sql = "SELECT source_key, identity, method, sampled_at, tx_bps AS up_bps, rx_bps AS down_bps,
@@ -39,7 +42,7 @@ final class Telemetry
             if ($sample['linked']) $sample['method'] = $bound[$key]->method;
             $rows[] = $sample;
         }
-        return ['rows'=>$rows,'state'=>['time'=>$samples->first()['sampled_at'] ?? null,
+        return ['sources'=>$sources,'rows'=>$rows,'state'=>['time'=>$samples->first()['sampled_at'] ?? null,
             'matched'=>count($bound),'queues'=>$samples->count(),'bound'=>$devices->count()]];
     }
 }

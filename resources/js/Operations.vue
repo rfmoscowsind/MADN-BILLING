@@ -4,6 +4,14 @@ const props=defineProps<{csrf:string,page:string}>()
 const plans=props.page==='Paket', olt=props.page==='OLT'
 const rows=ref<any[]>([]),profiles=ref<string[]>([]),state=ref<any>(),draft=ref<any>(null)
 const query=ref(''),filter=ref(''),busy=ref(false),error=ref(''),notice=ref('')
+const sources=ref<Record<string,any>>({})
+function health(name:string,limit:number){
+ const s=sources.value[name]
+ if(!s)return 'Belum ada data'
+ if(s.last_error_code)return 'Gagal mengambil data'
+ if(stale(s.last_success_at,limit))return 'Data lama'
+ return s.row_count+' · '+date(s.last_success_at)
+}
 const visible=computed(()=>rows.value.filter(r=>(!filter.value||(olt?r.olt===filter.value:r.linked===(filter.value==='linked')))&&Object.values(r).join(' ').toLowerCase().includes(query.value.toLowerCase().trim())))
 const stale=(s:string|number,limit:number)=>!s || Date.now()-new Date(s).getTime()>limit
 const date=(s:string)=>s?new Date(s).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'}):'—'
@@ -20,12 +28,12 @@ async function refresh(action='',data={}){
  try{
   if(action){await call(action,data);draft.value=null;notice.value='Perubahan tersimpan.';query.value=''}
   const result=await call(plans?'plans':olt?'olt':'traffic')
-  profiles.value=result.profiles||[];rows.value=result.rows;state.value=result.state
+  sources.value=result.sources||{};profiles.value=result.profiles||[];rows.value=result.rows;state.value=result.state
  }catch(e){error.value=e instanceof Error?e.message:'Koneksi gagal'}
  finally{busy.value=false}
 }
 let timer:number
-onMounted(()=>{refresh();if(!plans&&!olt)timer=window.setInterval(()=>{if(!document.hidden)refresh()},10000)})
+onMounted(()=>{refresh();if(!plans)timer=window.setInterval(()=>{if(!document.hidden)refresh()},olt?60000:10000)})
 onUnmounted(()=>clearInterval(timer))
 </script>
 <template>
@@ -33,8 +41,8 @@ onUnmounted(()=>clearInterval(timer))
 <div class="row between">
 <div><h2>{{plans?'Katalog paket':olt?'Status ONU':'Trafik MikroTik'}} · {{visible.length}}</h2>
 <small v-if="plans">{{profiles.length}} profil PPPoE dari MikroTik</small>
-<small v-else-if="olt">Global · Web cache / HSGQ · SNMP + cache optik · WIB</small>
-<small v-else-if="state" :class="{red:Date.now()-Date.parse(state.time)>30000}">{{date(state.time)}} WIB · {{state.queues}} queue · {{state.matched}} dari {{state.bound}} terikat terbaca</small></div>
+<small v-else-if="olt">Global HTTPS · {{health('olt_global',900000)}} / HSGQ SNMP · {{health('olt_hsgq',900000)}}</small>
+<small v-else-if="state" :class="{red:Date.now()-Date.parse(state.time)>30000}">{{date(state.time)}} WIB · {{state.queues}} queue · {{state.matched}} dari {{state.bound}} terikat terbaca · ACS {{health('acs',180000)}}</small></div>
 <div class="row"><select v-if="!olt && !plans" v-model="filter" aria-label="Filter binding"><option value="">Semua queue</option><option value="linked">Terikat</option><option value="free">Belum terikat</option></select><select v-if="olt" v-model="filter" aria-label="Filter OLT"><option value="">Semua OLT</option><option v-for="o in [...new Set(rows.map(r=>r.olt))]" :key="o">{{o}}</option></select>
 <input type="search" v-model="query" :placeholder="plans?'Cari paket atau profil':olt?'Cari serial atau ONU':'Cari IP atau username'" aria-label="Cari">
 <button :disabled="busy" @click="refresh()">Muat ulang</button>
@@ -54,7 +62,7 @@ onUnmounted(()=>clearInterval(timer))
 <template v-if="plans"><td><b>{{r.name}}</b></td><td>{{r.speed}}</td><td>Rp{{number(r.price)}}</td><td>{{r.profile}}</td><td><span class="pill" :class="{warn:!r.active}">{{r.active?'Aktif':'Nonaktif'}}</span></td>
 <td><button class="link" @click="draft={...r}">Edit</button><button :disabled="busy" @click="refresh('toggle',{id:r.id,active:!r.active})">{{r.active?'Nonaktifkan':'Aktifkan'}}</button></td></template>
 <template v-else-if="olt"><td>{{r.olt}}</td><td>{{r.pon}} / {{r.onu}}</td><td>{{r.serial||'—'}}</td><td><span class="pill" :class="{warn:!['working','Online'].includes(r.status)||stale(r.statusTime||r.time,900000)}">{{stale(r.statusTime||r.time,900000)?'Data lama':r.status||'Belum diketahui'}}</span></td><td>{{r.rx==null?'—':r.rx+' dBm'}}</td><td>{{r.reason||'—'}}</td><td>{{date(r.statusTime||(r.status?r.time:null))}}</td><td :class="{red:stale(r.time,900000)}">{{date(r.time)}}</td></template>
-<template v-else><td>{{r.identity}}<small>{{r.method}} {{r.linked===false?'· Belum terikat':''}} {{stale(r.sampled_at,30000)?'· Data lama':''}}</small></td><td>{{number(r.up_bps)}} bps</td><td>{{number(r.down_bps)}} bps</td><td>{{number(r.up_delta)}} / {{number(r.down_delta)}}</td><td>{{r.uptime||'—'}}</td><td>{{date(r.sampled_at)}}</td></template>
+<template v-else><td>{{r.identity}}<small>{{r.method}} {{r.linked===false?'· Belum terikat':''}} {{stale(r.sampled_at,30000)?'· Data lama':''}}</small></td><td>{{number(r.up_bps)}} bps</td><td>{{number(r.down_bps)}} bps</td><td>{{number(r.up_delta)}} / {{number(r.down_delta)}}<small v-if="r.quality==='gap'||r.quality==='counter_reset'">{{r.quality==='gap'?'Jeda polling':'Counter direset'}}</small></td><td>{{r.uptime||'—'}}</td><td>{{date(r.sampled_at)}}</td></template>
 </tr></tbody></table></div>
 <p v-if="!visible.length && !busy" class="muted">{{query?'Tidak ada hasil.':plans?'Belum ada paket.':olt?'Belum ada snapshot ONU.':'Tidak ada sampel untuk filter ini.'}}</p>
 </section></template>
