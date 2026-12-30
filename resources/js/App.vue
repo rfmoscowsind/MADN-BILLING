@@ -7,6 +7,7 @@ const services = [...new Map(rows.map(r=>[r.id,r])).values()]
 const devices = rows.filter(r=>r.model)
 const search = ref('')
 const visible = computed(()=>rows.filter(r=>[r.location,r.owner,r.model,r.serial,r.plan].join(' ').toLowerCase().includes(search.value.trim().toLowerCase())))
+import Overview from './Overview.vue'
 import Bills from './Bills.vue'
 import Operations from './Operations.vue'
 import Customers from './Customers.vue'
@@ -54,6 +55,7 @@ const date = (value:string) => new Date(value).toLocaleDateString('id-ID',{day:'
 <button class="primary">Simpan dan sinkronkan</button></form></section>
 </div>
 <template v-else-if="p.admin">
+<Overview :csrf="csrf"/>
 <div class="stats">
 <section v-for="[label,n] in [['Pelanggan',p.customers],['Langganan',services.length],['Perangkat ACS',p.network.acs?.rows.length ?? '—'],['Sesi PPPoE',p.network.router?.rows.filter((r:string[])=>r[0].startsWith('PPPoE')).length ?? '—']]" :key="label"><small>{{label}}</small><strong class="value">{{n}}</strong></section>
 </div>

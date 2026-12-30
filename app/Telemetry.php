@@ -13,6 +13,26 @@ final class Telemetry
         $db->exec("SET statement_timeout='3s'");
         $sources = $db->query("SELECT name, row_count, last_success_at, last_error_code
             FROM collector_status")->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
+        if ($action === 'noc') {
+            $events=$db->query("WITH observations AS (
+                SELECT olt_id,pon_id,onu_id,serial,reason,status,sampled_at,
+                lag(status) OVER w AS prev,lag(sampled_at) OVER w AS seen
+                FROM olt_samples WHERE sampled_at>now()-interval '24 hours'
+                WINDOW w AS (PARTITION BY olt_id,pon_id,onu_id,upper(serial) ORDER BY sampled_at))
+                SELECT upper(olt_id) AS olt,pon_id,onu_id,serial,reason,sampled_at
+                FROM observations WHERE status='offline' AND prev='online'
+                AND sampled_at-seen<=interval '15 minutes' ORDER BY sampled_at DESC LIMIT 5")
+                ->fetchAll(PDO::FETCH_ASSOC);
+            $counts=$db->query("SELECT status,count(*) AS n FROM olt_samples JOIN
+                (SELECT olt_id,max(sampled_at) sampled_at FROM olt_samples
+                 WHERE sampled_at>now()-interval '15 minutes' GROUP BY olt_id) last USING(olt_id,sampled_at)
+                GROUP BY status")->fetchAll(PDO::FETCH_KEY_PAIR);
+            $money=DB::selectOne("SELECT coalesce(sum(i.amount) FILTER (WHERE p.invoice_id IS NULL),0) outstanding,
+                coalesce(sum(i.amount) FILTER (WHERE (p.paid_at AT TIME ZONE 'Asia/Jakarta')::date=(now() AT TIME ZONE 'Asia/Jakarta')::date),0) received,
+                count(*) FILTER (WHERE p.invoice_id IS NULL AND i.due_date+2 <= (now() AT TIME ZONE 'Asia/Jakarta')::date) eligible
+                FROM invoices i LEFT JOIN manual_payments p ON p.invoice_id=i.id");
+            return compact('counts','events','money','sources');
+        }
         if ($action === 'olt') {
             $sql = "SELECT upper(olt_id) AS olt, pon_id AS pon, onu_id AS onu, serial,
                 initcap(status) AS status, rx_onu_dbm AS rx, reason, sampled_at AS time
