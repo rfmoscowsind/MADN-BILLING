@@ -68,8 +68,9 @@ func (c *Collector) Run(ctx context.Context) error {
 					c.logger.Error("collector settings unavailable", "error", err.Error())
 				} else {
 					intervals = updated
-					settingsRefresh = now
 				}
+				now = time.Now()
+				settingsRefresh = now
 			}
 			for _, source := range []string{"routeros", "acs", "olt_global", "olt_hsgq"} {
 				if !c.configured(source) || running[source] || now.Before(next[source]) {
