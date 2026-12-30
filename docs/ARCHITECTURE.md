@@ -34,7 +34,7 @@ No empty scaffolding directories or generic repository/service layers just for t
 | R2 private bucket | attachments/documents | scoped signed download, content validation |
 | Prometheus/Grafana | service health | metrics, no customer secrets in labels |
 
-Separate DB instances/LXCs; separate physical failure domains for real HA, not just containers. Dev may consolidate. Proxmox LXC planned, no Kubernetes/Kafka. Versions and sizing to be verified. Use IDR integer amounts, UTC instants plus Asia/Jakarta calendar policy, UUID/public opaque IDs or framework IDs consistently, explicit organization scope and database constraints. Transactions local to each store; no distributed transaction fantasy.
+Separate DB instances/LXCs; separate physical failure domains for real HA, not just containers. Dev may consolidate. Proxmox LXC planned, no Kubernetes/Kafka. M0.1 engineering baseline selected 2026-12-30: Laravel 13.17+ on PHP 8.4 (Debian 13), Vue 3.5, Vite 8.4, TypeScript 7.1, Node.js 24 LTS, and core PostgreSQL 17. The Step 00 CTs are Debian 12 and are not the runtime target until upgraded or rebuilt; M0.1 is not a deployment. Use IDR integer amounts, UTC instants plus Asia/Jakarta calendar policy, UUID/public opaque IDs or framework IDs consistently, explicit organization scope and database constraints. Transactions local to each store; no distributed transaction fantasy.
 
 ## Entity relationships
 users -> memberships -> customer_accounts -> service_locations -> subscriptions -> network_identities.

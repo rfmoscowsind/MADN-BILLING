@@ -30,7 +30,7 @@ GET list/detail conventions implied for resources below where authorized. POST m
 | Notifications | GET /me/notifications; POST /me/notifications/:id/read; GET/PATCH /notification-settings; GET/POST /notification-templates; POST /notification-templates/:id/preview, /test-send | template safe variables; authorized test recipient |
 | Portal | GET /me/services, /me/invoices, /me/usage; POST /me/services/:id/booster-orders; PATCH /me/services/:id/dns-profile; POST /me/services/:id/diagnostic-reports | self ownership and product eligibility; use same domain actions as admin |
 | Hotspot | GET /hotspots/:id/products; POST /voucher-orders, /vouchers/redeem, /hotspots/:id/trials | narrow public onboarding; bounded idempotent grant |
-| System | GET/PATCH /settings; GET /audit-events, /health/summary | staff scoped, secrets never returned; public health minimal |
+| System | GET/PATCH /settings; GET /audit-events, /health/summary; GET /health/ready | readiness is public and returns status only; health summary is staff-scoped; secrets never returned |
 
 ## Representative contracts (synthetic data)
 ### Combined checkout
