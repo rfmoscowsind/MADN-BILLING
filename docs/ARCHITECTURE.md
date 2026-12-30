@@ -53,7 +53,7 @@ Names illustrative, schema migrations enforce real unique keys and FKs. Cross-in
 6. Notification outbox uses durable event ID + recipient + channel dedup; retries separate from core; FCM push is hint, inbox canonical. WA optional, no auth dependence.
 
 ## Adapter contract (conceptual)
-Read capability discovery + normalized observations; write interface only for approved managed NAS/AAA/ACS actions. Report unsupported/unknown explicitly. GLOBAL V1600GS family candidate SNMP-first + bounded read CLI fallback; HSGQ G01ID SNMP inventory/status + validated CLI optics where SNMP differs. Verify model/firmware, index, scaling, direction and sentinels per model; no universal OID assumptions or automatic OEM equivalence. No live addresses, credentials or diagnostic dumps in public repo. Test via sanitized fixtures. OLT write capability absent in MVP.
+Read capability discovery + normalized observations; write interface only for approved managed NAS/AAA/ACS actions. Report unsupported/unknown explicitly. Global/VSOL is read through authenticated, bounded HTTP pages; HSGQ G01 is read through SNMP v1/v2c walks for status, serial, reason and optics. Verify model/firmware, index, scaling, direction and sentinels per model; no universal OID assumptions or automatic OEM equivalence. No live addresses, credentials or diagnostic dumps in public repo. Test via sanitized fixtures. OLT write capability absent in MVP.
 DNS profile adapter maps stable service identity/source IP to resolver policy; test both nodes, cache separation, IPv6 and no reconnect.
 
 ## Reliability and privacy
