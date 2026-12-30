@@ -83,6 +83,13 @@ require __DIR__.'/customers.php';
 
 Route::post('/admin/operations/{action}',function(Request $request,string $action,\App\BillingNetwork $router){
     abort_unless($request->user()->is_admin,403);
+    if (in_array($action,['olt','traffic'],true) && is_file('/etc/madn-telemetry/dsn')) {
+        try {
+            return response()->json(\App\Telemetry::read($action))->header('Cache-Control','no-store');
+        } catch (Throwable $e) {
+            return response()->json(['message'=>'Telemetri belum tersedia.'],503);
+        }
+    }
     if ($action==='olt') {
         $file=storage_path('app/private/olt.json');
         return response()->json(['rows'=>is_file($file)?json_decode(file_get_contents($file),true):[]])->header('Cache-Control','no-store');

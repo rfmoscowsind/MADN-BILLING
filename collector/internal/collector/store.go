@@ -112,7 +112,7 @@ func (s *Store) PreviousTraffic(ctx context.Context, keys []string) (map[string]
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT DISTINCT ON (source_key) source_key, source_id, tx_bytes, rx_bytes, sampled_at
-		FROM traffic_samples WHERE source_key = ANY($1)
+		FROM traffic_samples WHERE sampled_at >= now() - interval '2 hours' AND source_key = ANY($1)
 		ORDER BY source_key, sampled_at DESC`, keys)
 	if err != nil {
 		return nil, err

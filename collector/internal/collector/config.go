@@ -103,8 +103,8 @@ func LoadConfig() (Config, error) {
 	if c.RouterAddress != "" && (c.RouterUser == "" || c.RouterPass == "") {
 		return c, errors.New("ROUTEROS_USER and ROUTEROS_PASS are required when ROUTEROS_ADDR is set")
 	}
-	if c.ACSURL != "" && (c.ACSUser == "" || c.ACSPass == "") {
-		return c, errors.New("ACS_USER and ACS_PASS are required when ACS_URL is set")
+	if (c.ACSUser == "") != (c.ACSPass == "") {
+		return c, errors.New("ACS_USER and ACS_PASS must be provided together")
 	}
 	if c.GlobalURL != "" && (c.GlobalUser == "" || c.GlobalPass == "") {
 		return c, errors.New("GLOBAL_OLT_USER and GLOBAL_OLT_PASS are required when GLOBAL_OLT_URL is set")
