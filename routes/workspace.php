@@ -193,34 +193,39 @@ Route::post('/workspace/{action}',function(Request $r,string $action){
     }catch(\Illuminate\Database\UniqueConstraintViolationException){abort(409,'Nama, port, atau langganan sudah dipakai.');}
  } abort_unless(app()->environment('local','testing'),404);
  if($action==='remind')return ['count'=>LocalNotices::reminders()];
- if($action==='lab')return ['rows'=>DB::table('subscriptions as s')->leftJoin('qa_scenarios as q','s.id','=','q.subscription_id')->when(!$admin,fn($query)=>$query->where('s.user_id',$uid))->orderBy('s.id')->get(['s.id','s.location','s.plan','s.price','s.due_date','q.dns','q.blocked','q.payment','q.reference','q.amount'])];
+ if($action==='lab')return ['rows'=>DB::table('subscriptions as s')->leftJoin('qa_scenarios as q','s.id','=','q.subscription_id')->when(!$admin,fn($query)=>$query->where('s.user_id',$uid))->orderBy('s.id')->get(['s.id','s.location','s.plan','s.price','s.due_date','q.dns','q.blocked','q.payment','q.reference','q.amount','q.clock_date','q.next_due','q.dns21','q.dns23','q.down21','q.down23','q.scheduled'])];
  abort_unless($action==='simulate',404);
  return DB::transaction(function()use($r,$uid,$admin){
     $s=DB::table('subscriptions')->where('id',$r->integer('id'))->lockForUpdate()->first();
     abort_unless($s && ($admin || $s->user_id===$uid),404);
     $q=DB::table('qa_scenarios')->where('subscription_id',$s->id);
     $old=$q->first();
-    $op=$r->validate(['op'=>'required|in:dns,day1,day2,block,restore,checkout,PAID,FAILED,EXPIRED,reset'])['op'];
+    $op=$r->validate(['op'=>'required|in:toggle21,toggle23,dns,liveclock,day1,day2,block,restore,checkout,PAID,FAILED,EXPIRED,reset'])['op'];
     abort_unless($admin || in_array($op,['dns','checkout'],true),403);
     if($op==='reset')return ['count'=>$q->delete()];
-    if($op==='dns')$values=$r->validate(['dns'=>'required|in:Resolve only,Adblock,Family']);
-    elseif(in_array($op,['day1','day2'],true)){
+    if(in_array($op,['toggle21','toggle23'],true)){
+        $key='down'.substr($op,-2);
+        $values=[$key=>!($old->$key??false)];
+    }
+    elseif($op==='dns')$values=$r->validate(['dns'=>'required|in:Resolve only,Adblock,Family']);
+    elseif(in_array($op,['liveclock','day1','day2'],true)){
         abort_unless($s->due_date,422,'Atur jatuh tempo dahulu.');
         $due=\Carbon\CarbonImmutable::parse($s->due_date,'Asia/Jakarta');
-        $today=$due->addDays($op==='day1'?1:2);
-        $values=['blocked'=>$old?->payment!=='PAID' && $today->gte($due->addDays(2))];
+        $today=$op==='liveclock'?\Carbon\CarbonImmutable::today('Asia/Jakarta'):$due->addDays($op==='day1'?1:2);
+        $values=['scheduled'=>true,'clock_date'=>$op==='liveclock'?null:$today->toDateString(),'blocked'=>$old?->payment!=='PAID' && $today->gte($due->addDays(2))];
     }
-    elseif(in_array($op,['block','restore']))$values=['blocked'=>$op==='block'];
+    elseif(in_array($op,['block','restore']))$values=['scheduled'=>false,'blocked'=>$op==='block'];
     elseif($op==='checkout'){
+        abort_if($old?->payment==='PAID',409,'Reset simulasi untuk mengulang.');
         abort_if($old?->payment==='PENDING',409,'Transaksi masih menunggu.');
         $amount=$s->price>0?$s->price:$r->validate(['test_amount'=>'required|integer|min:1|max:999999999999'])['test_amount'];
-        $values=['payment'=>'PENDING','reference'=>(string)Str::uuid(),'amount'=>$amount];
+        $values=['payment'=>'PENDING','dispatch_at'=>now()->addSeconds(6),'reference'=>(string)Str::uuid(),'amount'=>$amount];
     }else{
         abort_unless($old && $old->reference && $old->reference===$r->input('reference') && $r->integer('amount')===$old->amount,409,'Referensi atau nominal berbeda.');
         if($old->payment===$op)return ['ok'=>true];
         abort_unless($old->payment==='PENDING',409,'Transaksi sudah selesai.');
-        $values=['payment'=>$op];
-        if($op==='PAID')$values['blocked']=false;
+        $values=['payment'=>$op,'dispatch_at'=>null];
+        if($op==='PAID')$values+=\App\QaCycle::renew($s,$old);
     }
     DB::table('qa_scenarios')->updateOrInsert(['subscription_id'=>$s->id],$values+['updated_at'=>now()]);
     return ['ok'=>true];

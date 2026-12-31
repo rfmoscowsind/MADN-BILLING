@@ -33,3 +33,4 @@ Route::post('/v1/mobile/{action}', function(Request $r,string $action){
  'Notifikasi'=>DB::table('local_notices')->where('user_id',$id)->orderByDesc('id')->limit(50)->get(['body','created_at'])
  ])->header('Cache-Control','no-store');
 })->whereIn('action',['login','logout','ticket','home'])->middleware('throttle:30,1');
+Route::post('/v1/qa/tripay', fn(Request $r)=>\App\QaCycle::callback($r));

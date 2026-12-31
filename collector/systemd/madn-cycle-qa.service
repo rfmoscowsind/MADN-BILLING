@@ -1,0 +1,12 @@
+[Unit]
+Description=MADN local billing simulation
+After=madn-billing-m01-qa.service
+[Service]
+Type=oneshot
+User=madnqa
+WorkingDirectory=/home/madnqa/madn-billing-m3-qa-e12dc35
+ExecStart=/usr/bin/php scripts/qa-cycle.php
+NoNewPrivileges=true
+PrivateTmp=true
+IPAddressDeny=any
+IPAddressAllow=localhost

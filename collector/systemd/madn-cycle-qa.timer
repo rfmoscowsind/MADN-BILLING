@@ -1,0 +1,8 @@
+[Unit]
+Description=MADN QA callback and DNS reconciliation
+[Timer]
+OnActiveSec=2s
+OnUnitActiveSec=5s
+AccuracySec=1s
+[Install]
+WantedBy=timers.target
