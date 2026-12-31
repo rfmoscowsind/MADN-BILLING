@@ -19,7 +19,7 @@ import (
 )
 
 var (
-	globalRowRE  = regexp.MustCompile("(?is)<tr\\b[^>]*>(.*?)</tr>")
+	globalRowRE  = regexp.MustCompile("(?is)<tr\\b[^>]*>")
 	globalCellRE = regexp.MustCompile("(?is)<t[dh]\\b[^>]*>(.*?)</t[dh]>")
 	globalTagRE  = regexp.MustCompile("(?is)<[^>]+>")
 	globalKeyRE  = regexp.MustCompile("(?i)GPON[0-9]+/[0-9]+:[0-9]+")
@@ -231,10 +231,11 @@ func parsePONList(raw string) ([]int, error) {
 }
 
 func parseGlobalRows(body []byte) [][]string {
-	rows := globalRowRE.FindAllStringSubmatch(string(body), -1)
+	// Global can omit </tr> after NULL readings. A new row always ends the previous ONU.
+	rows := globalRowRE.Split(string(body), -1)[1:]
 	out := make([][]string, 0, len(rows))
 	for _, row := range rows {
-		cells := globalCellRE.FindAllStringSubmatch(row[1], -1)
+		cells := globalCellRE.FindAllStringSubmatch(row, -1)
 		values := make([]string, 0, len(cells))
 		for _, cell := range cells {
 			text := globalTagRE.ReplaceAllString(cell[1], " ")
