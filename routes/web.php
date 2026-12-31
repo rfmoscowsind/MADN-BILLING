@@ -124,3 +124,5 @@ Route::post('/admin/operations/{action}',function(Request $request,string $actio
 })->whereIn('action',['plans','save','toggle','traffic','olt','noc'])->middleware(['auth','throttle:90,1']);
 
 require __DIR__.'/invoices.php';
+
+require __DIR__.'/workspace.php';

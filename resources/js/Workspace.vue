@@ -1,0 +1,75 @@
+<script setup lang="ts">
+import {ref,onMounted,defineAsyncComponent} from 'vue'
+const MapEditor=defineAsyncComponent(()=>import('./MapEditor.vue'))
+const {page,admin,csrf}=defineProps<{page:string,admin:boolean,csrf:string}>()
+const rows=ref<any[]>([]),posts=ref<any[]>([]),ticket=ref<any>(),subject=ref(''),body=ref(''),error=ref(''),busy=ref(false),note=ref('')
+const date=(s:string)=>new Date(s).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'})
+async function call(action:string,data:any={}){
+ const res=await fetch('/workspace/'+action,{method:'POST',headers:{Accept:'application/json','Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify(data)})
+ const json=await res.json()
+ if(!res.ok)throw Error(res.status>=500?'Layanan belum tersedia.':json.message||'Periksa data.')
+ return json
+}
+async function run(action='',data:any={}){
+ if(busy.value)return
+ busy.value=true;error.value='';note.value=''
+ try{
+ let id=ticket.value?.id
+ if(action==='thread')id=data.id
+ else if(action){
+ const result=await call(action,data)
+ if(action==='new'){id=result.id;subject.value=''}
+ if(action==='remind')note.value=result.count+' pengingat baru'
+ }
+ if(page==='Tiket'){
+ rows.value=(await call('tickets')).rows
+ ticket.value=rows.value.find(t=>t.id===id)
+ posts.value=id?(await call('thread',{id})).rows:[]
+ body.value=''
+ }else rows.value=(await call(page==='Simulasi'?'lab':'notices')).rows
+ }catch(e){error.value=e instanceof Error?e.message:'Koneksi gagal'}
+ finally{busy.value=false}
+}
+function simulate(r:any,op:string,dns?:string){run('simulate',{id:r.id,op,dns,reference:r.reference,amount:r.amount,test_amount:r.test_amount})}
+onMounted(()=>{if(page!=='GIS')run()})
+</script>
+<template>
+<MapEditor v-if="page==='GIS'" :call="call"/>
+<div v-else class="workspace">
+<p v-if="error" role="alert" class="red">{{error}}</p>
+<div v-if="page==='Tiket'" class="split">
+<section><div class="row between"><h2>Tiket · {{rows.length}}</h2><button class="primary" @click="ticket=null;body='';subject=''">+ Tiket</button></div>
+<button class="item" v-for="t in rows" :key="t.id" :aria-pressed="ticket?.id===t.id" @click="run('thread',t)"><b>#{{t.id}} · {{t.subject}}</b><small>{{t.status}} · {{date(t.updated_at)}}</small></button>
+<p v-if="!rows.length&&!busy">Belum ada tiket.</p></section>
+<section><div class="row between"><h2>{{ticket?ticket.subject:'Tiket baru'}}</h2>
+<select v-if="admin&&ticket" aria-label="Status tiket" :value="ticket.status" :disabled="busy" @change="run('status',{id:ticket.id,status:($event.target as HTMLSelectElement).value})"><option>Baru</option><option>Diproses</option><option>Selesai</option></select></div>
+<div v-for="post in posts" v-if="ticket" class="post"><small>{{post.name}} · {{date(post.created_at)}}</small>{{post.body}}</div>
+<form v-if="ticket?.status!=='Selesai'" @submit.prevent="run(ticket?'reply':'new',{id:ticket?.id,subject,body})">
+<label v-if="!ticket">Judul<input v-model.trim="subject" required maxlength="120"></label>
+<label>Pesan<textarea v-model.trim="body" required maxlength="3000" rows="4"></textarea></label>
+<button class="primary" :disabled="busy">{{ticket?'Balas':'Buat tiket'}}</button></form></section>
+</div>
+<section v-else-if="page==='Notifikasi'"><div class="row between"><h2>{{admin?'Kotak keluar lokal':'Notifikasi'}}</h2><button v-if="admin" :disabled="busy" @click="run('remind')">Cek pengingat</button></div>
+<small v-if="admin">Email dan WhatsApp hanya tersimpan di QA. {{note}}</small>
+<p v-if="!rows.length&&!busy">Belum ada notifikasi.</p>
+<div class="line row between" v-for="r in rows" :key="r.id"><div><small>{{r.channel}} · {{date(r.created_at)}}</small>{{r.body}}</div>
+<button v-if="!admin&&!r.read_at" @click="run('read',r)">Tandai dibaca</button><small v-if="r.read_at">Dibaca</small></div></section>
+<section v-else><h2>Simulasi lokal</h2><small>TriPay, isolir, dan Smart DNS hanya berlaku di ruang uji ini.</small>
+<p v-if="!rows.length&&!busy">Tambahkan langganan dari menu Pelanggan.</p>
+<div v-for="r in rows" :key="r.id" class="lab">
+<div><b>#{{r.id}} · {{r.location}} · {{r.plan}}</b><small>{{(r.amount||r.price)?'Rp'+Number(r.amount||r.price).toLocaleString('id-ID'):'Harga belum diatur'}} · {{r.payment||'Belum dibuat'}}</small></div>
+<div class="row"><button :disabled="busy" @click="simulate(r,r.blocked?'restore':'block')">{{r.blocked?'Buka isolir':'Isolir'}}</button>
+<label>DNS 21 + 23 <select :disabled="busy" :value="r.dns||'Resolve only'" @change="simulate(r,'dns',($event.target as HTMLSelectElement).value)"><option>Resolve only</option><option>Adblock</option><option>Family</option></select></label>
+<label v-if="!r.price&&r.payment!=='PENDING'">Nominal uji (Rp)<input v-model.number="r.test_amount" type="number" min="1" placeholder="Masukkan nominal"></label>
+<button v-if="r.payment!=='PENDING'" class="primary" :disabled="busy||(!r.price&&!(r.test_amount>0))" @click="simulate(r,'checkout')">Buat TriPay</button>
+<template v-else><button v-for="op in ['PAID','FAILED','EXPIRED']" :disabled="busy" @click="simulate(r,op)">{{op}}</button></template>
+<button :disabled="busy" @click="simulate(r,'reset')">Reset</button></div>
+<small>DNS 21 · {{r.dns||'Resolve only'}}　DNS 23 · {{r.dns||'Resolve only'}}</small>
+<p v-if="r.blocked" class="red">Pratinjau portal isolir · Akses dibatasi. Silakan lunasi tagihan.</p>
+<small v-if="r.reference">{{r.reference}}</small>
+</div></section>
+<p v-if="busy" role="status">Memuat…</p></div>
+</template>
+<style scoped>
+.split{display:grid;grid-template-columns:minmax(230px,32%) 1fr;gap:16px;align-items:start}.workspace form,.item{width:100%}.item{text-align:left;margin-top:10px}.item[aria-pressed=true]{background:#ecf9f6;border-color:var(--t)}.post,.lab{padding:15px 0;border-bottom:1px solid var(--l);overflow-wrap:anywhere;white-space:pre-wrap}.lab .row{flex-wrap:wrap;margin:10px 0}.lab label{margin:0}.workspace p{margin:12px 0}.workspace button{margin-top:0}.workspace .item{margin-top:10px}.workspace small{overflow-wrap:anywhere}@media(max-width:850px){.split{grid-template-columns:1fr}}
+</style>

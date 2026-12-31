@@ -11,7 +11,16 @@ import Overview from './Overview.vue'
 import Bills from './Bills.vue'
 import Operations from './Operations.vue'
 import Customers from './Customers.vue'
-const page = ref('Ringkasan')
+import Workspace from './Workspace.vue'
+import {LayoutDashboard,Users,Package,ReceiptText,Network,Activity,MapPinned,MessagesSquare,Bell,FlaskConical,Settings,LogOut,Menu,PanelLeft,ChevronRight} from 'lucide-vue-next'
+const groups=[
+ {label:'Utama',items:[['Ringkasan',LayoutDashboard],['Pelanggan',Users],['Paket',Package],['Tagihan',ReceiptText]]},
+ {label:'Jaringan',items:[['OLT',Network],['Collector',Activity],['GIS',MapPinned]]},
+ {label:'Layanan',items:[['Tiket',MessagesSquare],['Notifikasi',Bell],['Simulasi',FlaskConical],['Pengaturan',Settings]]}
+].map(g=>({...g,items:g.items.filter(([name])=>p?.admin?name!=='Simulasi'||p.demo:['Ringkasan','Tagihan','Tiket','Notifikasi'].includes(String(name)))}))
+const page=ref('Ringkasan'),drawer=ref(false),compact=ref(false)
+function go(name:string){page.value=name;drawer.value=false;search.value='';window.scrollTo(0,0)}
+function toggleNav(){if(window.innerWidth<=850)drawer.value=!drawer.value;else compact.value=!compact.value}
 const source = ref('acs')
 const sources = [{key:'acs',name:'GenieACS',port:7557},{key:'router',name:'MikroTik',port:8728}]
 const inventory = computed(()=> (p?.network?.[source.value]?.rows ?? []).filter((row:string[])=>row.join(' ').toLowerCase().includes(search.value.trim().toLowerCase())))
@@ -35,12 +44,25 @@ const date = (value:string) => new Date(value).toLocaleDateString('id-ID',{day:'
  </form></div>
 </div>
 <template v-else>
-<header><div class="brand"><svg viewBox="0 0 40 40"><rect width="40" height="40" rx="11" fill="#08a88a"/><path d="M8 28V12l12 14 12-14v16M15 12l5 6 5-6" fill="none" stroke="white" stroke-width="3.2" stroke-linejoin="round"/></svg>MADN Network</div><div class="row"><nav><button v-for="tab in (p.admin?['Ringkasan','Pelanggan','Paket','Tagihan','OLT','Collector','Pengaturan']:['Ringkasan','Tagihan'])" :key="tab" :class="{active:page===tab}" @click="page=tab">{{tab}}</button></nav><span class="muted">{{p.name}}</span>
-<form method="post" action="/logout"><input type="hidden" name="_token" :value="csrf"><button>Keluar</button></form></div></header>
+<div class="shell" :class="{compact,drawer}" @keydown.esc="drawer=false">
+<button v-if="drawer" class="shade" aria-label="Tutup menu" @click="drawer=false"></button>
+<aside class="rail"><div class="brand"><svg viewBox="0 0 40 40"><rect width="40" height="40" rx="11" fill="#08a88a"/><path d="M8 28V12l12 14 12-14v16M15 12l5 6 5-6" fill="none" stroke="white" stroke-width="3.2" stroke-linejoin="round"/></svg>MADN Network</div>
+<nav aria-label="Menu utama"><template v-for="g in groups" :key="g.label">
+<div v-if="g.items.length" class="group"><small>{{g.label}}</small>
+<button v-for="[name,icon] in g.items" :key="String(name)" :title="String(name)" :aria-label="String(name)" :aria-current="page===name?'page':undefined" @click="go(String(name))"><component :is="icon" :size="18"/><span>{{name}}</span></button>
+</div></template></nav>
+<form method="post" action="/logout"><input type="hidden" name="_token" :value="csrf"><button aria-label="Keluar"><LogOut :size="18"/><span>Keluar</span></button></form>
+</aside>
+<div class="desk">
+<div class="bar"><button aria-label="Menu" @click="toggleNav"><PanelLeft class="desktop" :size="19"/><Menu class="mobile" :size="19"/></button>
+<span class="desktop">{{p.admin?'Admin':'Portal'}}</span><ChevronRight class="desktop" :size="14"/><b>{{page}}</b>
+<span class="spacer"></span><small v-if="p.demo" class="qa">QA</small><button title="Notifikasi" aria-label="Buka notifikasi" @click="go('Notifikasi')"><Bell :size="18"/></button>
+<span class="account">{{p.name}}</span><b class="avatar">{{p.name.slice(0,1).toUpperCase()}}</b></div>
 <main>
-<div class="row between"><h1>{{p.admin?page:'Halo, '+p.name}}</h1><span v-if="p.demo" class="pill warn">{{p.admin?"QA · Inventaris live":"QA · Data contoh"}}</span></div>
+<h1 v-if="page==='Ringkasan'">{{p.admin?'Ringkasan':'Halo, '+p.name}}</h1>
 <p v-if="error || p.notice" role="status" :class="error?'red':'green'">{{error || p.notice}}</p>
-<Bills v-if="page==='Tagihan'" :admin="p.admin" :csrf="csrf"/>
+<Workspace v-if="['GIS','Tiket','Notifikasi','Simulasi'].includes(page)" :key="page" :page="page" :admin="p.admin" :csrf="csrf"/>
+<Bills v-else-if="page==='Tagihan'" :admin="p.admin" :csrf="csrf"/>
 <Operations v-else-if="p.admin && ['Paket','OLT','Collector'].includes(page)" :key="page" :page="page" :csrf="csrf"/>
 <Customers v-else-if="p.admin && page==='Pelanggan'" :csrf="csrf"/>
 <div v-else-if="p.admin && page==='Pengaturan'" class="connections wide">
@@ -55,10 +77,10 @@ const date = (value:string) => new Date(value).toLocaleDateString('id-ID',{day:'
 <button class="primary">Simpan dan sinkronkan</button></form></section>
 </div>
 <template v-else-if="p.admin">
-<Overview :csrf="csrf"/>
 <div class="stats">
 <section v-for="[label,n] in [['Pelanggan',p.customers],['Langganan',services.length],['Perangkat ACS',p.network.acs?.rows.length ?? '—'],['Sesi PPPoE',p.network.router?.rows.filter((r:string[])=>r[0].startsWith('PPPoE')).length ?? '—']]" :key="label"><small>{{label}}</small><strong class="value">{{n}}</strong></section>
 </div>
+<Overview :csrf="csrf"/>
 <section class="wide">
 <div class="row between"><h2>Inventaris jaringan</h2><input type="search" v-model="search" placeholder="Cari serial, nama, IP" aria-label="Cari perangkat"></div>
 <div class="tabs"><button v-for="s in sources" :key="s.key" :class="{active:source===s.key}" @click="source=s.key;search=''">{{s.name}}</button></div>
@@ -78,6 +100,6 @@ const date = (value:string) => new Date(value).toLocaleDateString('id-ID',{day:'
 <div><b>{{r.model || 'Perangkat belum tersedia'}}</b><small>{{r.serial || 'Tanpa serial'}}</small></div>
 <span class="pill" :class="{warn:r.online!==true}">{{r.inform?'Kontak ACS · '+stamp(r.observed_at || ''):r.online===null?'Belum terpantau':r.online?'Online':'Offline'}}</span>
 </div></section>
-</main>
+</main></div></div>
 </template>
 </template>

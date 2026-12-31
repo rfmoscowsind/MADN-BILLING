@@ -31,7 +31,12 @@ final class Telemetry
                 coalesce(sum(i.amount) FILTER (WHERE (p.paid_at AT TIME ZONE 'Asia/Jakarta')::date=(now() AT TIME ZONE 'Asia/Jakarta')::date),0) received,
                 count(*) FILTER (WHERE p.invoice_id IS NULL AND i.due_date+2 <= (now() AT TIME ZONE 'Asia/Jakarta')::date) eligible
                 FROM invoices i LEFT JOIN manual_payments p ON p.invoice_id=i.id");
-            return compact('counts','events','money','sources');
+            $traffic=$db->query("SELECT sampled_at,round(sum(tx_bps)/1000000,2) AS up,
+                round(sum(rx_bps)/1000000,2) AS down
+                FROM traffic_samples WHERE sampled_at>now()-interval '10 minutes'
+                AND method IN ('PPPoE','IPoE/Static') AND tx_bps IS NOT NULL AND rx_bps IS NOT NULL
+                GROUP BY sampled_at ORDER BY sampled_at")->fetchAll(PDO::FETCH_ASSOC);
+            return compact('counts','events','money','sources','traffic');
         }
         if ($action === 'olt') {
             $sql = "SELECT upper(olt_id) AS olt, pon_id AS pon, onu_id AS onu, serial,
