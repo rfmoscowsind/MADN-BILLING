@@ -43,8 +43,8 @@ Route::post('/v1/mobile/{action}', function(Request $r,string $action){
     });
  }
  return response()->json([
- 'Langganan'=>DB::table('subscriptions')->where('user_id',$id)->get(['location','plan','due_date']),
- 'Tagihan'=>DB::table('invoices as i')->leftJoin('manual_payments as p','p.invoice_id','=','i.id')->where('i.user_id',$id)->orderByDesc('i.id')->limit(50)->get(['i.location','i.amount','i.due_date',DB::raw("CASE WHEN p.invoice_id IS NULL THEN 'Belum lunas' ELSE 'Lunas' END AS status")]),
+ 'Langganan'=>DB::table('subscriptions')->where('user_id',$id)->get(['location','plan','due_date','extras','billing_mode'])->map(fn($s)=>['location'=>$s->location,'plan'=>$s->plan,'due_date'=>$s->due_date,'billing_mode'=>$s->billing_mode,'addons'=>json_decode($s->extras)]),
+ 'Tagihan'=>DB::table('invoices as i')->leftJoin('manual_payments as p','p.invoice_id','=','i.id')->where('i.user_id',$id)->orderByDesc('i.id')->limit(50)->get(['i.location','i.amount','i.due_date','i.extras','i.billing_mode',DB::raw("CASE WHEN p.invoice_id IS NULL THEN 'Belum lunas' ELSE 'Lunas' END AS status")])->map(function($i){$i->addons=json_decode($i->extras);unset($i->extras);return $i;}),
  'Tiket'=>DB::table('support_tickets as t')->where('t.user_id',$id)->orderByDesc('updated_at')->limit(50)->get(['subject','status',DB::raw('(SELECT body FROM ticket_posts WHERE ticket_id=t.id ORDER BY id DESC LIMIT 1) AS message')]),
  'Notifikasi'=>DB::table('local_notices')->where('user_id',$id)->orderByDesc('id')->limit(50)->get(['body','created_at'])
  ])->header('Cache-Control','no-store');

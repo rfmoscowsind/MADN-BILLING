@@ -107,8 +107,9 @@ Route::post('/admin/operations/{action}',function(Request $request,string $actio
     }
     try { $profiles=$router->profiles(); }
     catch(Throwable $e) { $profiles=[]; }
-    if ($action==='plans') return ['profiles'=>$profiles,'rows'=>DB::table('plans')->orderBy('speed')->orderBy('name')->get(['id','name','speed','upload_speed','price','profile','active'])];
+    if ($action==='plans') return ['profiles'=>$profiles,'rows'=>DB::table('plans')->orderBy('speed')->orderBy('name')->get(['id','name','speed','upload_speed','price','profile','active','billing_mode','terms_days'])];
     $data=$request->validate(['name'=>'required|string|max:100','speed'=>'required|integer|min:1|max:100000',
+        'billing_mode'=>'sometimes|in:prepaid,postpaid','terms_days'=>'sometimes|integer|min:0|max:90',
         'upload_speed'=>'sometimes|nullable|integer|min:1|max:100000',
         'price'=>'required|integer|min:0|max:999999999999','profile'=>'required|string|max:255']);
     if (!in_array($data['profile'],$profiles,true)) return response()->json(['message'=>'Profil tidak tersedia di MikroTik.'],422);

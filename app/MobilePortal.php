@@ -30,19 +30,24 @@ final class MobilePortal
                 ->first(['payment','blocked','dns','dns21','dns23','down21','down23','reference','amount','next_due'])];
         }
         $q=match($action){
-            'subscriptions'=>$subscriptions->select('id','location','plan','speed','upload_speed','price','due_date','access_medium'),
-            'packages'=>DB::table('plans')->where('active',true)->select('id','name','speed','upload_speed','price'),
+            'subscriptions'=>$subscriptions->select('id','location','plan','speed','upload_speed','price','due_date','access_medium','extras','billing_mode','period_start','period_end','terms_days'),
+            'packages'=>DB::table('plans')->where('active',true)->select('id','name','speed','upload_speed','price','billing_mode','terms_days'),
             'devices'=>DB::table('devices')->whereIn('subscription_id',$subscriptions->select('id'))->select('id','subscription_id','serial','method'),
             'invoices'=>$invoices->leftJoin('manual_payments as p','p.invoice_id','=','i.id')
-                ->select('i.id','i.subscription_id','i.amount','i.due_date','i.plan',DB::raw('p.invoice_id IS NOT NULL AS paid')),
+                ->select('i.id','i.subscription_id','i.amount','i.due_date','i.plan','i.extras','i.period_start','i.period_end','i.billing_mode',DB::raw('p.invoice_id IS NOT NULL AS paid')),
             'payments'=>$invoices->join('manual_payments as p','p.invoice_id','=','i.id')
-                ->select('i.id','i.subscription_id','p.amount','p.next_due'),
+                ->select('i.id','i.subscription_id','p.amount','p.next_due','i.extras','i.billing_mode'),
             'tickets'=>DB::table('support_tickets')->where('user_id',$id)->select('id','status','subject','updated_at'),
             'notifications'=>DB::table('local_notices')->where('user_id',$id)->select('id','body','created_at','read_at'),
             default=>abort(404),
         };
         $rows=$q->orderByDesc(in_array($action,['payments','invoices'],true)?'i.id':'id')
             ->offset(($page-1)*$limit)->limit($limit+1)->get();
+        foreach($rows as $row)if(isset($row->extras)){
+            $row->addons=json_decode($row->extras,true);
+            $row->addons_total=array_sum(array_column($row->addons,'amount'));
+            unset($row->extras);
+        }
         return ['page'=>$page,'more'=>$rows->count()>$limit,'data'=>$rows->take($limit)->values()];
     }
 

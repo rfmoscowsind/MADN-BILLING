@@ -26,6 +26,17 @@ Route::post('/admin/customers/{action}', function (Request $request, string $act
                     return response()->json(['message' => 'Pilih paket aktif.'], 422);
                 }
 
+                if($plan->billing_mode==='postpaid'){
+                    abort_unless(!empty($data['due_date']),422,'Tanggal mulai layanan wajib diisi.');
+                    $start=CarbonImmutable::parse($data['due_date'],'Asia/Jakarta');
+                    $end=\App\Invoices::boundary($start,$start->day);
+                    $data['billing_mode']='postpaid';
+                    $data['terms_days']=$plan->terms_days;
+                    $data['due_day_anchor']=$start->day;
+                    $data['period_start']=$start->toDateString();
+                    $data['period_end']=$end->toDateString();
+                    $data['due_date']=$end->addDays($plan->terms_days)->toDateString();
+                }
                 return ['subscription' => DB::table('subscriptions')->insertGetId($data + [
                     'plan' => $plan->name, 'price' => $plan->price, 'speed' => $plan->speed, 'access_medium' => $data['access_medium'] ?? null,
                     'upload_speed' => $plan->upload_speed, 'profile' => $plan->profile,
@@ -42,6 +53,7 @@ Route::post('/admin/customers/{action}', function (Request $request, string $act
                 DB::selectOne('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ["madn-billing-subscription:$id"]);
                 $subscription = DB::table('subscriptions')->where('id', $id)->lockForUpdate()->first();
                 abort_unless($subscription, 404);
+                abort_if($subscription->billing_mode==='postpaid',409,'Tanggal mengikuti periode pascabayar.');
                 $openInvoice = DB::table('invoices as i')->leftJoin('manual_payments as p', 'p.invoice_id', '=', 'i.id')
                     ->where('i.subscription_id', $id)->whereNull('p.invoice_id')->exists();
                 abort_unless(! $openInvoice, 409, 'Selesaikan tagihan terbuka sebelum mengubah jatuh tempo.');
@@ -60,7 +72,7 @@ Route::post('/admin/customers/{action}', function (Request $request, string $act
         }
         if ($action === 'list') {
             return response()->json([
-                'plans' => DB::table('plans')->where('active', true)->orderBy('speed')->get(['id', 'name', 'speed', 'upload_speed', 'price', 'profile']),
+                'plans' => DB::table('plans')->where('active', true)->orderBy('speed')->get(['id', 'name', 'speed', 'upload_speed', 'price', 'profile','billing_mode','terms_days']),
                 'customers' => DB::table('users')->where('is_admin', false)->orderBy('name')->get(['id', 'name', 'phone', 'email']),
                 'services' => DB::table('subscriptions as s')->leftJoin('devices as d', 'd.subscription_id', '=', 's.id')
                     ->orderBy('s.id')->get(['s.*', 'd.id as device', 'd.serial', 'd.model', 'd.method', 'd.identity', 'd.wan_ip']),

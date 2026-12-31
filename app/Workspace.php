@@ -101,11 +101,29 @@ public static function handle(Request $r,string $action){
     abort_unless($admin,403);
     $d=$r->validate(['id'=>'required|integer|min:1','local'=>'nullable|numeric|min:0.01|max:99.99',
         'loss'=>'nullable|numeric|min:0|max:60','tx'=>'nullable|numeric|between:-30,30',
-        'fiber'=>'nullable|numeric|min:0|max:10','fan'=>'nullable|integer|min:1|max:128']);
+        'fiber'=>'nullable|numeric|min:0|max:10','fan'=>'nullable|integer|min:1|max:128',
+        'outputs'=>'sometimes|array|max:64','outputs.*'=>'array:port,label,percent,target',
+        'outputs.*.port'=>'required|integer|distinct|min:1|max:64','outputs.*.label'=>'nullable|string|max:50',
+        'outputs.*.percent'=>'required|numeric|decimal:0,2|gt:0|max:100','outputs.*.target'=>'nullable|integer']);
     return DB::transaction(function()use($d){
         DB::select('SELECT pg_advisory_xact_lock(1296126542)');
         $node=DB::table('gis_points')->find($d['id']);
         abort_unless($node && $node->kind!=='Pelanggan',404);
+        if(!empty($d['outputs'])){
+            abort_unless($node->kind==='ODP' && !isset($d['local']),422,'Pilih satu mode splitter.');
+            $targets=collect($d['outputs'])->pluck('target')->filter(fn($t)=>$t!==null)->map(fn($t)=>(int)$t);
+            abort_if($targets->duplicates()->isNotEmpty(),422,'Tujuan output harus unik.');
+            $allowed=DB::table('gis_points')->where('parent_id',$node->id)->pluck('id')->push(0);
+            if(app()->environment('local'))$allowed=$allowed->merge(DB::table('gis_legacy_customers')->where('parent_id',$node->id)->pluck('legacy_id')->map(fn($n)=>-$n));
+            abort_if($targets->diff($allowed)->isNotEmpty(),422,'Tujuan harus terhubung langsung ke ODP ini.');
+            abort_if(abs(array_sum(array_column($d['outputs'],'percent'))-100)>0.001,422,'Total output harus 100%.');
+            foreach($d['outputs'] as &$out){
+                $out['target']=isset($out['target'])?(int)$out['target']:null;
+                $out['port']=(int)$out['port'];
+                $out['percent']=(float)$out['percent'];
+            }
+            unset($out);
+        }
         if(isset($d['local'])){
             abort_unless($node->kind==='ODP',422);
             $down=DB::table('gis_points')->where('parent_id',$node->id)->where('kind','ODP')->get();
@@ -174,6 +192,10 @@ public static function handle(Request $r,string $action){
             $nodes=DB::table('gis_points')->get(['id','kind','parent_id','parent_port','capacity','splitter_ratio','lat','lng','optical'])->keyBy('id');
             $current=$id===null?null:$nodes->get($id);
             abort_unless($id===null || ($current && $current->kind===$d['kind']),404);
+            if($current && $current->parent_id && (int)$current->parent_id!==(int)($d['parent_id']??0)){
+                $old=json_decode($nodes->get($current->parent_id)->optical??'{}');
+                abort_if(collect($old->outputs??[])->contains('target',$id),422,'Lepaskan output splitter lama terlebih dahulu.');
+            }
             if($d['kind']!=='OLT'){
                 $parent=$nodes->get((int)$d['parent_id']);
                 abort_unless($parent,422,'Pilih titik asal kabel.');

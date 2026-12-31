@@ -2,6 +2,8 @@
 import {ref,computed,onMounted,onUnmounted} from 'vue'
 const props=defineProps<{csrf:string}>()
 const plans=ref<any[]>([]), customers=ref<any[]>([]), services=ref<any[]>([]), options=ref<any[]>([])
+const selectedPlan=ref<number>()
+const postpaid=computed(()=>plans.value.find(p=>p.id===selectedPlan.value)?.billing_mode==='postpaid')
 const current=ref(0), target=ref(0), search=ref(''), serial=ref(''), mode=ref(''), busy=ref(false), error=ref(''), note=ref('')
 const choice=ref<any>(null)
 const selected=computed(()=>customers.value.find(c=>c.id===current.value))
@@ -86,7 +88,7 @@ onMounted(()=>run('list'))
 <label>Nama<input required name="name"></label><label>Nomor HP<input type="tel" required name="phone"></label><label>Email (opsional)<input type="email" name="email"></label>
 <button :disabled="busy" class="primary">Simpan profil</button></form>
 <form v-else-if="mode==='subscribe'" @submit.prevent="run('subscribe',$event)">
-<label>Lokasi<input required name="location" placeholder="Rumah atau toko"></label><label>Paket<select required name="plan_id" style="display:block;width:100%"><option value="">{{plans.length?'Pilih paket':'Buat paket aktif di menu Paket'}}</option><option v-for="p in plans" :key="p.id" :value="p.id">{{p.name}} · Unduh {{p.speed}} Mbps · Unggah {{p.upload_speed==null?'belum diketahui':p.upload_speed+' Mbps'}} · Rp{{Number(p.price).toLocaleString('id-ID')}}</option></select></label><label>Jatuh tempo<input type="date" name="due_date"></label><label>Media akses (opsional)<select name="access_medium" style="display:block;width:100%"><option value="">Belum diketahui</option><option value="gpon">GPON/ONT</option><option value="ethernet">Media converter/Active Ethernet</option><option value="wireless">Wireless/AP</option><option value="other">Lainnya</option></select></label>
+<label>Lokasi<input required name="location" placeholder="Rumah atau toko"></label><label>Paket<select required v-model.number="selectedPlan" name="plan_id" style="display:block;width:100%"><option value="">{{plans.length?'Pilih paket':'Buat paket aktif di menu Paket'}}</option><option v-for="p in plans" :key="p.id" :value="p.id">{{p.name}} · {{p.billing_mode==='postpaid'?'Pascabayar':'Prabayar'}} · Unduh {{p.speed}} Mbps · Unggah {{p.upload_speed==null?'belum diketahui':p.upload_speed+' Mbps'}} · Rp{{Number(p.price).toLocaleString('id-ID')}}</option></select></label><label>{{postpaid?'Mulai layanan pascabayar':'Jatuh tempo'}}<input :required="postpaid" type="date" name="due_date"></label><label>Media akses (opsional)<select name="access_medium" style="display:block;width:100%"><option value="">Belum diketahui</option><option value="gpon">GPON/ONT</option><option value="ethernet">Media converter/Active Ethernet</option><option value="wireless">Wireless/AP</option><option value="other">Lainnya</option></select></label>
 <button class="primary" :disabled="busy">Simpan langganan</button></form>
 <form v-else-if="mode==='due-date'" @submit.prevent="run('due-date',$event)">
 <h3>Ubah jatuh tempo</h3><small>Jatuh tempo saat ini {{owned.find(s=>s.id===target)?.due_date || 'belum diatur'}}</small>
