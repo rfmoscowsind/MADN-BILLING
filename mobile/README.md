@@ -1,0 +1,1 @@
+Native client source only. Supply Endpoint.BASE via a private build variant using an HTTPS origin and the versioned mobile route prefix. Keep the environment manifest, certificate bundle, generated endpoint, signing material and APK outside version control.

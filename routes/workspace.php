@@ -46,6 +46,8 @@ Route::post('/workspace/{action}',function(Request $r,string $action){
  if($action==='point'){
     $d=$r->validate(['kind'=>'required|in:OLT,ODP,Pelanggan','name'=>'required|string|max:100','lat'=>'required|numeric|between:-85,85','lng'=>'required|numeric|between:-180,180',
         'parent_id'=>'nullable|integer|exists:gis_points,id','subscription_id'=>'nullable|integer|exists:subscriptions,id']);
+    $r->validate(['bends'=>'nullable|array|max:300','bends.*'=>'array|size:2','bends.*.0'=>'required|numeric|between:-85,85','bends.*.1'=>'required|numeric|between:-180,180']);
+    $d['route_json']=json_encode(array_values(array_map(fn($p)=>[(float)$p[0],(float)$p[1]],$d['kind']==='OLT'?[]:($r->input('bends')??[]))));
     if($d['kind']==='Pelanggan')abort_if(empty($d['subscription_id']),422,'Pilih langganan.');
     else $d['subscription_id']=null;
     if($d['kind']==='OLT')$d['parent_id']=null;

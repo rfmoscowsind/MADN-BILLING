@@ -1,6 +1,35 @@
 <?php
-
 use App\Http\Controllers\ReadinessController;
-use Illuminate\Support\Facades\Route;
-
+use Illuminate\Support\Facades\{Route,DB,Cache,Hash};
+use Illuminate\Http\Request;
 Route::get('/v1/health/ready', ReadinessController::class);
+
+Route::post('/v1/mobile/{action}', function(Request $r,string $action){
+ abort_unless(app()->environment('local','testing'),404);
+ if($action==='login'){
+    $r->validate(['phone'=>'required|string|max:32','password'=>'required|string|max:255']);
+    $u=DB::table('users')->where('phone',$r->phone)->where('is_admin',false)->first();
+    abort_unless($u&&Hash::check($r->password,$u->password),401);
+    $token=bin2hex(random_bytes(32));
+    Cache::put('mobile:'.hash('sha256',$token),$u->id,3600);
+    return response()->json(['token'=>$token])->header('Cache-Control','no-store');
+ }
+ $key='mobile:'.hash('sha256',(string)$r->bearerToken());
+ $id=Cache::get($key);
+ abort_unless($id&&DB::table('users')->where('id',$id)->where('is_admin',false)->exists(),401);
+ if($action==='logout'){Cache::forget($key);return ['ok'=>true];}
+ if($action==='ticket'){
+    $d=$r->validate(['subject'=>'required|string|max:120','body'=>'required|string|max:3000']);
+    return DB::transaction(function()use($id,$d){
+        $ticket=DB::table('support_tickets')->insertGetId(['user_id'=>$id,'subject'=>$d['subject']]);
+        DB::table('ticket_posts')->insert(['ticket_id'=>$ticket,'user_id'=>$id,'body'=>$d['body']]);
+        return ['id'=>$ticket];
+    });
+ }
+ return response()->json([
+ 'Langganan'=>DB::table('subscriptions')->where('user_id',$id)->get(['location','plan','due_date']),
+ 'Tagihan'=>DB::table('invoices as i')->leftJoin('manual_payments as p','p.invoice_id','=','i.id')->where('i.user_id',$id)->orderByDesc('i.id')->limit(50)->get(['i.location','i.amount','i.due_date',DB::raw("CASE WHEN p.invoice_id IS NULL THEN 'Belum lunas' ELSE 'Lunas' END AS status")]),
+ 'Tiket'=>DB::table('support_tickets as t')->where('t.user_id',$id)->orderByDesc('updated_at')->limit(50)->get(['subject','status',DB::raw('(SELECT body FROM ticket_posts WHERE ticket_id=t.id ORDER BY id DESC LIMIT 1) AS message')]),
+ 'Notifikasi'=>DB::table('local_notices')->where('user_id',$id)->orderByDesc('id')->limit(50)->get(['body','created_at'])
+ ])->header('Cache-Control','no-store');
+})->whereIn('action',['login','logout','ticket','home'])->middleware('throttle:30,1');
