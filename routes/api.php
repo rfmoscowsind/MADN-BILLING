@@ -17,6 +17,10 @@ Route::post('/v1/mobile/{action}', function(Request $r,string $action){
  $key='mobile:'.hash('sha256',(string)$r->bearerToken());
  $id=Cache::get($key);
  abort_unless($id&&DB::table('users')->where('id',$id)->where('is_admin',false)->exists(),401);
+ if(!in_array($action,['home','logout','ticket'],true)){
+    $r->setUserResolver(fn()=>(object)['id'=>$id,'is_admin'=>false]);
+    return response()->json(\App\MobilePortal::handle($r,$action,$id))->header('Cache-Control','no-store');
+ }
  if($action==='logout'){Cache::forget($key);return ['ok'=>true];}
  if($action==='ticket'){
     $d=$r->validate(['subject'=>'required|string|max:120','body'=>'required|string|max:3000']);
@@ -32,5 +36,5 @@ Route::post('/v1/mobile/{action}', function(Request $r,string $action){
  'Tiket'=>DB::table('support_tickets as t')->where('t.user_id',$id)->orderByDesc('updated_at')->limit(50)->get(['subject','status',DB::raw('(SELECT body FROM ticket_posts WHERE ticket_id=t.id ORDER BY id DESC LIMIT 1) AS message')]),
  'Notifikasi'=>DB::table('local_notices')->where('user_id',$id)->orderByDesc('id')->limit(50)->get(['body','created_at'])
  ])->header('Cache-Control','no-store');
-})->whereIn('action',['login','logout','ticket','home'])->middleware('throttle:30,1');
+})->whereIn('action',['login','logout','ticket','home','profile','subscriptions','packages','invoices','payments','devices','usage','tickets','thread','reply','notifications','read','dns','checkout','payment-status'])->middleware('throttle:30,1,mobile-qa:');
 Route::post('/v1/qa/tripay', fn(Request $r)=>\App\QaCycle::callback($r));
