@@ -4,6 +4,18 @@ use Illuminate\Support\Facades\{Route,DB,Cache,Hash};
 use Illuminate\Http\Request;
 Route::get('/v1/health/ready', ReadinessController::class);
 
+Illuminate\Support\Facades\RateLimiter::for('qa-mobile',function(Request $r){
+    $token=(string)$r->bearerToken();
+    $uid=$token!==''?Cache::get('mobile:'.hash('sha256',$token)):null;
+    $limit=Illuminate\Cache\RateLimiting\Limit::class;
+    if($r->route('action')==='login')return $limit::perMinute(10)->by('login:'.$r->ip());
+    if(!$uid)return $limit::perMinute(30)->by('anonymous:'.$r->ip());
+    $action=$r->route('action');
+    if($action==='logout')return $limit::perMinute(10)->by('logout:'.$uid);
+    if(in_array($action,['ticket','reply','checkout','dns','read'],true))return $limit::perMinute(30)->by('write:'.$uid);
+    return $limit::perMinute(120)->by('read:'.$uid);
+});
+
 Route::post('/v1/mobile/{action}', function(Request $r,string $action){
  abort_unless(app()->environment('local','testing'),404);
  if($action==='login'){
@@ -36,5 +48,5 @@ Route::post('/v1/mobile/{action}', function(Request $r,string $action){
  'Tiket'=>DB::table('support_tickets as t')->where('t.user_id',$id)->orderByDesc('updated_at')->limit(50)->get(['subject','status',DB::raw('(SELECT body FROM ticket_posts WHERE ticket_id=t.id ORDER BY id DESC LIMIT 1) AS message')]),
  'Notifikasi'=>DB::table('local_notices')->where('user_id',$id)->orderByDesc('id')->limit(50)->get(['body','created_at'])
  ])->header('Cache-Control','no-store');
-})->whereIn('action',['login','logout','ticket','home','profile','subscriptions','packages','invoices','payments','devices','usage','tickets','thread','reply','notifications','read','dns','checkout','payment-status'])->middleware('throttle:30,1,mobile-qa:');
+})->whereIn('action',['login','logout','ticket','home','profile','subscriptions','packages','invoices','payments','devices','usage','tickets','thread','reply','notifications','read','dns','checkout','payment-status'])->middleware('throttle:qa-mobile');
 Route::post('/v1/qa/tripay', fn(Request $r)=>\App\QaCycle::callback($r));
