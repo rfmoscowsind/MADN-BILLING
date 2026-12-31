@@ -38,7 +38,7 @@ Route::middleware('auth')->group(function () {
             ->leftJoin('devices as d', 'd.subscription_id', '=', 's.id')
             ->when(!$admin, fn ($query) => $query->where('s.user_id', $user->id))
             ->orderBy('s.id')->orderBy('d.id')
-            ->get(['s.id', 's.location', 's.plan', 's.speed', 's.price', 's.due_date', 'u.name as owner',
+            ->get(['s.id', 's.location', 's.plan', 's.speed', 's.upload_speed', 's.access_medium', 's.price', 's.due_date', 'u.name as owner',
                 'd.model', 'd.serial', 'd.observed_at',
                 DB::raw("case when d.observed_at >= now() - interval '5 minutes' then d.online end as online")]);
 
@@ -107,8 +107,9 @@ Route::post('/admin/operations/{action}',function(Request $request,string $actio
     }
     try { $profiles=$router->profiles(); }
     catch(Throwable $e) { $profiles=[]; }
-    if ($action==='plans') return ['profiles'=>$profiles,'rows'=>DB::table('plans')->orderBy('speed')->orderBy('name')->get()];
+    if ($action==='plans') return ['profiles'=>$profiles,'rows'=>DB::table('plans')->orderBy('speed')->orderBy('name')->get(['id','name','speed','upload_speed','price','profile','active'])];
     $data=$request->validate(['name'=>'required|string|max:100','speed'=>'required|integer|min:1|max:100000',
+        'upload_speed'=>'sometimes|nullable|integer|min:1|max:100000',
         'price'=>'required|integer|min:0|max:999999999999','profile'=>'required|string|max:255']);
     if (!in_array($data['profile'],$profiles,true)) return response()->json(['message'=>'Profil tidak tersedia di MikroTik.'],422);
     try {

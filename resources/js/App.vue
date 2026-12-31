@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-type Row = {inform?:boolean,id:number,location:string,owner:string,plan:string,due_date:string|null,model:string|null,serial:string|null,online:boolean|null,observed_at:string|null}
+type Row = {inform?:boolean,id:number,location:string,owner:string,plan:string,due_date:string|null,model:string|null,serial:string|null,online:boolean|null,observed_at:string|null,speed?:number|null,upload_speed?:number|null,access_medium?:string|null,price?:number|null}
 const {portal:p, csrf, error, phone} = JSON.parse(document.getElementById('app')!.dataset.state!)
 const rows:Row[] = p?.rows ?? []
 const services = [...new Map(rows.map(r=>[r.id,r])).values()]
@@ -27,6 +27,7 @@ const inventory = computed(()=> (p?.network?.[source.value]?.rows ?? []).filter(
 const stamp = (v:string)=> v ? new Date(v).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'})+' WIB' : 'Belum sinkron'
 const show = ref(false)
 const date = (value:string) => new Date(value).toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'})
+const medium = (value:string|null|undefined) => ({gpon:'GPON/ONT',ethernet:'Media converter/Active Ethernet',wireless:'Wireless/AP',other:'Lainnya'} as Record<string,string>)[value||''] || 'Belum diketahui'
 </script>
 <template>
 <div v-if="!p" class="login">
@@ -90,7 +91,7 @@ const date = (value:string) => new Date(value).toLocaleDateString('id-ID',{day:'
 <tbody><tr v-for="(row,i) in inventory" :key="i"><td>{{row[0]}}</td><td>{{row[1]}}</td><td>{{source==='acs'?stamp(row[2]):row[2]}}</td></tr></tbody></table></div>
 </section></template>
 <div v-else class="grid">
-<div v-for="r in services" :key="r.id" class="hero"><small>{{r.location}}</small><strong class="value">{{r.plan}}</strong><p v-if="r.speed">{{r.speed}} Mbps · Rp{{Number(r.price).toLocaleString('id-ID')}}</p>Jatuh tempo · {{r.due_date?date(r.due_date):'Belum diatur'}}</div>
+<div v-for="r in services" :key="r.id" class="hero"><small>{{r.location}}</small><strong class="value">{{r.plan}}</strong><p v-if="r.speed!=null">Unduh {{r.speed}} Mbps · Unggah {{r.upload_speed==null?'belum diketahui':r.upload_speed+' Mbps'}} · Rp{{Number(r.price).toLocaleString('id-ID')}}</p><small>Media akses · {{medium(r.access_medium)}}</small>Jatuh tempo · {{r.due_date?date(r.due_date):'Belum diatur'}}</div>
 </div>
 <section v-if="!p.admin" class="wide">
 <div class="row between"><h2>Perangkat {{p.admin?'pelanggan':'saya'}} · {{devices.length}}</h2><input type="search" v-model="search" aria-label="Cari perangkat" placeholder="Cari lokasi, model, serial"></div>

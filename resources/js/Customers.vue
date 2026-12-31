@@ -7,6 +7,7 @@ const choice=ref<any>(null)
 const selected=computed(()=>customers.value.find(c=>c.id===current.value))
 const list=computed(()=>customers.value.filter(c=>(c.name+' '+c.phone+' '+(c.email||'')).toLowerCase().includes(search.value.trim().toLowerCase())))
 const owned=computed(()=>services.value.filter(s=>s.user_id===current.value))
+const medium=(value:string|null|undefined)=>({gpon:'GPON/ONT',ethernet:'Media converter/Active Ethernet',wireless:'Wireless/AP',other:'Lainnya'} as Record<string,string>)[value||'']||'Belum diketahui'
 let timer: ReturnType<typeof setTimeout>
 onUnmounted(()=>clearTimeout(timer))
 function changed(event:Event) {
@@ -44,7 +45,9 @@ async function run(action:string,event?:Event) {
    await api(action,{subscription:target.value,choice:choice.value,serial:serial.value.trim()})
    open();note.value='Perangkat berhasil diikat.'
   } else if(event){
-   const result=await api(action,{...Object.fromEntries(new FormData(event.target as HTMLFormElement)),user_id:current.value})
+   const payload:any=Object.fromEntries(new FormData(event.target as HTMLFormElement))
+   if(action==='subscribe'&&!payload.access_medium)payload.access_medium=null
+   const result=await api(action,{...payload,user_id:current.value})
    if(result.customer){current.value=result.customer;search.value=''}
    open(result.subscription?'bind':'subscribe',result.subscription)
    note.value=result.subscription?'Langganan tersimpan.':'Profil tersimpan.'
@@ -74,7 +77,7 @@ onMounted(()=>run('list'))
 <label>Nama<input required name="name"></label><label>Nomor HP<input type="tel" required name="phone"></label><label>Email (opsional)<input type="email" name="email"></label>
 <button :disabled="busy" class="primary">Simpan profil</button></form>
 <form v-else-if="mode==='subscribe'" @submit.prevent="run('subscribe',$event)">
-<label>Lokasi<input required name="location" placeholder="Rumah atau toko"></label><label>Paket<select required name="plan_id" style="display:block;width:100%"><option value="">{{plans.length?'Pilih paket':'Buat paket aktif di menu Paket'}}</option><option v-for="p in plans" :key="p.id" :value="p.id">{{p.name}} · {{p.speed}} Mbps · Rp{{Number(p.price).toLocaleString('id-ID')}}</option></select></label><label>Jatuh tempo<input type="date" name="due_date"></label>
+<label>Lokasi<input required name="location" placeholder="Rumah atau toko"></label><label>Paket<select required name="plan_id" style="display:block;width:100%"><option value="">{{plans.length?'Pilih paket':'Buat paket aktif di menu Paket'}}</option><option v-for="p in plans" :key="p.id" :value="p.id">{{p.name}} · Unduh {{p.speed}} Mbps · Unggah {{p.upload_speed==null?'belum diketahui':p.upload_speed+' Mbps'}} · Rp{{Number(p.price).toLocaleString('id-ID')}}</option></select></label><label>Jatuh tempo<input type="date" name="due_date"></label><label>Media akses (opsional)<select name="access_medium" style="display:block;width:100%"><option value="">Belum diketahui</option><option value="gpon">GPON/ONT</option><option value="ethernet">Media converter/Active Ethernet</option><option value="wireless">Wireless/AP</option><option value="other">Lainnya</option></select></label>
 <button class="primary" :disabled="busy">Simpan langganan</button></form>
 <form v-else-if="mode==='bind'" @submit.prevent="run('lookup')">
 <h3>{{owned.find(s=>s.id===target)?.location}} · Binding ONT</h3>
@@ -86,8 +89,8 @@ onMounted(()=>run('list'))
 <button v-if="choice" type="button" class="primary" :disabled="busy" @click="run('bind')">Ikat ke {{selected.name}} · {{owned.find(s=>s.id===target)?.location}}</button>
 </form>
 <template v-else>
-<div v-for="s in owned" :key="s.id" class="line row between"><div><b>{{s.location}} · {{s.plan}}</b><small v-if="s.plan_id">{{s.speed}} Mbps · Rp{{Number(s.price).toLocaleString('id-ID')}} · {{s.profile}}</small><small>Jatuh tempo {{s.due_date || 'belum diatur'}}</small>
-<p v-if="s.device">{{s.model}} · {{s.serial}}</p><small v-if="s.method">{{s.method}} · {{s.identity}} · {{s.wan_ip}}</small></div>
+<div v-for="s in owned" :key="s.id" class="line row between"><div><b>{{s.location}} · {{s.plan}}</b><small v-if="s.plan_id">Unduh {{s.speed}} Mbps · Unggah {{s.upload_speed==null?'belum diketahui':s.upload_speed+' Mbps'}} · Rp{{Number(s.price).toLocaleString('id-ID')}} · {{s.profile}}</small><small>Media akses · {{medium(s.access_medium)}}</small><small>Jatuh tempo {{s.due_date || 'belum diatur'}}</small>
+<p v-if="s.device">{{s.model}} · {{s.serial}}</p><small v-if="s.method">Metode perangkat · {{s.method}} · {{s.identity}} · {{s.wan_ip}}</small></div>
 <button v-if="!s.device" @click="open('bind',s.id)">Ikat ONT</button><span class="pill" v-else>Terikat</span></div>
 <p v-if="selected && !owned.length" class="muted">Belum ada langganan.</p></template>
 <p role="status" :class="error?'red':'green'">{{busy?'Memproses…':error || note}}</p>

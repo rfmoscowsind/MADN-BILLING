@@ -14,19 +14,20 @@ Route::post('/admin/customers/{action}', function (Request $request, string $act
             return ['customer'=>$id];
         }
         if ($action==='subscribe') {
-            $data = $request->validate(['user_id'=>'required|integer','location'=>'required|string|max:100','plan_id'=>'required|integer','due_date'=>'nullable|date_format:Y-m-d']);
+            $data = $request->validate(['user_id'=>'required|integer','location'=>'required|string|max:100','plan_id'=>'required|integer','access_medium'=>'sometimes|nullable|in:gpon,ethernet,wireless,other','due_date'=>'nullable|date_format:Y-m-d']);
             abort_unless(DB::table('users')->where('id',$data['user_id'])->where('is_admin',false)->exists(),404);
             return DB::transaction(function() use ($data){
                 $plan=DB::table('plans')->where('id',$data['plan_id'])->where('active',true)->sharedLock()->first();
                 if (!$plan) return response()->json(['message'=>'Pilih paket aktif.'],422);
                 return ['subscription'=>DB::table('subscriptions')->insertGetId($data+[
-                    'plan'=>$plan->name,'price'=>$plan->price,'speed'=>$plan->speed,'profile'=>$plan->profile
+                    'plan'=>$plan->name,'price'=>$plan->price,'speed'=>$plan->speed,'access_medium'=>$data['access_medium'] ?? null,
+                    'upload_speed'=>$plan->upload_speed,'profile'=>$plan->profile
                 ])];
             });
         }
         if ($action==='list') {
             return response()->json([
-                'plans'=>DB::table('plans')->where('active',true)->orderBy('speed')->get(),
+                'plans'=>DB::table('plans')->where('active',true)->orderBy('speed')->get(['id','name','speed','upload_speed','price','profile']),
                 'customers'=>DB::table('users')->where('is_admin',false)->orderBy('name')->get(['id','name','phone','email']),
                 'services'=>DB::table('subscriptions as s')->leftJoin('devices as d','d.subscription_id','=','s.id')
                     ->orderBy('s.id')->get(['s.*','d.id as device','d.serial','d.model','d.method','d.identity','d.wan_ip']),

@@ -22,11 +22,11 @@ async function call(action:string,data={}){
  if(!res.ok)throw Error(result.message || 'Permintaan gagal')
  return result
 }
-async function refresh(action='',data={}){
+async function refresh(action='',data:any={}){
  if(busy.value)return
  busy.value=true;error.value='';notice.value=''
  try{
-  if(action){await call(action,data);draft.value=null;notice.value='Perubahan tersimpan.';query.value=''}
+  if(action){const payload=action==='save'?{...data,upload_speed:data.upload_speed===''||data.upload_speed==null?null:Number(data.upload_speed)}:data;await call(action,payload);draft.value=null;notice.value='Perubahan tersimpan.';query.value=''}
   const result=await call(plans?'plans':olt?'olt':'traffic')
   sources.value=result.sources||{};profiles.value=result.profiles||[];rows.value=result.rows;state.value=result.state
  }catch(e){error.value=e instanceof Error?e.message:'Koneksi gagal'}
@@ -46,20 +46,21 @@ onUnmounted(()=>clearInterval(timer))
 <div class="row"><select v-if="!olt && !plans" v-model="filter" aria-label="Filter binding"><option value="">Semua queue</option><option value="linked">Terikat</option><option value="free">Belum terikat</option></select><select v-if="olt" v-model="filter" aria-label="Filter OLT"><option value="">Semua OLT</option><option v-for="o in [...new Set(rows.map(r=>r.olt))]" :key="o">{{o}}</option></select>
 <input type="search" v-model="query" :placeholder="plans?'Cari paket atau profil':olt?'Cari serial atau ONU':'Cari IP atau username'" aria-label="Cari">
 <button :disabled="busy" @click="refresh()">Muat ulang</button>
-<button v-if="plans" class="primary" :disabled="busy || !profiles.length" @click="draft={name:'',speed:'',price:'',profile:''}">+ Paket</button></div></div>
+<button v-if="plans" class="primary" :disabled="busy || !profiles.length" @click="draft={name:'',speed:'',upload_speed:null,price:'',profile:''}">+ Paket</button></div></div>
 <p role="status" :class="error?'red':'green'">{{error||notice||(busy?'Memuat…':'')}}</p>
 <p v-if="plans && !busy && !profiles.length" class="red">Profil belum terbaca. Periksa koneksi MikroTik di Pengaturan.</p>
 <form v-if="draft" @submit.prevent="refresh('save',draft)">
 <label>Nama paket<input v-model.trim="draft.name" maxlength="100" required></label>
-<label>Kecepatan (Mbps)<input type="number" min="1" v-model.number="draft.speed" required></label>
+<label>Unduh (Mbps)<input type="number" min="1" v-model.number="draft.speed" required></label>
+<label>Unggah (Mbps, opsional)<input type="number" min="1" max="100000" step="1" v-model.number="draft.upload_speed"><small>Kosong berarti belum diketahui.</small></label>
 <label>Harga (Rp)<input type="number" min="0" v-model.number="draft.price" required></label>
 <label>Profil PPPoE<select v-model="draft.profile" required><option value="">Pilih profil</option><option v-for="p in profiles" :key="p">{{p}}</option></select></label>
 <div class="row"><button type="button" @click="draft=null">Batal</button><button class="primary" :disabled="busy">Simpan</button></div>
 </form>
 <div class="scroll"><table>
-<thead><tr><th v-for="h in plans?['Nama paket','Mbps','Harga','Profil PPPoE','Status','Aksi']:olt?['OLT','PON / ONU','Serial','Status','RX ONU','Alasan terakhir','Status dibaca','Optik dibaca']:['Identitas','Upload','Download','Δ naik / turun (B)','Uptime','Dibaca']" :key="h">{{h}}</th></tr></thead>
+<thead><tr><th v-for="h in plans?['Nama paket','Unduh Mbps','Unggah Mbps','Harga','Profil PPPoE','Status','Aksi']:olt?['OLT','PON / ONU','Serial','Status','RX ONU','Alasan terakhir','Status dibaca','Optik dibaca']:['Identitas','Upload','Download','Δ naik / turun (B)','Uptime','Dibaca']" :key="h">{{h}}</th></tr></thead>
 <tbody><tr v-for="r in visible" :key="r.source_key||r.id||r.device_id||r.olt+'-'+r.pon+'-'+r.onu+'-'+r.serial">
-<template v-if="plans"><td><b>{{r.name}}</b></td><td>{{r.speed}}</td><td>Rp{{number(r.price)}}</td><td>{{r.profile}}</td><td><span class="pill" :class="{warn:!r.active}">{{r.active?'Aktif':'Nonaktif'}}</span></td>
+<template v-if="plans"><td><b>{{r.name}}</b></td><td>{{r.speed}}</td><td>{{r.upload_speed==null?'Belum diketahui':r.upload_speed}}</td><td>Rp{{number(r.price)}}</td><td>{{r.profile}}</td><td><span class="pill" :class="{warn:!r.active}">{{r.active?'Aktif':'Nonaktif'}}</span></td>
 <td><button class="link" @click="draft={...r}">Edit</button><button :disabled="busy" @click="refresh('toggle',{id:r.id,active:!r.active})">{{r.active?'Nonaktifkan':'Aktifkan'}}</button></td></template>
 <template v-else-if="olt"><td>{{r.olt}}</td><td>{{r.pon}} / {{r.onu}}</td><td>{{r.serial||'—'}}</td><td><span class="pill" :class="{warn:!['working','Online'].includes(r.status)||stale(r.statusTime||r.time,900000)}">{{stale(r.statusTime||r.time,900000)?'Data lama':r.status||'Belum diketahui'}}</span></td><td>{{r.rx==null?'—':r.rx+' dBm'}}</td><td>{{r.reason||'—'}}</td><td>{{date(r.statusTime||(r.status?r.time:null))}}</td><td :class="{red:stale(r.time,900000)}">{{date(r.time)}}</td></template>
 <template v-else><td>{{r.identity}}<small>{{r.method}} {{r.linked===false?'· Belum terikat':''}} {{stale(r.sampled_at,30000)?'· Data lama':''}}</small></td><td>{{number(r.up_bps)}} bps</td><td>{{number(r.down_bps)}} bps</td><td>{{number(r.up_delta)}} / {{number(r.down_delta)}}<small v-if="r.quality==='gap'||r.quality==='counter_reset'">{{r.quality==='gap'?'Jeda polling':'Counter direset'}}</small></td><td>{{r.uptime||'—'}}</td><td>{{date(r.sampled_at)}}</td></template>
