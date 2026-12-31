@@ -8,6 +8,18 @@ use Illuminate\Support\Facades\Http;
 
 final class QaCycle
 {
+    // Use the oldest open invoice snapshot, even if the current plan has since changed.
+    public static function quotes()
+    {
+        $open=DB::table('invoices as i')->leftJoin('manual_payments as p','p.invoice_id','=','i.id')
+            ->whereNull('p.invoice_id')->selectRaw('DISTINCT ON (i.subscription_id) i.subscription_id, i.id AS invoice_id, i.amount, i.due_date')
+            ->orderBy('i.subscription_id')->orderBy('i.due_date')->orderBy('i.id');
+        return DB::table('subscriptions as sub')->leftJoinSub($open,'bill','bill.subscription_id','=','sub.id')
+            ->selectRaw("sub.id,bill.invoice_id,coalesce(bill.due_date,sub.due_date) as due_date,
+                coalesce(bill.amount,case when sub.billing_mode='postpaid' then 0 else sub.price+
+                coalesce((select sum((e->>'amount')::bigint) from jsonb_array_elements(sub.extras) e),0) end) as price");
+    }
+
     public static function signature(string $body): string
     {
         return hash_hmac('sha256', $body, hash_hmac('sha256', 'madn-local-gateway-v1', app('encrypter')->getKey(), true));
@@ -38,6 +50,7 @@ final class QaCycle
 
     public static function renew($s,$row): array
     {
+        if($s->billing_mode==='postpaid')return ['blocked'=>false,'dispatch_at'=>null,'next_due'=>$s->due_date];
         $today=Day::parse($row->clock_date??'today','Asia/Jakarta');
         $due=Day::parse($s->due_date??'today','Asia/Jakarta');
         $base=$today->gt($due)?$today:$due;
@@ -49,9 +62,10 @@ final class QaCycle
     public static function tick(bool $dispatch=true): void
     {
         abort_unless(app()->environment('local','testing'),404);
+        $quotes=self::quotes()->toSql();
         DB::update("UPDATE qa_scenarios q SET blocked=(q.payment <> 'PAID' AND
             COALESCE(q.clock_date,(now() AT TIME ZONE 'Asia/Jakarta')::date)>=s.due_date+2)
-            FROM subscriptions s WHERE q.subscription_id=s.id AND q.scheduled AND s.due_date IS NOT NULL
+            FROM ($quotes) s WHERE q.subscription_id=s.id AND q.scheduled AND s.due_date IS NOT NULL
             AND q.blocked IS DISTINCT FROM (q.payment <> 'PAID' AND COALESCE(q.clock_date,(now() AT TIME ZONE 'Asia/Jakarta')::date)>=s.due_date+2)");
         foreach([21,23] as $node){
             DB::update("UPDATE qa_scenarios SET dns$node=dns WHERE NOT down$node AND dns$node<>dns");

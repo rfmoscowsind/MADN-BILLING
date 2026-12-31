@@ -47,15 +47,16 @@ const spec=ref<P>({}),notice=ref('')
 function optics(p:P){return typeof p.optical==='string'?JSON.parse(p.optical):p.optical||{}}
 function ratio(p:P){if(optics(p).outputs?.length)return optics(p).outputs.length+" output kustom";const x=optics(p).local;return x!=null?x+':'+(100-x).toFixed(2).replace(/\.00$/,''):p.splitter_ratio?'1:'+p.splitter_ratio:undefined}
 const trace=computed(()=>{
- let p=picked.value,loss=0,length=0,complete=true
+ let p=picked.value,loss=0,length=0,complete=true,extra=0
  const list:string[]=[],seen=new Set()
  while(p&&!seen.has(p.id)){
   seen.add(p.id);list.unshift(name(p))
   const o=optics(p)
+  extra+=Number(o.loss||0)
   loss+=Number(o.loss||0)
   if(p.kind==='OLT'){
    const total=loss+length*Number(o.fiber||0)/1000
-   return {list,length,loss,total:complete&&o.fiber!=null?total:null,rx:complete&&o.tx!=null&&o.fiber!=null?Number(o.tx)-total:null}
+   return {list,length,loss,extra,fiber:o.fiber==null?null:length*Number(o.fiber)/1000,total:complete&&o.fiber!=null?total:null,rx:complete&&o.tx!=null&&o.fiber!=null?Number(o.tx)-total:null}
   }
   const a=byId(p.parent_id)
   if(!a)break
@@ -77,7 +78,7 @@ const trace=computed(()=>{
   else if(a.kind!=='OLT')complete=false
   p=a
  }
- return {list,length,loss,total:null,rx:null}
+ return {list,length,loss,extra,fiber:null,total:null,rx:null}
 })
 function addOutput(){
  const outs=spec.value.outputs??=[]
@@ -116,6 +117,7 @@ onUnmounted(()=>{clearPreview();map?.stop();map?.remove()})
 <dialog ref="dlg"><div v-if="picked"><header><div><small>Detail jaringan</small><h2>{{kind(picked)}} · {{name(picked)}}</h2></div><button @click="dlg?.close()">Tutup</button></header><dl><template v-if="picked.legacy_id"><dt>Sumber</dt><dd>Billing lama · {{bends(picked).length?'jalur tersimpan':'garis langsung'}}</dd></template><dt>Induk</dt><dd>{{parent?`${kind(parent)} · ${name(parent)}`:'Tidak ada'}}</dd><template v-for="[label,value] in [['Customer ID',get(picked,'customer_id','id_pelanggan')],['PPPoE',get(picked,'pppoe','pppoe_username')],['Billing',get(picked,'billing_status','status')],['Port fisik ke induk',get(picked,'parent_port')??'Tidak bernomor / tidak tercatat'],['Kapasitas / anak terpasang',get(picked,'capacity','kapasitas')==null?`Tidak dicatat / ${usedCapacity(picked)}`:`${usedCapacity(picked)} / ${get(picked,'capacity','kapasitas')}`],['Rasio',ratio(picked)],['Optical RX',kind(picked)==='Pelanggan'?rxText(picked):null],['Sampel WIB',picked.optical_rx_sampled_at?new Date(picked.optical_rx_sampled_at).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'}):null]]" :key="label"><template v-if="value!=null"><dt>{{label}}</dt><dd>{{value}}</dd></template></template><dt>Koordinat</dt><dd>{{coords(picked)?.map(x=>x.toFixed(6)).join(', ')??'Tidak tersedia'}}</dd></dl><section class="optics">
 <b>{{trace.list.join(' → ')}}</b>
 <p>{{fmt(trace.length)}} · {{trace.total==null?'Redaman parsial ≥ '+trace.loss.toFixed(2):'Estimasi redaman '+trace.total.toFixed(2)}} dB</p>
+<dl class="budget"><dt>Splitter ideal</dt><dd>{{(trace.loss-trace.extra).toFixed(2)}} dB</dd><dt>Serat</dt><dd>{{trace.fiber==null?'Belum diatur':trace.fiber.toFixed(2)+' dB'}}</dd><dt>Tambahan</dt><dd>{{trace.extra.toFixed(2)}} dB</dd></dl>
 <p v-if="trace.rx!=null">Estimasi RX {{trace.rx.toFixed(2)}} dBm <span v-if="picked.optical_rx!=null">· Selisih aktual {{(Number(picked.optical_rx)-trace.rx).toFixed(2)}} dB</span></p>
 <small>Estimasi memakai pembagian daya ideal, panjang peta dan rugi tambahan yang diisi. Parameter kosong dapat membuat hasil parsial.</small>
 <template v-if="picked.kind!=='Pelanggan'">

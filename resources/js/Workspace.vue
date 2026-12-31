@@ -2,11 +2,23 @@
 import {ref,onMounted,onUnmounted,defineAsyncComponent} from 'vue'
 const MapEditor=defineAsyncComponent(()=>import('./MapEditor.vue'))
 const {page,admin,csrf}=defineProps<{page:string,admin:boolean,csrf:string}>()
+const staff=ref<any[]>([]),upload=ref<HTMLInputElement>()
 const rows=ref<any[]>([]),posts=ref<any[]>([]),ticket=ref<any>(),subject=ref(''),body=ref(''),error=ref(''),busy=ref(false),note=ref('')
 const date=(s:string)=>new Date(s).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'})
 async function call(action:string,data:any={}){
  if(!admin&&page==='Simulasi')action='my-'+action
- const res=await fetch('/workspace/'+action,{method:'POST',headers:{Accept:'application/json','Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify(data)})
+ const file=['new','reply'].includes(action)?upload.value?.files?.[0]:null
+ const headers:Record<string,string>={Accept:'application/json','X-CSRF-TOKEN':csrf}
+ let payload:FormData|string
+ if(file){
+   const form=new FormData()
+   for(const k of Object.keys(data))if(data[k]!=null)form.set(k,String(data[k]))
+   form.set('attachment',file);payload=form
+ }else{headers['Content-Type']='application/json';payload=JSON.stringify(data)}
+ const res=await fetch('/workspace/'+action,{method:'POST',headers,body:payload})
+ if(action==='attachment'&&res.ok){
+  const link=document.createElement('a');link.href=URL.createObjectURL(await res.blob());link.download='tiket-'+data.post+(res.headers.get('content-type')?.includes('png')?'.png':'.jpg');link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);return
+ }
  const json=await res.json()
  if(!res.ok)throw Error(res.status>=500?'Layanan belum tersedia.':json.message||'Periksa data.')
  return json
@@ -23,7 +35,8 @@ async function run(action='',data:any={}){
  if(action==='remind')note.value=result.count+' pengingat baru'
  }
  if(page==='Tiket'){
- rows.value=(await call('tickets')).rows
+ const dataList=await call('tickets');rows.value=dataList.rows;staff.value=dataList.staff
+ if(upload.value)upload.value.value=''
  ticket.value=rows.value.find(t=>t.id===id)
  posts.value=id?(await call('thread',{id})).rows:[]
  body.value=''
@@ -51,10 +64,11 @@ onMounted(()=>{if(page!=='GIS')run()})
 <p v-if="!rows.length&&!busy">Belum ada tiket.</p></section>
 <section><div class="row between"><h2>{{ticket?ticket.subject:'Tiket baru'}}</h2>
 <select v-if="admin&&ticket" aria-label="Status tiket" :value="ticket.status" :disabled="busy" @change="run('status',{id:ticket.id,status:($event.target as HTMLSelectElement).value})"><option>Baru</option><option>Diproses</option><option>Selesai</option></select></div>
-<div v-for="post in posts" v-if="ticket" class="post"><small>{{post.name}} · {{date(post.created_at)}}</small>{{post.body}}</div>
-<form v-if="ticket?.status!=='Selesai'" @submit.prevent="run(ticket?'reply':'new',{id:ticket?.id,subject,body})">
+<label v-if="admin&&ticket">Petugas<select :value="ticket.assignee_id??''" :disabled="busy" @change="run('assign',{id:ticket.id,assignee_id:Number(($event.target as HTMLSelectElement).value)||null})"><option value="">Belum ditugaskan</option><option v-for="u in staff" :key="u.id" :value="u.id">{{u.name}}</option></select></label>
+<div v-for="post in posts" v-if="ticket" class="post"><small>{{post.name}} · {{date(post.created_at)}}</small>{{post.body}} <button v-if="post.image_type" @click="call('attachment',{id:ticket.id,post:post.id}).catch(e=>error=e.message)">Unduh gambar</button></div>
+<form :key="ticket?.id??0" v-if="ticket?.status!=='Selesai'" @submit.prevent="run(ticket?'reply':'new',{id:ticket?.id,subject,body})">
 <label v-if="!ticket">Judul<input v-model.trim="subject" required maxlength="120"></label>
-<label>Pesan<textarea v-model.trim="body" required maxlength="3000" rows="4"></textarea></label>
+<label>Pesan<textarea v-model.trim="body" required maxlength="3000" rows="4"></textarea></label><label>Gambar opsional · JPG/PNG, maks. 1 MB<input type="file" accept="image/png,image/jpeg" ref="upload"></label>
 <button class="primary" :disabled="busy">{{ticket?'Balas':'Buat tiket'}}</button></form></section>
 </div>
 <section v-else-if="page==='Notifikasi'"><div class="row between"><h2>{{admin?'Kotak keluar lokal':'Notifikasi'}}</h2><button v-if="admin" :disabled="busy" @click="run('remind')">Cek pengingat</button></div>

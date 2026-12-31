@@ -14,29 +14,48 @@ public static function handle(Request $r,string $action){
  $admin=(bool)$u->is_admin;
  $uid=$u->id;
  $scope=fn($q)=>$q->when(!$admin,fn($q)=>$q->where('user_id',$uid));
+ $image=static function()use($r){
+    if(!$r->hasFile('attachment') && !$r->has('attachment'))return [];
+    $file=$r->validate(['attachment'=>'required|file|mimes:png,jpg,jpeg|max:1024|dimensions:max_width=4096,max_height=4096'])['attachment'];
+    return ['image_type'=>$file->getMimeType(),'attachment'=>base64_encode($file->get())];
+ };
  if($action==='tickets'){
-    return ['rows'=>$scope(DB::table('support_tickets'))->orderByDesc('updated_at')->get()];
+    return ['staff'=>$admin?DB::table('users')->where('is_admin',true)->get(['id','name']):[],'rows'=>$scope(DB::table('support_tickets'))->orderByDesc('updated_at')->get()];
  }
  if($action==='new'){
     $d=$r->validate(['subject'=>'required|string|max:120','body'=>'required|string|max:3000']);
-    return DB::transaction(function()use($d,$uid){
+    return DB::transaction(function()use($d,$uid,$image){
         $id=DB::table('support_tickets')->insertGetId(['user_id'=>$uid,'subject'=>$d['subject']]);
-        DB::table('ticket_posts')->insert(['ticket_id'=>$id,'user_id'=>$uid,'body'=>$d['body']]);
+        DB::table('ticket_posts')->insert(['ticket_id'=>$id,'user_id'=>$uid,'body'=>$d['body']]+$image());
         return ['id'=>$id];
     });
  }
- if(in_array($action,['thread','reply','status'],true)){
-    return DB::transaction(function()use($r,$action,$scope,$admin,$uid){
+ if(in_array($action,['thread','reply','status','assign','attachment'],true)){
+    return DB::transaction(function()use($r,$action,$scope,$admin,$uid,$image){
         $ticket=$scope(DB::table('support_tickets'))->where('id',$r->integer('id'))->lockForUpdate()->first();
         abort_unless($ticket,404);
-        if($action==='thread')return ['rows'=>DB::table('ticket_posts as t')->join('users as u','t.user_id','=','u.id')->where('ticket_id',$ticket->id)->orderBy('t.id')->get(['t.body','t.created_at','u.name','u.is_admin'])];
+        if($action==='assign'){
+            abort_unless($admin,403);
+            $who=$r->validate(['assignee_id'=>'present|nullable|integer'])['assignee_id'];
+            abort_if($who!==null&&!DB::table('users')->where('id',$who)->where('is_admin',true)->exists(),422,'Petugas tidak tersedia.');
+            DB::table('support_tickets')->where('id',$ticket->id)->update(['assignee_id'=>$who,'updated_at'=>now()]);
+            return ['ok'=>true];
+        }
+        if($action==='attachment'){
+            $post=DB::table('ticket_posts')->where('ticket_id',$ticket->id)->whereNotNull('attachment')->find($r->integer('post'));
+            abort_unless($post,404);
+            return response(base64_decode($post->attachment),200,['Content-Type'=>$post->image_type,
+                'Content-Disposition'=>'attachment; filename="ticket-'.$post->id.($post->image_type==='image/png'?'.png':'.jpg').'"',
+                'Cache-Control'=>'private, no-store','X-Content-Type-Options'=>'nosniff']);
+        }
+        if($action==='thread')return ['rows'=>DB::table('ticket_posts as t')->join('users as u','t.user_id','=','u.id')->where('ticket_id',$ticket->id)->orderBy('t.id')->get(['t.id','t.image_type','t.body','t.created_at','u.name','u.is_admin'])];
         if($action==='status'){
             abort_unless($admin,403);
             $status=$r->validate(['status'=>'required|in:Baru,Diproses,Selesai'])['status'];
         }else{
             abort_if($ticket->status==='Selesai',409,'Tiket telah selesai.');
             $body=$r->validate(['body'=>'required|string|max:3000'])['body'];
-            DB::table('ticket_posts')->insert(['ticket_id'=>$ticket->id,'user_id'=>$uid,'body'=>$body]);
+            DB::table('ticket_posts')->insert(['ticket_id'=>$ticket->id,'user_id'=>$uid,'body'=>$body]+$image());
             $status=$admin?'Diproses':$ticket->status;
         }
         DB::table('support_tickets')->where('id',$ticket->id)->update(['status'=>$status,'updated_at'=>now()]);
@@ -263,7 +282,7 @@ public static function handle(Request $r,string $action){
     }catch(\Illuminate\Database\UniqueConstraintViolationException){abort(409,'Nama, port, atau langganan sudah dipakai.');}
  } abort_unless(app()->environment('local','testing'),404);
  if($action==='remind')return ['count'=>LocalNotices::reminders()];
- if($action==='lab')return ['rows'=>DB::table('subscriptions as s')->leftJoin('qa_scenarios as q','s.id','=','q.subscription_id')->when(!$admin,fn($query)=>$query->where('s.user_id',$uid))->orderBy('s.id')->get(['s.id','s.location','s.plan','s.price','s.due_date','q.dns','q.blocked','q.payment','q.reference','q.amount','q.clock_date','q.next_due','q.dns21','q.dns23','q.down21','q.down23','q.scheduled'])];
+ if($action==='lab')return ['rows'=>DB::table('subscriptions as s')->joinSub(QaCycle::quotes(),'quote','quote.id','=','s.id')->leftJoin('qa_scenarios as q','s.id','=','q.subscription_id')->when(!$admin,fn($query)=>$query->where('s.user_id',$uid))->orderBy('s.id')->get(['s.id','s.location','s.plan','quote.price','quote.invoice_id','quote.due_date','q.dns','q.blocked','q.payment','q.reference','q.amount','q.clock_date','q.next_due','q.dns21','q.dns23','q.down21','q.down23','q.scheduled'])];
  abort_unless($action==='simulate',404);
  return DB::transaction(function()use($r,$uid,$admin){
     $s=DB::table('subscriptions')->where('id',$r->integer('id'))->lockForUpdate()->first();
@@ -280,7 +299,7 @@ public static function handle(Request $r,string $action){
     elseif($op==='dns')$values=$r->validate(['dns'=>'required|in:Resolve only,Adblock,Family']);
     elseif(in_array($op,['liveclock','day1','day2'],true)){
         abort_unless($s->due_date,422,'Atur jatuh tempo dahulu.');
-        $due=\Carbon\CarbonImmutable::parse($s->due_date,'Asia/Jakarta');
+        $due=\Carbon\CarbonImmutable::parse(QaCycle::quotes()->where('sub.id',$s->id)->first()->due_date,'Asia/Jakarta');
         $today=$op==='liveclock'?\Carbon\CarbonImmutable::today('Asia/Jakarta'):$due->addDays($op==='day1'?1:2);
         $values=['scheduled'=>true,'clock_date'=>$op==='liveclock'?null:$today->toDateString(),'blocked'=>$old?->payment!=='PAID' && $today->gte($due->addDays(2))];
     }
@@ -288,7 +307,10 @@ public static function handle(Request $r,string $action){
     elseif($op==='checkout'){
         abort_if($old?->payment==='PAID',409,'Reset simulasi untuk mengulang.');
         abort_if($old?->payment==='PENDING',409,'Transaksi masih menunggu.');
-        $amount=$s->price>0?$s->price:$r->validate(['test_amount'=>'required|integer|min:1|max:999999999999'])['test_amount'];
+        $quote=QaCycle::quotes()->where('sub.id',$s->id)->first();
+        abort_if(!$quote->invoice_id && $s->billing_mode==='postpaid',409,'Belum ada tagihan pascabayar.');
+        abort_if(!$admin && $quote->price<=0,422);
+        $amount=$quote->price>0?(int)$quote->price:$r->validate(['test_amount'=>'required|integer|min:1|max:999999999999'])['test_amount'];
         $values=['payment'=>'PENDING','dispatch_at'=>now()->addSeconds(6),'reference'=>(string)Str::uuid(),'amount'=>$amount];
     }else{
         abort_unless($old && $old->reference && $old->reference===$r->input('reference') && $r->integer('amount')===$old->amount,409,'Referensi atau nominal berbeda.');

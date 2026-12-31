@@ -1,0 +1,8 @@
+Endpoint.java
+res/raw/
+classes/
+*.dex
+*.apk
+*.idsig
+*.p12
+*.pass

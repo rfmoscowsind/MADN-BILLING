@@ -22,7 +22,7 @@ final class MobilePortal
             abort_unless($s,404);
             if($action==='usage')return self::usage($s->id,$page,$limit);
             if($action!=='payment-status'){
-                abort_if($action==='checkout' && $s->price<=0,422);
+
                 $r->merge(['id'=>$s->id,'op'=>$action]);
                 Workspace::handle($r,'my-simulate');
             }
