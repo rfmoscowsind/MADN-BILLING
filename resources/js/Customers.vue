@@ -22,7 +22,11 @@ function open(view='',id=0) {
 async function api(action:string,body:any={}) {
  const res=await fetch('/admin/customers/'+action,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-TOKEN':props.csrf},body:JSON.stringify(body)})
  const data=await res.json()
- if(!res.ok) throw Error(data.message || 'Permintaan gagal')
+ if(!res.ok){
+  const message=data.message || 'Permintaan gagal'
+  if(res.status===409 && action==='due-date')throw Error(`Jatuh tempo tidak dapat diubah karena invoice langganan sudah ada. ${message}`)
+  throw Error(message)
+ }
  return data
 }
 async function run(action:string,event?:Event) {
@@ -44,6 +48,11 @@ async function run(action:string,event?:Event) {
   if(action==='bind'){
    await api(action,{subscription:target.value,choice:choice.value,serial:serial.value.trim()})
    open();note.value='Perangkat berhasil diikat.'
+  } else if(action==='due-date'&&event){
+   const payload:any=Object.fromEntries(new FormData(event.target as HTMLFormElement))
+   if(!window.confirm(`Ubah jatuh tempo langganan menjadi ${payload.due_date}?`))return
+   await api('due-date',{id:target.value,due_date:payload.due_date})
+   open();note.value='Jatuh tempo langganan berhasil diperbarui.'
   } else if(event){
    const payload:any=Object.fromEntries(new FormData(event.target as HTMLFormElement))
    if(action==='subscribe'&&!payload.access_medium)payload.access_medium=null
@@ -79,6 +88,10 @@ onMounted(()=>run('list'))
 <form v-else-if="mode==='subscribe'" @submit.prevent="run('subscribe',$event)">
 <label>Lokasi<input required name="location" placeholder="Rumah atau toko"></label><label>Paket<select required name="plan_id" style="display:block;width:100%"><option value="">{{plans.length?'Pilih paket':'Buat paket aktif di menu Paket'}}</option><option v-for="p in plans" :key="p.id" :value="p.id">{{p.name}} · Unduh {{p.speed}} Mbps · Unggah {{p.upload_speed==null?'belum diketahui':p.upload_speed+' Mbps'}} · Rp{{Number(p.price).toLocaleString('id-ID')}}</option></select></label><label>Jatuh tempo<input type="date" name="due_date"></label><label>Media akses (opsional)<select name="access_medium" style="display:block;width:100%"><option value="">Belum diketahui</option><option value="gpon">GPON/ONT</option><option value="ethernet">Media converter/Active Ethernet</option><option value="wireless">Wireless/AP</option><option value="other">Lainnya</option></select></label>
 <button class="primary" :disabled="busy">Simpan langganan</button></form>
+<form v-else-if="mode==='due-date'" @submit.prevent="run('due-date',$event)">
+<h3>Ubah jatuh tempo</h3><small>Jatuh tempo saat ini {{owned.find(s=>s.id===target)?.due_date || 'belum diatur'}}</small>
+<label>Jatuh tempo baru<input type="date" name="due_date" required></label>
+<button class="primary" :disabled="busy">Simpan jatuh tempo</button></form>
 <form v-else-if="mode==='bind'" @submit.prevent="run('lookup')">
 <h3>{{owned.find(s=>s.id===target)?.location}} · Binding ONT</h3>
 <label>Serial ONT<input required :disabled="busy" :value="serial" @input="changed" autocapitalize="characters"></label>
@@ -89,11 +102,11 @@ onMounted(()=>run('list'))
 <button v-if="choice" type="button" class="primary" :disabled="busy" @click="run('bind')">Ikat ke {{selected.name}} · {{owned.find(s=>s.id===target)?.location}}</button>
 </form>
 <template v-else>
-<div v-for="s in owned" :key="s.id" class="line row between"><div><b>{{s.location}} · {{s.plan}}</b><small v-if="s.plan_id">Unduh {{s.speed}} Mbps · Unggah {{s.upload_speed==null?'belum diketahui':s.upload_speed+' Mbps'}} · Rp{{Number(s.price).toLocaleString('id-ID')}} · {{s.profile}}</small><small>Media akses · {{medium(s.access_medium)}}</small><small>Jatuh tempo {{s.due_date || 'belum diatur'}}</small>
+<div v-for="s in owned" :key="s.id" class="line row between"><div><b>{{s.location}} · {{s.plan}}</b><small v-if="s.plan_id">Unduh {{s.speed}} Mbps · Unggah {{s.upload_speed==null?'belum diketahui':s.upload_speed+' Mbps'}} · Rp{{Number(s.price).toLocaleString('id-ID')}} · {{s.profile}}</small><small>Media akses · {{medium(s.access_medium)}}</small><small>Jatuh tempo {{s.due_date || 'belum diatur'}}</small><button type="button" :disabled="busy" :aria-label="'Ubah jatuh tempo '+s.location" @click="open('due-date',s.id)">Ubah jatuh tempo</button>
 <p v-if="s.device">{{s.model}} · {{s.serial}}</p><small v-if="s.method">Metode perangkat · {{s.method}} · {{s.identity}} · {{s.wan_ip}}</small></div>
 <button v-if="!s.device" @click="open('bind',s.id)">Ikat ONT</button><span class="pill" v-else>Terikat</span></div>
 <p v-if="selected && !owned.length" class="muted">Belum ada langganan.</p></template>
-<p role="status" :class="error?'red':'green'">{{busy?'Memproses…':error || note}}</p>
+<p :role="error?'alert':'status'" :class="error?'red':'green'">{{busy?'Memproses…':error || note}}</p>
 </section></div>
 </template>
 <style scoped>

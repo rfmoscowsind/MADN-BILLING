@@ -1,29 +1,326 @@
 <?php
-use Illuminate\Support\Facades\DB;
+
+declare(strict_types=1);
+
 use App\Invoices;
-require 'vendor/autoload.php';
-$app=require 'bootstrap/app.php';
-$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-if (!app()->environment('local','testing') || !str_contains(DB::connection()->getDatabaseName(),'qa')) exit(2);
+use Carbon\CarbonImmutable;
+use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Database\QueryException;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+
+$database = 'madn_m0_1_qa_restore_m0a_20261231T051448Z_189558';
+$environment = [
+    'APP_ENV' => 'testing',
+    'APP_DEBUG' => 'true',
+    'APP_KEY' => 'base64:'.base64_encode(random_bytes(32)),
+    'MAIL_MAILER' => 'log',
+    'DB_CONNECTION' => 'pgsql',
+    'DB_HOST' => '/var/run/postgresql',
+    'DB_PORT' => '5432',
+    'DB_DATABASE' => $database,
+    'DB_USERNAME' => 'madnqa',
+    'DB_PASSWORD' => '',
+];
+foreach ($environment as $key => $value) {
+    putenv("$key=$value");
+    $_ENV[$key] = $value;
+    $_SERVER[$key] = $value;
+}
+
+$base = dirname(__DIR__);
+if (is_file($base.'/bootstrap/cache/config.php')) {
+    throw new RuntimeException('QA copy must not use a config cache.');
+}
+require $base.'/vendor/autoload.php';
+$app = require $base.'/bootstrap/app.php';
+$app->make(Kernel::class)->bootstrap();
+set_exception_handler(static function (Throwable $e): void {
+    fwrite(STDERR, get_class($e).': '.$e->getMessage().PHP_EOL);
+    exit(1);
+});
+
+function qaCheck(bool $condition, string $message): void
+{
+    if (! $condition) {
+        throw new RuntimeException($message);
+    }
+}
+
+function qaHttpStatus(int $expected, callable $action, string $message): void
+{
+    try {
+        $action();
+    } catch (ValidationException|HttpExceptionInterface $e) {
+        $status = $e instanceof ValidationException ? $e->status : $e->getStatusCode();
+        qaCheck($status === $expected, "$message: expected HTTP $expected, got $status");
+
+        return;
+    }
+    throw new RuntimeException("$message: expected HTTP $expected");
+}
+
+function qaUser(bool $admin, string $token): int
+{
+    return DB::table('users')->insertGetId([
+        'name' => 'QA invoice '.$token,
+        'phone' => '+628'.random_int(1000000000, 9999999999),
+        'password' => bcrypt('synthetic-only'),
+        'is_admin' => $admin,
+        'created_at' => now(),
+    ]);
+}
+
+function qaSubscription(int $userId, string $due, string $label): int
+{
+    $row = [
+        'user_id' => $userId,
+        'location' => 'QA synthetic '.$label,
+        'plan' => 'QA synthetic plan',
+        'price' => 123456,
+        'due_date' => $due,
+    ];
+    if (Schema::hasColumn('subscriptions', 'due_day_anchor')) {
+        $row['due_day_anchor'] = (int) CarbonImmutable::parse($due, 'Asia/Jakarta')->day;
+    }
+
+    return DB::table('subscriptions')->insertGetId($row);
+}
+
+function qaRouteAction(string $action, array $input, object $user): mixed
+{
+    $request = Request::create('/admin/customers/'.$action, 'POST', $input);
+    $request->setUserResolver(static fn () => $user);
+    $route = app('router')->getRoutes()->match($request);
+
+    return app()->call($route->getAction('uses'), ['request' => $request, 'action' => $action]);
+}
+
+function qaInvoiceLockIntegration(): void
+{
+    $originalDefaultConnection = DB::getDefaultConnection();
+    $connectionConfig = config('database.connections.pgsql');
+    config([
+        'database.connections.qa_invoice_issue' => $connectionConfig,
+        'database.connections.qa_invoice_probe' => $connectionConfig,
+    ]);
+    DB::purge('qa_invoice_issue');
+    DB::purge('qa_invoice_probe');
+    $issueConnection = DB::connection('qa_invoice_issue');
+    $probeConnection = DB::connection('qa_invoice_probe');
+    qaCheck(
+        (int) $issueConnection->selectOne('SELECT pg_backend_pid() AS pid')->pid !== (int) $probeConnection->selectOne('SELECT pg_backend_pid() AS pid')->pid,
+        'invoice issue and admin handler did not use independent PostgreSQL connections',
+    );
+
+    $probeConnection->beginTransaction();
+    $issueConnection->beginTransaction();
+    try {
+        $target = $probeConnection->table('subscriptions as s')
+            ->join('users as u', 'u.id', '=', 's.user_id')
+            ->where('u.is_admin', false)
+            ->whereNotExists(static function ($query) {
+                $query->selectRaw('1')->from('invoices')->whereColumn('invoices.subscription_id', 's.id');
+            })
+            ->orderBy('s.id')
+            ->first(['s.id', 's.due_date']);
+        $adminId = $probeConnection->table('users')->where('is_admin', true)->value('id');
+        qaCheck($target !== null && $adminId !== null, 'committed admin and invoice-free subscription are required for lock integration test');
+        $dueDate = CarbonImmutable::parse($target->due_date, 'Asia/Jakarta')->addDay()->toDateString();
+
+        // Keep Invoices::issue()'s real advisory xact lock held by this outer transaction.
+        DB::setDefaultConnection('qa_invoice_issue');
+        Invoices::issue();
+        qaCheck($issueConnection->transactionLevel() === 1, 'Invoices::issue did not preserve the lock-holding transaction');
+        DB::setDefaultConnection('qa_invoice_probe');
+        $probeConnection->beginTransaction();
+        try {
+            $probeConnection->statement("SET LOCAL lock_timeout = '150ms'");
+            $lockState = null;
+            try {
+                qaRouteAction('due-date', ['id' => (int) $target->id, 'due_date' => $dueDate], (object) ['id' => (int) $adminId, 'is_admin' => true]);
+            } catch (QueryException $e) {
+                $lockState = (string) $e->getCode();
+            }
+            qaCheck($lockState === '55P03', 'admin due-date handler did not fail with lock-timeout SQLSTATE 55P03; got '.var_export($lockState, true));
+            qaCheck($probeConnection->table('subscriptions')->where('id', $target->id)->value('due_date') === $target->due_date, 'contended handler changed the subscription');
+            qaCheck(! $probeConnection->table('subscription_due_date_audits')->where('subscription_id', $target->id)->where('new_due_date', $dueDate)->exists(), 'contended handler wrote an audit row');
+        } finally {
+            if ($probeConnection->transactionLevel() > 0) {
+                $probeConnection->rollBack();
+            }
+        }
+
+        DB::setDefaultConnection('qa_invoice_issue');
+        $issueConnection->rollBack();
+        DB::setDefaultConnection('qa_invoice_probe');
+        $probeConnection->beginTransaction();
+        try {
+            $result = qaRouteAction('due-date', ['id' => (int) $target->id, 'due_date' => $dueDate], (object) ['id' => (int) $adminId, 'is_admin' => true]);
+            qaCheck(is_array($result) && ($result['updated'] ?? false) === true, 'admin due-date handler did not succeed after invoice lock release');
+            qaCheck($probeConnection->table('subscriptions')->where('id', $target->id)->value('due_date') === $dueDate, 'admin handler success did not update due date');
+            qaCheck($probeConnection->table('subscription_due_date_audits')->where('subscription_id', $target->id)->where('new_due_date', $dueDate)->exists(), 'admin handler success did not write its audit');
+        } finally {
+            if ($probeConnection->transactionLevel() > 0) {
+                $probeConnection->rollBack();
+            }
+        }
+        echo 'PASS two-connection invoice/admin advisory-lock contention (SQLSTATE 55P03), release and retry; ROLLBACK'.PHP_EOL;
+    } finally {
+        DB::setDefaultConnection($originalDefaultConnection);
+        if ($probeConnection->transactionLevel() > 0) {
+            $probeConnection->rollBack();
+        }
+        if ($issueConnection->transactionLevel() > 0) {
+            $issueConnection->rollBack();
+        }
+        DB::purge('qa_invoice_issue');
+        DB::purge('qa_invoice_probe');
+    }
+}
+
+function qaIssuePay(int $subscription, string $date, string $reference, int $actor, bool $badAmount = false): object
+{
+    Invoices::issue();
+    $invoice = DB::table('invoices')->where('subscription_id', $subscription)->where('due_date', $date)->first();
+    qaCheck($invoice !== null, "invoice not issued for synthetic subscription on $date");
+    qaCheck(Invoices::issue() === 0, "duplicate invoice issue on $date");
+
+    if ($badAmount) {
+        qaHttpStatus(422, fn () => Invoices::pay($invoice->id, $invoice->amount - 1, $reference.'-BAD', $actor), 'amount mismatch');
+        qaCheck(! DB::table('manual_payments')->where('invoice_id', $invoice->id)->exists(), 'amount mismatch wrote a payment');
+    }
+    Invoices::pay($invoice->id, $invoice->amount, $reference, $actor);
+    Invoices::pay($invoice->id, $invoice->amount, $reference, $actor);
+    qaCheck(DB::table('manual_payments')->where('invoice_id', $invoice->id)->count() === 1, 'same-reference replay was not idempotent');
+    qaHttpStatus(409, fn () => Invoices::pay($invoice->id, $invoice->amount, $reference.'-OTHER', $actor), 'different-reference replay');
+
+    return $invoice;
+}
+
+$actualDatabase = DB::connection()->getDatabaseName();
+$actualUser = DB::selectOne('select current_user as name')->name;
+qaCheck(app()->environment('testing'), 'APP_ENV is not testing');
+qaCheck($actualDatabase === $database && $actualUser === 'madnqa', 'refusing unexpected database or role');
+qaCheck(config('database.default') === 'pgsql' && config('database.connections.pgsql.host') === '/var/run/postgresql', 'refusing non-socket database connection');
+qaCheck(config('mail.default') === 'log', 'mail must use the log driver');
+
+$originalClock = CarbonImmutable::getTestNow();
+$originalDueDates = DB::table('subscriptions')->whereNotNull('due_date')->pluck('due_date', 'id')->all();
+$trackedTables = ['users', 'subscriptions', 'invoices', 'manual_payments', 'subscription_due_date_audits', 'plans'];
+$baselineCounts = [];
+foreach ($trackedTables as $table) {
+    $baselineCounts[$table] = DB::table($table)->count();
+}
 DB::beginTransaction();
-try{
-$s=DB::table('subscriptions')->first();
-$admin=DB::table('users')->where('is_admin',true)->value('id');
-$today=Carbon\CarbonImmutable::now('Asia/Jakarta');
-DB::table('subscriptions')->where('id',$s->id)->update(['due_date'=>$today->subDays(4)->toDateString(),'price'=>123456]);
-Invoices::issue();
-if(Invoices::issue()!==0)throw new Exception("duplicate");
-$id=DB::table('invoices')->where('subscription_id',$s->id)->value('id');
-foreach([123,123456,123456] as $a){
-try {Invoices::pay($id,$a,'TEST-REF',$admin);if($a===123)throw new Exception('amount');}
-catch(Symfony\Component\HttpKernel\Exception\HttpException $e){if($e->getStatusCode()!==422 || $a!==123)throw $e;}
+try {
+    $token = bin2hex(random_bytes(6));
+    qaInvoiceLockIntegration();
+    $existingSubscriptionIds = DB::table('subscriptions')->pluck('id')->all();
+    if ($existingSubscriptionIds) {
+        DB::table('subscriptions')->whereIn('id', $existingSubscriptionIds)->whereNotNull('due_date')->update(['due_date' => '2099-12-31']);
+    }
+    $customer = qaUser(false, $token);
+    $admin = qaUser(true, $token);
+    $subscriber = qaSubscription($customer, '2027-01-31', 'non-leap');
+
+    // Early payment must retain day 31: Jan 31 -> Feb 28 -> Mar 31.
+    CarbonImmutable::setTestNow(CarbonImmutable::parse('2027-01-30 12:00:00', 'Asia/Jakarta'));
+    $first = qaIssuePay($subscriber, '2027-01-31', 'QA-'.$token.'-A', $admin, true);
+    qaCheck(DB::table('subscriptions')->where('id', $subscriber)->value('due_date') === '2027-02-28', 'Jan 31 early payment should clamp to Feb 28');
+    CarbonImmutable::setTestNow(CarbonImmutable::parse('2027-02-28 12:00:00', 'Asia/Jakarta'));
+    $second = qaIssuePay($subscriber, '2027-02-28', 'QA-'.$token.'-B', $admin);
+    $subscription = DB::table('subscriptions')->where('id', $subscriber)->first();
+    qaCheck($subscription->due_date === '2027-03-31', 'day-31 anchor was lost after February; expected March 31');
+    if (property_exists($subscription, 'due_day_anchor')) {
+        qaCheck((int) $subscription->due_day_anchor === 31, 'timely payment changed day-31 anchor');
+    }
+
+    // Leap-year clamp must also return to day 31.
+    $leap = qaSubscription($customer, '2028-01-31', 'leap');
+    CarbonImmutable::setTestNow(CarbonImmutable::parse('2028-01-31 12:00:00', 'Asia/Jakarta'));
+    qaIssuePay($leap, '2028-01-31', 'QA-'.$token.'-C', $admin);
+    qaCheck(DB::table('subscriptions')->where('id', $leap)->value('due_date') === '2028-02-29', 'Jan 31 leap-year payment should clamp to Feb 29');
+    CarbonImmutable::setTestNow(CarbonImmutable::parse('2028-02-29 12:00:00', 'Asia/Jakarta'));
+    qaIssuePay($leap, '2028-02-29', 'QA-'.$token.'-D', $admin);
+    qaCheck(DB::table('subscriptions')->where('id', $leap)->value('due_date') === '2028-03-31', 'leap-year February did not return to March 31');
+
+    // Late payment starts a new monthly anchor from the payment date.
+    $late = qaSubscription($customer, '2027-07-10', 'late');
+    CarbonImmutable::setTestNow(CarbonImmutable::parse('2027-07-12 12:00:00', 'Asia/Jakarta'));
+    $lateInvoice = qaIssuePay($late, '2027-07-10', 'QA-'.$token.'-L', $admin);
+    $lateSubscription = DB::table('subscriptions')->where('id', $late)->first();
+    qaCheck($lateSubscription->due_date === '2027-08-12', 'late payment must reset next due date from payment day');
+    if (property_exists($lateSubscription, 'due_day_anchor')) {
+        qaCheck((int) $lateSubscription->due_day_anchor === 12, 'late payment did not reset the anchor to payment day');
+    }
+
+    // Exercise the actual admin route closure with synthetic identities only.
+    $plan = DB::table('plans')->insertGetId([
+        'name' => 'QA synthetic '.$token,
+        'speed' => 12345,
+        'price' => 123456,
+        'profile' => 'qa-synthetic-'.$token,
+        'active' => true,
+        'created_at' => now(),
+    ]);
+    $subscribed = qaRouteAction('subscribe', [
+        'user_id' => $customer,
+        'location' => 'QA subscribe '.$token,
+        'plan_id' => $plan,
+        'due_date' => '2027-10-31',
+    ], (object) ['id' => $admin, 'is_admin' => true]);
+    $subscribedId = (int) $subscribed['subscription'];
+    $subscribedRow = DB::table('subscriptions')->where('id', $subscribedId)->first();
+    qaCheck($subscribedRow->due_date === '2027-10-31' && (int) $subscribedRow->due_day_anchor === 31, 'subscribe did not set due-day anchor');
+    $noDue = qaRouteAction('subscribe', [
+        'user_id' => $customer,
+        'location' => 'QA subscribe no date '.$token,
+        'plan_id' => $plan,
+    ], (object) ['id' => $admin, 'is_admin' => true]);
+    $noDueRow = DB::table('subscriptions')->where('id', (int) $noDue['subscription'])->first();
+    qaCheck($noDueRow->due_date === null && $noDueRow->due_day_anchor === null, 'no-date subscription unexpectedly received an anchor');
+
+    $override = qaSubscription($customer, '2027-09-01', 'override');
+    CarbonImmutable::setTestNow(CarbonImmutable::parse('2027-06-15 12:34:56', 'Asia/Jakarta'));
+    qaRouteAction('due-date', ['id' => $override, 'due_date' => '2027-09-30'], (object) ['id' => $admin, 'is_admin' => true]);
+    $overridden = DB::table('subscriptions')->where('id', $override)->first();
+    $audit = DB::table('subscription_due_date_audits')->where('subscription_id', $override)->first();
+    qaCheck($overridden->due_date === '2027-09-30' && (int) $overridden->due_day_anchor === 30, 'admin override did not change due date and anchor');
+    try {
+        DB::transaction(static fn () => DB::table('subscriptions')->where('id', $override)->update(['due_day_anchor' => 32]));
+        throw new RuntimeException('anchor check accepted day 32');
+    } catch (QueryException) {
+        qaCheck((int) DB::table('subscriptions')->where('id', $override)->value('due_day_anchor') === 30, 'invalid anchor changed subscription state');
+    }
+    qaCheck($audit && $audit->old_due_date === '2027-09-01' && $audit->new_due_date === '2027-09-30' && (int) $audit->admin_id === $admin, 'admin override audit lacks old/new/admin');
+    qaCheck(CarbonImmutable::parse($audit->changed_at)->equalTo(CarbonImmutable::parse('2027-06-15 12:34:56', 'Asia/Jakarta')), 'admin override audit time is wrong');
+    qaHttpStatus(422, fn () => qaRouteAction('due-date', ['id' => $override], (object) ['id' => $admin, 'is_admin' => true]), 'missing due date');
+    qaHttpStatus(422, fn () => qaRouteAction('due-date', ['id' => $override, 'due_date' => '2027-9-30'], (object) ['id' => $admin, 'is_admin' => true]), 'invalid date format');
+    qaHttpStatus(403, fn () => qaRouteAction('due-date', ['id' => $override, 'due_date' => '2027-10-30'], (object) ['id' => $customer, 'is_admin' => false]), 'non-admin override');
+
+    qaHttpStatus(409, fn () => qaRouteAction('due-date', ['id' => $late, 'due_date' => '2027-07-10'], (object) ['id' => $admin, 'is_admin' => true]), 'already invoiced date');
+    $open = qaSubscription($customer, '2028-05-03', 'open-invoice');
+    CarbonImmutable::setTestNow(CarbonImmutable::parse('2028-05-03 12:00:00', 'Asia/Jakarta'));
+    Invoices::issue();
+    qaHttpStatus(409, fn () => qaRouteAction('due-date', ['id' => $open, 'due_date' => '2028-05-22'], (object) ['id' => $admin, 'is_admin' => true]), 'open invoice override');
+
+    foreach ($originalDueDates as $existingId => $originalDueDate) {
+        $actualAnchor = (int) DB::table('subscriptions')->where('id', $existingId)->value('due_day_anchor');
+        qaCheck($actualAnchor === (int) CarbonImmutable::parse($originalDueDate, 'Asia/Jakarta')->day, 'migration did not initialize existing due dates to their anchor');
+    }
+    $anchorConstraint = DB::table('pg_constraint')->where('conname', 'subscriptions_due_day_anchor_check')->count();
+    qaCheck($anchorConstraint === 1, 'due-day anchor range constraint is missing');
+    qaCheck(DB::table('manual_payments')->where('invoice_id', $first->id)->count() === 1, 'first payment fixture missing');
+    echo 'PASS synthetic invoices, duplicate/replay, Jan-31 clamps, late reset, subscribe anchor, admin override/audit/denials; ROLLBACK'.PHP_EOL;
+} finally {
+    DB::rollBack();
+    CarbonImmutable::setTestNow($originalClock);
 }
-if(DB::table('manual_payments')->where('invoice_id',$id)->count()!==1 || DB::table('subscriptions')->where('id',$s->id)->value('due_date')!==$today->addMonthNoOverflow()->toDateString())throw new Exception('payment');
-foreach(['list','pay','issue'] as $action){
-$r=Illuminate\Http\Request::create('/billing/'.$action,'POST');
-$r->setUserResolver(fn()=>(object)['is_admin'=>false,'id'=>-1]);
-try{$result=(app('router')->getRoutes()->match($r)->getAction('uses'))($r,$action);if($action!=='list'||$result->getData()->total!==0)throw new Exception('scope');}
-catch(Symfony\Component\HttpKernel\Exception\HttpException $e){if($action==='list'||$e->getStatusCode()!==403)throw $e;}
+foreach ($trackedTables as $table) {
+    qaCheck(DB::table($table)->count() === $baselineCounts[$table], "$table fixture rows escaped rollback");
 }
-echo 'PASS duplicate, amount, replay, rolling, scope';
-}finally{DB::rollBack();echo ' rolled back';}
+echo 'Verified rollback row counts: '.json_encode($baselineCounts, JSON_THROW_ON_ERROR).PHP_EOL;
