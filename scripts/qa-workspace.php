@@ -7,6 +7,10 @@ require 'vendor/autoload.php';
 $app=require 'bootstrap/app.php';
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 if(!app()->environment('local','testing')||!str_contains(DB::connection()->getDatabaseName(),'qa'))exit(2);
+set_exception_handler(static function (Throwable $error): void {
+    file_put_contents("php://stderr", get_class($error).": ".$error->getMessage().PHP_EOL);
+    exit(1);
+});
 function checkQA($value,$msg){if(!$value)throw new RuntimeException($msg);}
 DB::beginTransaction();
 try {
