@@ -35,8 +35,8 @@ checkQA(LocalNotices::reminders()===0,'duplicates');
 checkQA(DB::table('local_notices')->where('user_id',$u)->where('event_key','like','invoice:%')->count()===3,'notice schedule');
 echo "PASS reminders and replay\n";
 $parent=null;
-foreach(['OLT','ODP','Pelanggan'] as $kind){
- $parent=$call('point',['name'=>'QA-'.$s,'kind'=>$kind,'parent_id'=>$parent,'subscription_id'=>$s,'lat'=>-6.0,'lng'=>110.0])['id'];
+foreach(['OLT','ODP','Pelanggan'] as $index=>$kind){
+ $parent=$call('point',['name'=>'QA-'.$s,'kind'=>$kind,'parent_id'=>$parent,'subscription_id'=>$s,'lat'=>-6.0-$index/100,'lng'=>110.0+$index/100])['id'];
 }
 checkQA(DB::table('gis_points')->where('subscription_id',$s)->value('id')===$parent,'map');
 echo "PASS GIS topology\n";

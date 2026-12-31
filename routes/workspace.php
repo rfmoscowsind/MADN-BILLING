@@ -45,25 +45,131 @@ Route::post('/workspace/{action}',function(Request $r,string $action){
     abort_unless(app()->environment('local') && in_array($action,['my-lab','my-simulate'],true),403);
     $action=substr($action,3);
  }
- if($action==='points')return ['rows'=>DB::table('gis_points')->orderBy('id')->get(),'services'=>DB::table('subscriptions')->orderBy('location')->get(['id','location'])];
+ if($action==='points'){
+    $rows=DB::table('gis_points as gp')
+        ->leftJoin('subscriptions as s','s.id','=','gp.subscription_id')
+        ->leftJoin('users as u','u.id','=','s.user_id')
+        ->select('gp.*','u.name as customer_name','s.user_id as customer_id',
+            DB::raw("(SELECT CASE WHEN COUNT(*)=1 THEN MIN(d.identity) ELSE NULL END FROM devices d WHERE d.subscription_id=s.id AND d.method='PPPoE') AS pppoe"),
+            DB::raw('NULL::text AS billing_status'),DB::raw('NULL::double precision AS optical_rx'))
+        ->orderBy('gp.id')->get();
+    $saved=DB::table('gis_settings')->where('id',1)->first();
+    $home=$saved ? ['lat'=>(float)$saved->home_lat,'lng'=>(float)$saved->home_lng,'zoom'=>(int)$saved->home_zoom] : null;
+    return ['rows'=>$rows,'services'=>DB::table('subscriptions')->orderBy('location')->get(['id','location']),'home'=>$home];
+ }
+ if($action==='home'){
+    abort_unless($admin,403);
+    $d=$r->validate([
+        'lat'=>'required|numeric|between:-85,85',
+        'lng'=>'required|numeric|between:-180,180',
+        'zoom'=>'required|integer|between:0,19',
+    ]);
+    DB::table('gis_settings')->updateOrInsert(['id'=>1],[
+        'home_lat'=>(float)$d['lat'],'home_lng'=>(float)$d['lng'],'home_zoom'=>(int)$d['zoom'],
+    ]);
+    return ['ok'=>true];
+ }
  if($action==='point'){
-    $d=$r->validate(['kind'=>'required|in:OLT,ODP,Pelanggan','name'=>'required|string|max:100','lat'=>'required|numeric|between:-85,85','lng'=>'required|numeric|between:-180,180',
-        'parent_id'=>'nullable|integer|exists:gis_points,id','subscription_id'=>'nullable|integer|exists:subscriptions,id']);
-    $r->validate(['bends'=>'nullable|array|max:300','bends.*'=>'array|size:2','bends.*.0'=>'required|numeric|between:-85,85','bends.*.1'=>'required|numeric|between:-180,180']);
-    $d['route_json']=json_encode(array_values(array_map(fn($p)=>[(float)$p[0],(float)$p[1]],$d['kind']==='OLT'?[]:($r->input('bends')??[]))));
+    $d=$r->validate([
+        'id'=>'sometimes|nullable|integer|min:1',
+        'kind'=>'required|in:OLT,ODC,ODP,Pelanggan','name'=>'required|string|max:100',
+        'lat'=>'required|numeric|between:-85,85','lng'=>'required|numeric|between:-180,180',
+        'parent_id'=>'nullable|integer|exists:gis_points,id','parent_port'=>'sometimes|nullable|integer|min:1|max:2147483647',
+        'capacity'=>'sometimes|nullable|integer|min:0|max:2147483647',
+        'splitter_ratio'=>'sometimes|nullable|integer|min:1|max:2147483647',
+        'subscription_id'=>'nullable|integer|exists:subscriptions,id',
+    ]);
+    $bends=$r->validate([
+        'bends'=>'nullable|array|max:300','bends.*'=>'array|size:2',
+        'bends.*.0'=>'required|numeric|between:-85,85','bends.*.1'=>'required|numeric|between:-180,180',
+    ])['bends']??[];
+    $id=isset($d['id'])?(int)$d['id']:null;
+    unset($d['id']);
     if($d['kind']==='Pelanggan')abort_if(empty($d['subscription_id']),422,'Pilih langganan.');
     else $d['subscription_id']=null;
-    if($d['kind']==='OLT')$d['parent_id']=null;
-    else abort_unless(DB::table('gis_points')->where('id',$d['parent_id']??null)->where('kind',$d['kind']==='ODP'?'OLT':'ODP')->exists(),422,'Pilih titik asal kabel.');
+    if($d['kind']==='OLT'){
+        abort_if(($d['parent_port']??null)!==null || $bends!==[],422,'OLT harus menjadi titik akar tanpa port atau jalur masuk.');
+        $d['parent_id']=null;
+        $d['parent_port']=null;
+    }else abort_if(empty($d['parent_id']),422,'Pilih titik asal kabel.');
+    $d['route_json']=json_encode(array_values(array_map(fn($point)=>[(float)$point[0],(float)$point[1]],$bends)),JSON_THROW_ON_ERROR);
     try{
-        if($r->filled('id')){
-            abort_unless(DB::table('gis_points')->where('id',$r->integer('id'))->where('kind',$d['kind'])->update($d),404);
-            return ['ok'=>true];
-        }
-        return ['id'=>DB::table('gis_points')->insertGetId($d)];
-    }catch(\Illuminate\Database\UniqueConstraintViolationException){abort(409,'Nama atau langganan sudah dipakai.');}
- }
- abort_unless(app()->environment('local','testing'),404);
+        return DB::transaction(function()use($d,$id,$bends){
+            DB::select('SELECT pg_advisory_xact_lock(1296126542)');
+            $nodes=DB::table('gis_points')->get(['id','kind','parent_id','parent_port','capacity','splitter_ratio','lat','lng'])->keyBy('id');
+            $current=$id===null?null:$nodes->get($id);
+            abort_unless($id===null || ($current && $current->kind===$d['kind']),404);
+            $childrenByParent=$nodes->groupBy(fn($node)=>(int)($node->parent_id??0));
+            $subtreeSize=function(int $root)use($childrenByParent):int{
+                $count=0;$seen=[$root=>true];$pending=[$root];
+                while($pending){
+                    foreach($childrenByParent->get(array_pop($pending),collect()) as $child){
+                        $childId=(int)$child->id;
+                        if(isset($seen[$childId]))continue;
+                        $seen[$childId]=true;$count++;$pending[]=$childId;
+                    }
+                }
+                return $count;
+            };
+            $parent=null;
+            if($d['kind']!=='OLT'){
+                $parent=$nodes->get((int)$d['parent_id']);
+                abort_unless($parent,422,'Pilih titik asal kabel.');
+                $allowed=match($d['kind']){
+                    'ODC'=>['OLT'],
+                    'ODP'=>['OLT','ODC','ODP'],
+                    'Pelanggan'=>['ODP'],
+                };
+                abort_unless(in_array($parent->kind,$allowed,true),422,'Jenis titik asal tidak sesuai.');
+                $seen=[];
+                for($ancestor=$parent;$ancestor!==null;$ancestor=$ancestor->parent_id===null?null:$nodes->get((int)$ancestor->parent_id)){
+                    $ancestorId=(int)$ancestor->id;
+                    abort_if($id!==null && $ancestorId===$id,422,'Jalur tidak boleh membentuk siklus.');
+                    abort_if(isset($seen[$ancestorId]),422,'Graf titik asal sudah membentuk siklus.');
+                    $seen[$ancestorId]=true;
+                }
+                $points=[[(float)$parent->lat,(float)$parent->lng]];
+                foreach($bends as $bend){
+                    $point=[(float)$bend[0],(float)$bend[1]];
+                    abort_if(in_array($point,$points,true),422,'Titik belok harus unik dan berada di antara titik asal dan tujuan.');
+                    $points[]=$point;
+                }
+                $destination=[(float)$d['lat'],(float)$d['lng']];
+                abort_if(in_array($destination,$points,true),422,'Titik tujuan tidak boleh mengulang titik asal atau titik belok.');
+                $capacityLimit=$parent->capacity===null?null:(int)$parent->capacity;
+                $ratioLimit=$parent->splitter_ratio===null?null:(int)$parent->splitter_ratio;
+                $existing=$nodes->filter(fn($node)=>(int)($node->parent_id??0)===(int)$parent->id && (int)$node->id!==($id??0));
+                $used=$existing->count()+$existing->sum(fn($node)=>$subtreeSize((int)$node->id))+($current?$subtreeSize((int)$current->id)+1:1);
+                abort_if($capacityLimit!==null && $used>$capacityLimit,422,'Kapasitas titik asal telah penuh.');
+                abort_if($ratioLimit!==null && $existing->count()+1>$ratioLimit,422,'Keluaran splitter telah penuh.');
+                $portLimit=$capacityLimit===null?$ratioLimit:($ratioLimit===null?$capacityLimit:min($capacityLimit,$ratioLimit));
+                if(isset($d['parent_port']) && $d['parent_port']!==null){
+                    abort_if($portLimit!==null && (int)$d['parent_port']>$portLimit,422,'Nomor port melebihi kapasitas titik asal.');
+                }elseif($current && (int)($current->parent_id??0)===(int)$parent->id){
+                    $d['parent_port']=$current->parent_port;
+                }else{
+                    $d['parent_port']=null;
+                }
+            }
+            if($id!==null){
+                $children=$nodes->filter(fn($node)=>(int)($node->parent_id??0)===$id);
+                $capacity=array_key_exists('capacity',$d)?$d['capacity']:$current->capacity;
+                $ratio=array_key_exists('splitter_ratio',$d)?$d['splitter_ratio']:$current->splitter_ratio;
+                $capacityLimit=$capacity===null?null:(int)$capacity;
+                $ratioLimit=$ratio===null?null:(int)$ratio;
+                $used=$children->count()+$children->sum(fn($node)=>$subtreeSize((int)$node->id));
+                $highestPort=$children->max(fn($node)=>$node->parent_port===null?0:(int)$node->parent_port)??0;
+                abort_if($capacityLimit!==null && ($used>$capacityLimit || $highestPort>$capacityLimit),422,'Kapasitas tidak boleh lebih kecil dari port atau anak yang sudah terpasang.');
+                abort_if($ratioLimit!==null && ($children->count()>$ratioLimit || $highestPort>$ratioLimit),422,'Rasio splitter tidak boleh lebih kecil dari output yang sudah terpasang.');
+            }
+            if($id!==null){
+                abort_unless(DB::table('gis_points')->where('id',$id)->update($d),404);
+                return ['ok'=>true];
+            }
+            return ['id'=>DB::table('gis_points')->insertGetId($d)];
+        });
+    }catch(\Illuminate\Database\UniqueConstraintViolationException){abort(409,'Nama, port, atau langganan sudah dipakai.');}
+ } abort_unless(app()->environment('local','testing'),404);
  if($action==='remind')return ['count'=>LocalNotices::reminders()];
  if($action==='lab')return ['rows'=>DB::table('subscriptions as s')->leftJoin('qa_scenarios as q','s.id','=','q.subscription_id')->when(!$admin,fn($query)=>$query->where('s.user_id',$uid))->orderBy('s.id')->get(['s.id','s.location','s.plan','s.price','s.due_date','q.dns','q.blocked','q.payment','q.reference','q.amount'])];
  abort_unless($action==='simulate',404);
