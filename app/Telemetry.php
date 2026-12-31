@@ -70,4 +70,111 @@ final class Telemetry
         return ['sources'=>$sources,'rows'=>$rows,'state'=>['time'=>$samples->first()['sampled_at'] ?? null,
             'matched'=>count($bound),'queues'=>$samples->count(),'bound'=>$devices->count()]];
     }
+
+    public static function opticalRx(PDO $db, array $gisDevices, ?\DateTimeImmutable $now = null): array
+    {
+        $serials = [];
+        foreach ($gisDevices as $device) {
+            $serial = self::normalizeOpticalSerial($device['serial'] ?? '');
+            if ($serial !== '') {
+                $serials[$serial] = $serial;
+            }
+        }
+        if ($serials === []) {
+            return [];
+        }
+
+        $placeholders = implode(',', array_fill(0, count($serials), '?'));
+        $sql = "WITH ranked AS (
+            SELECT olt_id, pon_id, onu_id, serial, quality, rx_onu_dbm, sampled_at,
+                DENSE_RANK() OVER (
+                    PARTITION BY olt_id, pon_id, onu_id ORDER BY sampled_at DESC
+                ) AS newest
+            FROM olt_samples
+            WHERE sampled_at >= now()-interval '15 minutes'
+        ), latest AS (
+            SELECT *, COUNT(*) OVER (PARTITION BY olt_id, pon_id, onu_id) AS latest_count
+            FROM ranked WHERE newest = 1
+        )
+        SELECT upper(btrim(serial, E' \t\n\r\013\f')) AS serial, quality, rx_onu_dbm, sampled_at
+        FROM latest
+        WHERE latest_count = 1 AND serial IS NOT NULL AND btrim(serial, E' \t\n\r\013\f') <> ''
+            AND upper(btrim(serial, E' \t\n\r\013\f')) IN ($placeholders)";
+        try {
+            $statement = $db->prepare($sql);
+            $statement->execute(array_values($serials));
+
+            return self::resolveOpticalRx(
+                $gisDevices,
+                $statement->fetchAll(PDO::FETCH_ASSOC),
+                $now ?? new \DateTimeImmutable('now'),
+            );
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    public static function resolveOpticalRx(array $gisDevices, array $latestSamples, \DateTimeImmutable $now): array
+    {
+        $deviceCounts = $mapCounts = $serialByPoint = [];
+        foreach ($gisDevices as $device) {
+            $pointId = (int) ($device['id'] ?? 0);
+            $serial = self::normalizeOpticalSerial($device['serial'] ?? '');
+            if ($pointId < 1 || $serial === '') {
+                continue;
+            }
+            $deviceCounts[$pointId] = ($deviceCounts[$pointId] ?? 0) + 1;
+            $mapCounts[$serial] = ($mapCounts[$serial] ?? 0) + 1;
+            $serialByPoint[$pointId] = $serial;
+        }
+
+        $sampleCounts = [];
+        foreach ($latestSamples as $sample) {
+            $serial = self::normalizeOpticalSerial($sample['serial'] ?? '');
+            if ($serial !== '') {
+                $sampleCounts[$serial] = ($sampleCounts[$serial] ?? 0) + 1;
+            }
+        }
+
+        $result = [];
+        foreach ($serialByPoint as $pointId => $serial) {
+            if (($deviceCounts[$pointId] ?? 0) !== 1 || ($mapCounts[$serial] ?? 0) !== 1
+                || ($sampleCounts[$serial] ?? 0) !== 1) {
+                continue;
+            }
+            foreach ($latestSamples as $sample) {
+                if (self::normalizeOpticalSerial($sample['serial'] ?? '') !== $serial
+                    || ($sample['quality'] ?? null) !== 'ok' || ! is_numeric($sample['rx_onu_dbm'] ?? null)) {
+                    continue;
+                }
+                $rx = (float) $sample['rx_onu_dbm'];
+                if (! is_finite($rx) || $rx < -40 || $rx >= 0) {
+                    continue;
+                }
+                $time = $sample['sampled_at'] ?? null;
+                if (! is_string($time) || trim($time) === '') {
+                    continue;
+                }
+                try {
+                    $sampledAt = new \DateTimeImmutable($time);
+                } catch (\Throwable) {
+                    continue;
+                }
+                if ($sampledAt > $now || $sampledAt < $now->sub(new \DateInterval('PT15M'))) {
+                    continue;
+                }
+                $result[(int) $pointId] = [
+                    'rx' => $rx,
+                    'sampled_at' => (string) $sample['sampled_at'],
+                ];
+            }
+        }
+
+        return $result;
+    }
+
+    private static function normalizeOpticalSerial(mixed $serial): string
+    {
+        return strtoupper(trim(is_string($serial) ? $serial : '', " \t\n\r\013\f"));
+    }
 }

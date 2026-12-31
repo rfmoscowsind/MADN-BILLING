@@ -1,4 +1,5 @@
 <?php
+use App\Telemetry;
 use Illuminate\Support\Facades\{DB,Route};
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -51,8 +52,29 @@ Route::post('/workspace/{action}',function(Request $r,string $action){
         ->leftJoin('users as u','u.id','=','s.user_id')
         ->select('gp.*','u.name as customer_name','s.user_id as customer_id',
             DB::raw("(SELECT CASE WHEN COUNT(*)=1 THEN MIN(d.identity) ELSE NULL END FROM devices d WHERE d.subscription_id=s.id AND d.method='PPPoE') AS pppoe"),
-            DB::raw('NULL::text AS billing_status'),DB::raw('NULL::double precision AS optical_rx'))
+            DB::raw('NULL::text AS billing_status'),DB::raw('NULL::double precision AS optical_rx'),
+            DB::raw('NULL::timestamptz AS optical_rx_sampled_at'))
         ->orderBy('gp.id')->get();
+        $optical = [];
+        try {
+            if ($rows->isNotEmpty()) {
+                $devices = DB::table('gis_points as gp')->join('devices as d', 'd.subscription_id', '=', 'gp.subscription_id')
+                    ->where('gp.kind', 'Pelanggan')->whereIn('gp.id', $rows->pluck('id'))->whereNotNull('d.serial')
+                    ->get(['gp.id', 'd.serial'])->map(fn ($device) => (array) $device)->all();
+                if ($devices !== []) {
+                    $telemetry = new PDO(trim(file_get_contents('/etc/madn-telemetry/dsn')));
+                    $telemetry->exec("SET statement_timeout='3s'");
+                    $optical = Telemetry::opticalRx($telemetry, $devices);
+                }
+            }
+        } catch (Throwable) {
+            $optical = [];
+        }
+        foreach ($rows as $row) {
+            $sample = $optical[(int) $row->id] ?? null;
+            $row->optical_rx = $sample['rx'] ?? null;
+            $row->optical_rx_sampled_at = $sample['sampled_at'] ?? null;
+        }
     $saved=DB::table('gis_settings')->where('id',1)->first();
     $home=$saved ? ['lat'=>(float)$saved->home_lat,'lng'=>(float)$saved->home_lng,'zoom'=>(int)$saved->home_zoom] : null;
     return ['rows'=>$rows,'services'=>DB::table('subscriptions')->orderBy('location')->get(['id','location']),'home'=>$home];
