@@ -97,6 +97,41 @@ public static function handle(Request $r,string $action){
     $home=$saved ? ['lat'=>(float)$saved->home_lat,'lng'=>(float)$saved->home_lng,'zoom'=>(int)$saved->home_zoom] : null;
     return ['rows'=>$rows,'services'=>DB::table('subscriptions')->orderBy('location')->get(['id','location']),'home'=>$home];
  }
+ if($action==='optics'){
+    abort_unless($admin,403);
+    $d=$r->validate(['id'=>'required|integer|min:1','local'=>'nullable|numeric|min:0.01|max:99.99',
+        'loss'=>'nullable|numeric|min:0|max:60','tx'=>'nullable|numeric|between:-30,30',
+        'fiber'=>'nullable|numeric|min:0|max:10','fan'=>'nullable|integer|min:1|max:128']);
+    return DB::transaction(function()use($d){
+        DB::select('SELECT pg_advisory_xact_lock(1296126542)');
+        $node=DB::table('gis_points')->find($d['id']);
+        abort_unless($node && $node->kind!=='Pelanggan',404);
+        if(isset($d['local'])){
+            abort_unless($node->kind==='ODP',422);
+            $down=DB::table('gis_points')->where('parent_id',$node->id)->where('kind','ODP')->get();
+            abort_if($down->count()>1 || ($down->count() && $down[0]->parent_port!==2),422,'Pilih satu ODP lanjutan di port 2.');
+        }
+        unset($d['id']);
+        DB::table('gis_points')->where('id',$node->id)->update(['optical'=>json_encode($d,JSON_THROW_ON_ERROR)]);
+        return ['ok'=>true];
+    });
+ }
+ if($action==='drop'){
+    abort_unless($admin && app()->environment('local'),403);
+    $d=$r->validate(['id'=>'required|integer|min:1','bends'=>'present|array|max:300','bends.*'=>'array|size:2',
+        'bends.*.0'=>'required|numeric|between:-85,85','bends.*.1'=>'required|numeric|between:-180,180']);
+    $point=DB::table('gis_legacy_customers')->where('legacy_id',$d['id'])->first();
+    abort_unless($point && $point->parent_id,422);
+    $parent=DB::table('gis_points')->find($point->parent_id);
+    $seen=[[(float)$point->lat,(float)$point->lng],[(float)$parent->lat,(float)$parent->lng]];
+    foreach($d['bends'] as $xy){
+        $next=[(float)$xy[0],(float)$xy[1]];
+        abort_if(in_array($next,$seen,true),422,'Koordinat jalur berulang.');
+        $seen[]=$next;
+    }
+    DB::table('gis_legacy_customers')->where('legacy_id',$point->legacy_id)->update(['route_json'=>json_encode(array_slice($seen,2))]);
+    return ['ok'=>true];
+ }
  if($action==='home'){
     abort_unless($admin,403);
     $d=$r->validate([
@@ -136,22 +171,9 @@ public static function handle(Request $r,string $action){
     try{
         return DB::transaction(function()use($d,$id,$bends){
             DB::select('SELECT pg_advisory_xact_lock(1296126542)');
-            $nodes=DB::table('gis_points')->get(['id','kind','parent_id','parent_port','capacity','splitter_ratio','lat','lng'])->keyBy('id');
+            $nodes=DB::table('gis_points')->get(['id','kind','parent_id','parent_port','capacity','splitter_ratio','lat','lng','optical'])->keyBy('id');
             $current=$id===null?null:$nodes->get($id);
             abort_unless($id===null || ($current && $current->kind===$d['kind']),404);
-            $childrenByParent=$nodes->groupBy(fn($node)=>(int)($node->parent_id??0));
-            $subtreeSize=function(int $root)use($childrenByParent):int{
-                $count=0;$seen=[$root=>true];$pending=[$root];
-                while($pending){
-                    foreach($childrenByParent->get(array_pop($pending),collect()) as $child){
-                        $childId=(int)$child->id;
-                        if(isset($seen[$childId]))continue;
-                        $seen[$childId]=true;$count++;$pending[]=$childId;
-                    }
-                }
-                return $count;
-            };
-            $parent=null;
             if($d['kind']!=='OLT'){
                 $parent=$nodes->get((int)$d['parent_id']);
                 abort_unless($parent,422,'Pilih titik asal kabel.');
@@ -179,7 +201,12 @@ public static function handle(Request $r,string $action){
                 $capacityLimit=$parent->capacity===null?null:(int)$parent->capacity;
                 $ratioLimit=$parent->splitter_ratio===null?null:(int)$parent->splitter_ratio;
                 $existing=$nodes->filter(fn($node)=>(int)($node->parent_id??0)===(int)$parent->id && (int)$node->id!==($id??0));
-                $used=$existing->count()+$existing->sum(fn($node)=>$subtreeSize((int)$node->id))+($current?$subtreeSize((int)$current->id)+1:1);
+                $legacyCount=app()->environment('local') && DB::getSchemaBuilder()->hasTable('gis_legacy_customers') ?
+                    DB::table('gis_legacy_customers')->where('parent_id',$parent->id)->count() : 0;
+                $used=$existing->count()+1+$legacyCount;
+                if(isset(json_decode($parent->optical??'{}')->local) && $d['kind']==='ODP'){
+                    abort_unless(($d['parent_port']??null)==2 && !$existing->contains('kind','ODP'),422,'Cascade memakai satu port lanjutan nomor 2.');
+                }
                 abort_if($capacityLimit!==null && $used>$capacityLimit,422,'Kapasitas titik asal telah penuh.');
                 abort_if($ratioLimit!==null && $existing->count()+1>$ratioLimit,422,'Keluaran splitter telah penuh.');
                 $portLimit=$capacityLimit===null?$ratioLimit:($ratioLimit===null?$capacityLimit:min($capacityLimit,$ratioLimit));
@@ -197,7 +224,10 @@ public static function handle(Request $r,string $action){
                 $ratio=array_key_exists('splitter_ratio',$d)?$d['splitter_ratio']:$current->splitter_ratio;
                 $capacityLimit=$capacity===null?null:(int)$capacity;
                 $ratioLimit=$ratio===null?null:(int)$ratio;
-                $used=$children->count()+$children->sum(fn($node)=>$subtreeSize((int)$node->id));
+                $used=$children->count();
+                if(app()->environment('local') && DB::getSchemaBuilder()->hasTable('gis_legacy_customers')){
+                    $used+=DB::table('gis_legacy_customers')->where('parent_id',$id)->count();
+                }
                 $highestPort=$children->max(fn($node)=>$node->parent_port===null?0:(int)$node->parent_port)??0;
                 abort_if($capacityLimit!==null && ($used>$capacityLimit || $highestPort>$capacityLimit),422,'Kapasitas tidak boleh lebih kecil dari port atau anak yang sudah terpasang.');
                 abort_if($ratioLimit!==null && ($children->count()>$ratioLimit || $highestPort>$ratioLimit),422,'Rasio splitter tidak boleh lebih kecil dari output yang sudah terpasang.');
