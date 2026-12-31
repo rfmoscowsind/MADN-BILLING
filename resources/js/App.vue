@@ -17,7 +17,7 @@ const groups=[
  {label:'Utama',items:[['Ringkasan',LayoutDashboard],['Pelanggan',Users],['Paket',Package],['Tagihan',ReceiptText]]},
  {label:'Jaringan',items:[['OLT',Network],['Collector',Activity],['GIS',MapPinned]]},
  {label:'Layanan',items:[['Tiket',MessagesSquare],['Notifikasi',Bell],['Simulasi',FlaskConical],['Pengaturan',Settings]]}
-].map(g=>({...g,items:g.items.filter(([name])=>p?.admin?name!=='Simulasi'||p.demo:['Ringkasan','Tagihan','Tiket','Notifikasi'].includes(String(name)))}))
+].map(g=>({...g,items:g.items.filter(([name])=>p?.admin?name!=='Simulasi'||p.demo:name==='Simulasi'?p?.demo:['Ringkasan','Tagihan','Tiket','Notifikasi'].includes(String(name)))}))
 const page=ref('Ringkasan'),drawer=ref(false),compact=ref(false)
 function go(name:string){page.value=name;drawer.value=false;search.value='';window.scrollTo(0,0)}
 function toggleNav(){if(window.innerWidth<=850)drawer.value=!drawer.value;else compact.value=!compact.value}

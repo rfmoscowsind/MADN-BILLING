@@ -41,7 +41,10 @@ Route::post('/workspace/{action}',function(Request $r,string $action){
  }
  if($action==='notices')return ['rows'=>$scope(DB::table('local_notices'))->orderByDesc('id')->limit(200)->get()];
  if($action==='read')return ['updated'=>DB::table('local_notices')->where('user_id',$uid)->where('id',$r->integer('id'))->update(['read_at'=>now()])];
- abort_unless($admin,403);
+ if(!$admin){
+    abort_unless(app()->environment('local') && in_array($action,['my-lab','my-simulate'],true),403);
+    $action=substr($action,3);
+ }
  if($action==='points')return ['rows'=>DB::table('gis_points')->orderBy('id')->get(),'services'=>DB::table('subscriptions')->orderBy('location')->get(['id','location'])];
  if($action==='point'){
     $d=$r->validate(['kind'=>'required|in:OLT,ODP,Pelanggan','name'=>'required|string|max:100','lat'=>'required|numeric|between:-85,85','lng'=>'required|numeric|between:-180,180',
@@ -62,16 +65,23 @@ Route::post('/workspace/{action}',function(Request $r,string $action){
  }
  abort_unless(app()->environment('local','testing'),404);
  if($action==='remind')return ['count'=>LocalNotices::reminders()];
- if($action==='lab')return ['rows'=>DB::table('subscriptions as s')->leftJoin('qa_scenarios as q','s.id','=','q.subscription_id')->orderBy('s.id')->get(['s.id','s.location','s.plan','s.price','s.due_date','q.dns','q.blocked','q.payment','q.reference','q.amount'])];
+ if($action==='lab')return ['rows'=>DB::table('subscriptions as s')->leftJoin('qa_scenarios as q','s.id','=','q.subscription_id')->when(!$admin,fn($query)=>$query->where('s.user_id',$uid))->orderBy('s.id')->get(['s.id','s.location','s.plan','s.price','s.due_date','q.dns','q.blocked','q.payment','q.reference','q.amount'])];
  abort_unless($action==='simulate',404);
- return DB::transaction(function()use($r){
+ return DB::transaction(function()use($r,$uid,$admin){
     $s=DB::table('subscriptions')->where('id',$r->integer('id'))->lockForUpdate()->first();
-    abort_unless($s,404);
+    abort_unless($s && ($admin || $s->user_id===$uid),404);
     $q=DB::table('qa_scenarios')->where('subscription_id',$s->id);
     $old=$q->first();
-    $op=$r->validate(['op'=>'required|in:dns,block,restore,checkout,PAID,FAILED,EXPIRED,reset'])['op'];
+    $op=$r->validate(['op'=>'required|in:dns,day1,day2,block,restore,checkout,PAID,FAILED,EXPIRED,reset'])['op'];
+    abort_unless($admin || in_array($op,['dns','checkout'],true),403);
     if($op==='reset')return ['count'=>$q->delete()];
     if($op==='dns')$values=$r->validate(['dns'=>'required|in:Resolve only,Adblock,Family']);
+    elseif(in_array($op,['day1','day2'],true)){
+        abort_unless($s->due_date,422,'Atur jatuh tempo dahulu.');
+        $due=\Carbon\CarbonImmutable::parse($s->due_date,'Asia/Jakarta');
+        $today=$due->addDays($op==='day1'?1:2);
+        $values=['blocked'=>$old?->payment!=='PAID' && $today->gte($due->addDays(2))];
+    }
     elseif(in_array($op,['block','restore']))$values=['blocked'=>$op==='block'];
     elseif($op==='checkout'){
         abort_if($old?->payment==='PENDING',409,'Transaksi masih menunggu.');
