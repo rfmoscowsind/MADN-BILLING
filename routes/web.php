@@ -95,6 +95,29 @@ Route::post('/admin/operations/{action}',function(Request $request,string $actio
         if (!$result) return response()->json(['message'=>'Identitas ONU berubah atau data kedaluwarsa. Muat ulang daftar.'],404);
         return response()->json($result)->header('Cache-Control','private, no-store');
     }
+    if ($action==='billing-counts') {
+        $r=$request->validate(['month'=>'nullable|date_format:Y-m']);
+        $start=\Carbon\CarbonImmutable::parse(($r['month']??now('Asia/Jakarta')->format('Y-m')).'-01','Asia/Jakarta');
+        $counts=DB::selectOne("WITH per_customer AS (
+            SELECT u.id,count(i.id) bills,count(p.invoice_id) settled,
+                coalesce(sum(p.amount),0) paid_amount,
+                coalesce(sum(i.amount) FILTER(WHERE p.invoice_id IS NULL),0) open_amount
+            FROM users u LEFT JOIN invoices i ON i.user_id=u.id AND i.due_date>=? AND i.due_date<?
+            LEFT JOIN manual_payments p ON p.invoice_id=i.id WHERE NOT u.is_admin GROUP BY u.id)
+            SELECT count(*) customers, count(*) FILTER(WHERE bills=0) unbilled,
+            count(*) FILTER(WHERE bills>0 AND bills=settled) paid,
+            count(*) FILTER(WHERE bills>settled) unpaid,
+            coalesce(sum(settled),0) paid_bills, coalesce(sum(bills-settled),0) unpaid_bills,
+            coalesce(sum(paid_amount),0) paid_amount,coalesce(sum(open_amount),0) open_amount,
+            (SELECT count(*) FROM subscriptions) subscriptions,
+            (SELECT count(*) FROM gis_legacy_customers) mapped FROM per_customer",
+            [$start->toDateString(),$start->addMonth()->toDateString()]);
+        $counts->isolated=app()->environment('local')?DB::table('qa_scenarios as q')
+            ->join('subscriptions as s','s.id','=','q.subscription_id')->where('q.blocked',true)
+            ->distinct()->count('s.id'):null;
+        $counts->month=$start->format('Y-m');
+        return response()->json($counts)->header('Cache-Control','private, no-store');
+    }
     if ($action==='finance') {
         $today="(now() AT TIME ZONE 'Asia/Jakarta')::date";
         $balance=DB::selectOne("SELECT count(*) AS open_count,coalesce(sum(i.amount),0) AS unpaid,
@@ -151,7 +174,7 @@ Route::post('/admin/operations/{action}',function(Request $request,string $actio
         return response()->json(['message'=>'Nama paket sudah digunakan.'],409);
     }
     return ['ok'=>true];
-})->whereIn('action',['plans','save','toggle','traffic','olt','noc','finance','onu'])->middleware(['auth','throttle:90,1']);
+})->whereIn('action',['plans','save','toggle','traffic','olt','noc','finance','onu','billing-counts'])->middleware(['auth','throttle:90,1']);
 
 require __DIR__.'/invoices.php';
 

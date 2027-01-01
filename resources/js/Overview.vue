@@ -4,6 +4,7 @@ import {RefreshCw,ArrowUpRight} from 'lucide-vue-next'
 const props=defineProps<{csrf:string,page:string,customers:number,subscriptions:number}>()
 defineEmits<{go:[name:string]}>()
 const billing=props.page==='Billing',noc=props.page==='NOC'
+const totals=ref<any>()
 const data=ref<any>(),failed=ref(false),loading=ref(false),link=ref(''),hover=ref<number>(),now=ref(Date.now())
 const month=ref(new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit'}).format(new Date()))
 const rp=(n:any)=>'Rp'+Number(n).toLocaleString('id-ID')
@@ -41,7 +42,7 @@ const tiles=computed(()=>{
  if(billing)return [['Penerimaan',rp(d.summary.received)],['Pengeluaran',rp(d.summary.spent)],['Arus kas bersih',rp(d.summary.net)],['Tagihan jatuh tempo',rp(d.summary.issued)]]
  const onu=hasONU.value?(counts.value.online||0)+' / '+(counts.value.offline||0):'—'
  return noc?[['ONU online / offline',onu],['Sesi PPPoE',sessionCount.value],['Queue IPoE / statik',d.sessions.at?d.sessions.queues:'—'],['Perangkat ACS',d.sources.acs?.row_count??'—']]:
- [['Masuk hari ini',rp(d.money.received)],['Belum lunas',rp(d.money.outstanding)],['Sesi PPPoE',sessionCount.value],['ONU online / offline',onu]]
+ [['Masuk hari ini',rp(d.money.received)],['Piutang semua periode',rp(d.money.outstanding)],['Sesi PPPoE',sessionCount.value],['ONU online / offline',onu]]
 })
 async function request(path:string,body={}){
  const res=await fetch(path,{method:'POST',headers:{Accept:'application/json','Content-Type':'application/json','X-CSRF-TOKEN':props.csrf},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)})
@@ -52,6 +53,7 @@ let timer:number
 async function update(){
  if(loading.value||billing&&!month.value)return
  loading.value=true
+ if(!noc)request('/admin/operations/billing-counts',billing?{month:month.value}:{}).then(result=>{if(!billing||result.month===month.value)totals.value=result}).catch(()=>totals.value=null)
  try{
  if(billing){
  const [finance,report]=await Promise.all([request('/admin/operations/finance'),request('/billing/report',{month:month.value})])
@@ -73,11 +75,22 @@ function health(k:string,s:any){
 <template>
 <div class="board">
 <div class="lineup head"><h1>{{page}}</h1><div class="row">
-<input v-if="billing" aria-label="Bulan billing" type="month" :disabled="loading" v-model="month" @change="data=null;update()">
+<input v-if="billing" aria-label="Bulan billing" type="month" :disabled="loading" v-model="month" @change="data=null;totals=null;update()">
 <small v-else>WIB · {{clock(now)}}</small>
 <button class="reload" aria-label="Segarkan dashboard" :disabled="loading" @click="update"><RefreshCw :size="15"/></button>
 <button v-if="billing" class="primary" @click="$emit('go','Tagihan')">Kelola tagihan</button>
 </div></div>
+<section v-if="!noc&&totals" class="ledger">
+<div class="lineup"><h2>Pelanggan &amp; tagihan</h2><small>Jatuh tempo {{totals.month}} · Billing QA</small></div>
+<div class="metrics">
+<div><small>Total pelanggan</small><b>{{totals.customers}}</b><small>{{totals.subscriptions}} langganan</small></div>
+<div class="settled"><small>Lunas · {{totals.paid}} pelanggan</small><b>{{rp(totals.paid_amount)}}</b><small>{{totals.paid_bills}} tagihan dibayar</small></div>
+<div class="outstanding"><small>Belum lunas · {{totals.unpaid}} pelanggan</small><b>{{rp(totals.open_amount)}}</b><small>{{totals.unpaid_bills}} tagihan terbuka</small></div>
+<div class="blocked"><small>Isolir saat ini · QA</small><b>{{totals.isolated??'—'}}</b><small>Langganan diblokir</small></div>
+</div>
+<div class="lineup foot"><span>{{totals.unbilled}} pelanggan belum ditagih</span><span>{{totals.mapped}} pelanggan arsip GIS di luar hitungan</span></div>
+</section>
+<p v-else-if="!noc&&!loading" role="alert">Ringkasan pelanggan tidak tersedia.</p>
 <p v-if="failed" role="alert">Pembaruan gagal. {{data?'Menampilkan pembacaan sebelumnya.':'Coba muat ulang.'}}</p>
 <p v-else-if="!data" role="status">Memuat data…</p>
 <template v-if="data">
@@ -120,7 +133,7 @@ function health(k:string,s:any){
 <h2>Interface WAN</h2><div class="item" v-for="(running,key) in wan.links" :key="key"><b>{{key}}</b><span>{{fresh&&running?rate(last.rates[key]?.rx):'—'}}</span><small>{{!fresh||running==null?'Belum diketahui':running?'Aktif':'Tidak aktif'}}</small></div></section>
 <section><h2>Status collector</h2><div class="item" v-for="(s,k) in data.sources" :key="k"><div><b>{{labels[k]||k}}</b><small>{{s.row_count}} data</small></div><span>{{clock(s.last_success_at,true)}}</span><b :class="health(String(k),s)==='Terkini'?'good':'warn'">{{health(String(k),s)}}</b></div></section>
 </div>
-<section class="lineup" v-else><div><b>{{customers}} pelanggan · {{subscriptions}} langganan</b><small>Billing QA · {{data.money.eligible}} tagihan terlambat ≥ 2 hari</small></div><div class="row"><button v-for="name in ['Pelanggan','Billing','NOC']" :key="name" @click="$emit('go',name)">{{name}} <ArrowUpRight :size="13"/></button></div></section>
+<section class="lineup" v-else><div><b>{{data.money.eligible}} tagihan terlambat ≥ 2 hari</b></div><div class="row"><button v-for="name in ['Pelanggan','Billing','NOC']" :key="name" @click="$emit('go',name)">{{name}} <ArrowUpRight :size="13"/></button></div></section>
 <div class="row" v-if="noc"><button v-for="name in ['Trafik','Perangkat','GIS']" :key="name" @click="$emit('go',name)">{{name}} →</button></div>
 </template>
 </template></div>
@@ -139,4 +152,4 @@ function health(k:string,s:any){
 .chart svg{flex:1;min-width:0;background:repeating-linear-gradient(#e3ebef 0 1px,transparent 1px 25%);border-bottom:1px solid #c5d5df}
 @media(max-width:1150px){.split{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:760px){.metrics{grid-template-columns:1fr 1fr}.board .item{grid-template-columns:minmax(0,1fr) auto;gap:4px}.item>:last-child{grid-column:2}.item>:first-child{grid-row:span 2}.chart{height:150px}.board .lineup input{max-width:155px}}
-</style>
+.ledger .foot{border-top:1px solid #e2e9ed;padding-top:9px;margin-top:13px;color:#526675;font-size:12px}.ledger .settled{border-color:#128360}.settled b{color:#087552}.ledger .outstanding{border-color:#d49632}.ledger .blocked{border-color:#bb4553}.ledger .lineup h2{margin:0}.ledger .metrics{margin-top:12px}</style>
