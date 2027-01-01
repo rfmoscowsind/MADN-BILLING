@@ -33,3 +33,31 @@ header nav button{padding:10px}
 .shell :focus-visible{outline:3px solid #22bba2;outline-offset:2px}
 @media(min-width:851px){.compact{--rail:72px}.compact .rail span,.compact .group small{display:none}.compact .brand{font-size:0;padding:6px}.compact .rail button{justify-content:center}.shade{display:none}}
 @media(max-width:850px){.rail{display:none}.drawer .rail{display:flex}.shade{position:fixed;inset:0;background:#082c3866;z-index:1001;border:none;border-radius:0;width:100%;margin:0}.desk{margin:0}.bar{padding:0 12px;gap:8px}.shell main{padding:14px 12px 30px}.account{display:none}.shell section{padding:13px}.shell .stats{gap:8px}.shell .value{font-size:20px}.shell .row{flex-wrap:wrap}.shell .row>*{max-width:100%}.shell .bar .desktop{display:none}}
+
+.shell{--t:#08627a;--l:#d8e1e6;background:#f4f6f8;color:#20313c;font:13px/1.45 "Segoe UI",system-ui,sans-serif}
+.shell:not(.compact){--rail:204px}
+.shell .rail{background:#e9eef2;color:#193642;border-right:1px solid #d6dee4;padding-inline:9px}
+.rail .brand{min-height:50px;font-size:15px;border-bottom:1px solid #d5dfe5;gap:8px}
+.rail .brand svg{width:27px;height:27px}
+.rail .group{margin:16px 0}.rail .group small{color:#566975;letter-spacing:.5px;font-size:11px;text-transform:none}
+.rail button{color:#334955;padding:8px 10px;gap:9px;border-radius:5px}
+.rail button:is(:hover,[aria-current]){background:white;color:#065c74;box-shadow:0 1px 2px #11374a12}
+.rail form{border-color:#d6dfe5}
+.desk>.bar{height:48px;padding:0 18px}
+.shell .desk>main{max-width:1740px;padding:16px clamp(10px,2vw,34px)}
+.shell main main{padding:0;max-width:none}
+.shell main :is(button,input,select){padding:6px 10px;border-radius:5px}
+.shell main section{padding:13px;border-radius:8px;box-shadow:0 1px 2px #17374c06}
+.shell main h1{font-size:19px;letter-spacing:-.35px;margin-bottom:10px}
+.shell main h2{font-size:15px;letter-spacing:-.15px}
+.shell main small{font-size:12px}
+.shell main .stats{gap:0;border:1px solid var(--l);border-radius:8px;overflow:hidden;background:white;margin-bottom:10px}
+.shell main .stats section{border:none;border-radius:0;border-left:3px solid #13839a;padding:9px 15px}
+.shell main .value{font-size:20px}
+.shell main .wide{margin-bottom:10px}
+.shell main :is(th,td){padding:7px 10px}
+.shell main th{background:#f5f8fa}
+.shell main .row{flex-wrap:wrap}
+.shell main .tabs{margin:10px 0}
+.shell main .scroll{overflow:auto}
+@media(max-width:650px){.shell .desk>.bar{gap:6px;padding:0 8px}.shell main button{min-height:36px}.shell .desk>main{padding:10px}.shell main section{padding:10px}}

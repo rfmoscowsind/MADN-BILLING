@@ -86,6 +86,7 @@ public static function handle(Request $r,string $action){
                 $point->kind='Pelanggan';
                 $point->name='Pelanggan #'.$point->legacy_id;
                 if($point->serial)$legacy[]=['id'=>$point->id,'serial'=>$point->serial];
+                $point->ont_serial=$point->serial;
                 unset($point->serial);
                 $rows->push($point);
             }

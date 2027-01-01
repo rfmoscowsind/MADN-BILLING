@@ -76,7 +76,7 @@ onMounted(()=>{if(page!=='GIS')run()})
 <p v-if="!rows.length&&!busy">Belum ada notifikasi.</p>
 <div class="line row between" v-for="r in rows" :key="r.id"><div><small>{{r.channel}} · {{date(r.created_at)}}</small>{{r.body}}</div>
 <button v-if="!admin&&!r.read_at" @click="run('read',r)">Tandai dibaca</button><small v-if="r.read_at">Dibaca</small></div></section>
-<section v-else><h2>Simulasi lokal</h2><button :disabled="busy" @click="run()">Segarkan</button> <small>TriPay, isolir, dan Smart DNS hanya berlaku di ruang uji ini.</small>
+<section v-else><h2>{{admin?'Alat uji lokal':'Pembayaran dan DNS'}}</h2><button :disabled="busy" @click="run()">Segarkan</button> <small>TriPay, isolir, dan Smart DNS hanya berlaku di ruang uji ini.</small>
 <p v-if="!rows.length&&!busy">Tambahkan langganan dari menu Pelanggan.</p>
 <div v-for="r in rows" :key="r.id" class="lab">
 <div><b>#{{r.id}} · {{r.location}} · {{r.plan}}</b><small>{{(r.amount||r.price)?'Rp'+Number(r.amount||r.price).toLocaleString('id-ID'):'Harga belum diatur'}} · {{r.payment||'Belum dibuat'}}</small></div>
@@ -84,8 +84,8 @@ onMounted(()=>{if(page!=='GIS')run()})
 <div class="row"><template v-if="admin"><button :disabled="busy" @click="simulate(r,'liveclock')">Ikuti kalender WIB</button><button :disabled="busy" @click="simulate(r,'day1')">H+1</button><button :disabled="busy" @click="simulate(r,'day2')">H+2</button></template>
 <button v-if="admin" :disabled="busy" @click="simulate(r,r.blocked?'restore':'block')">{{r.blocked?'Buka isolir':'Isolir'}}</button>
 <label>DNS 21 + 23 <select :disabled="busy" :value="r.dns||'Resolve only'" @change="simulate(r,'dns',($event.target as HTMLSelectElement).value)"><option>Resolve only</option><option>Adblock</option><option>Family</option></select></label>
-<label v-if="!r.price&&r.payment!=='PENDING'">Nominal uji (Rp)<input v-model.number="r.test_amount" type="number" min="1" placeholder="Masukkan nominal"></label>
-<button v-if="!['PENDING','PAID'].includes(r.payment)" class="primary" :disabled="busy||(!r.price&&!(r.test_amount>0))" @click="simulate(r,'checkout')">Buat TriPay</button>
+<label v-if="admin&&!r.price&&r.payment!=='PENDING'">Nominal uji (Rp)<input v-model.number="r.test_amount" type="number" min="1" placeholder="Masukkan nominal"></label>
+<button v-if="!['PENDING','PAID'].includes(r.payment)" class="primary" :disabled="busy||(!r.price&&!(r.test_amount>0))" @click="simulate(r,'checkout')">Uji pembayaran TriPay</button>
 <template v-else-if="admin && r.payment==='PENDING'"><button v-for="op in ['FAILED','EXPIRED']" :disabled="busy" @click="simulate(r,op)">{{op}}</button></template>
 <button v-if="admin" :disabled="busy" @click="simulate(r,'reset')">Reset</button></div>
 <small>DNS 21 · {{r.dns21||'Resolve only'}} {{r.down21?'(offline)':''}}　DNS 23 · {{r.dns23||'Resolve only'}} {{r.down23?'(offline)':''}}</small>

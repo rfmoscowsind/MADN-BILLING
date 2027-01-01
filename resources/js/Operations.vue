@@ -12,7 +12,17 @@ function health(name:string,limit:number){
  if(stale(s.last_success_at,limit))return 'Data lama'
  return s.row_count+' · '+date(s.last_success_at)
 }
-const visible=computed(()=>rows.value.filter(r=>(!filter.value||(olt?r.olt===filter.value:r.linked===(filter.value==='linked')))&&Object.values(r).join(' ').toLowerCase().includes(query.value.toLowerCase().trim())))
+const filtered=computed(()=>rows.value.filter(r=>(!filter.value||(olt?r.olt===filter.value:r.linked===(filter.value==='linked')))&&Object.values(r).join(' ').toLowerCase().includes(query.value.toLowerCase().trim())))
+const peaks=computed(()=>Object.fromEntries(['up_bps','down_bps'].map(k=>[k,rows.value.reduce((n,r)=>Math.max(n,Number(r[k])||0),1)])))
+const order=ref('down_bps'),desc=ref(true)
+const visible=computed(()=>plans||olt?filtered.value:[...filtered.value].sort((a,b)=>{
+ const x=a[order.value],y=b[order.value]
+ if(x==null||y==null)return Number(x==null)-Number(y==null)
+ return (desc.value?-1:1)*(Number(x)-Number(y))
+}))
+function sort(key:string){desc.value=order.value!==key||!desc.value;order.value=key}
+function rate(n:number){return n==null?'—':n>=1e6?(n/1e6).toFixed(2)+' Mbps':(n/1000).toFixed(1)+' Kbps'}
+function bytes(n:number){return n==null?'—':n>=1e9?(n/1e9).toFixed(2)+' GB':(n/1e6).toFixed(2)+' MB'}
 const stale=(s:string|number,limit:number)=>!s || Date.now()-new Date(s).getTime()>limit
 const date=(s:string)=>s?new Date(s).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'}):'—'
 const number=(v:number)=>v==null?'—':Number(v).toLocaleString('id-ID')
@@ -39,7 +49,7 @@ onUnmounted(()=>clearInterval(timer))
 <template>
 <section class="wide ops">
 <div class="row between">
-<div><h2>{{plans?'Katalog paket':olt?'Status ONU':'Trafik MikroTik'}} · {{visible.length}}</h2>
+<div><h2>{{plans?'Katalog paket':olt?'Status ONU':'Monitor trafik MikroTik'}} · {{visible.length}}</h2>
 <small v-if="plans">{{profiles.length}} profil PPPoE dari MikroTik</small>
 <small v-else-if="olt">Global HTTPS · {{health('olt_global',900000)}} / HSGQ SNMP · {{health('olt_hsgq',900000)}}</small>
 <small v-else-if="state" :class="{red:Date.now()-Date.parse(state.time)>30000}">{{date(state.time)}} WIB · {{state.queues}} queue · {{state.matched}} dari {{state.bound}} terikat terbaca · ACS {{health('acs',180000)}}</small></div>
@@ -59,13 +69,22 @@ onUnmounted(()=>clearInterval(timer))
 <label>Profil PPPoE<select v-model="draft.profile" required><option value="">Pilih profil</option><option v-for="p in profiles" :key="p">{{p}}</option></select></label>
 <div class="row"><button type="button" @click="draft=null">Batal</button><button class="primary" :disabled="busy">Simpan</button></div>
 </form>
-<div class="scroll"><table>
-<thead><tr><th v-for="h in plans?['Nama paket','Unduh Mbps','Unggah Mbps','Harga','Profil PPPoE','Status','Aksi']:olt?['OLT','PON / ONU','Serial','Status','RX ONU','Alasan terakhir','Status dibaca','Optik dibaca']:['Identitas','Upload','Download','Δ naik / turun (B)','Uptime','Dibaca']" :key="h">{{h}}</th></tr></thead>
+<small v-if="!olt&&!plans">Pembaruan 10 detik · Total sejak penghitung terakhir direset</small><div class="scroll"><table>
+<thead v-if="!plans&&!olt"><tr><th>Identitas</th><th>Pelanggan / Paket</th>
+<th v-for="[key,label] in [['down_bps','↓ Download'],['up_bps','↑ Upload'],['down_bytes','Total turun'],['up_bytes','Total naik']]" :key="key" :aria-sort="order===key?(desc?'descending':'ascending'):'none'"><button class="sort" @click="sort(key)">{{label}} {{order===key?(desc?'▾':'▴'):'↕'}}</button></th>
+<th>Uptime</th><th>Sampel WIB</th></tr></thead>
+<thead v-else><tr><th v-for="h in plans?['Nama paket','Unduh Mbps','Unggah Mbps','Harga','Profil PPPoE','Status','Aksi']:olt?['OLT','PON / ONU','Serial','Status','RX ONU','Alasan terakhir','Status dibaca','Optik dibaca']:['Identitas','Upload','Download','Δ naik / turun (B)','Uptime','Dibaca']" :key="h">{{h}}</th></tr></thead>
 <tbody><tr v-for="r in visible" :key="r.source_key||r.id||r.device_id||r.olt+'-'+r.pon+'-'+r.onu+'-'+r.serial">
 <template v-if="plans"><td><b>{{r.name}}</b><small>{{r.billing_mode==='postpaid'?`Pascabayar +${r.terms_days} hari`:'Prabayar'}}</small></td><td>{{r.speed}}</td><td>{{r.upload_speed==null?'Belum diketahui':r.upload_speed}}</td><td>Rp{{number(r.price)}}</td><td>{{r.profile}}</td><td><span class="pill" :class="{warn:!r.active}">{{r.active?'Aktif':'Nonaktif'}}</span></td>
 <td><button class="link" @click="draft={...r}">Edit</button><button :disabled="busy" @click="refresh('toggle',{id:r.id,active:!r.active})">{{r.active?'Nonaktifkan':'Aktifkan'}}</button></td></template>
 <template v-else-if="olt"><td>{{r.olt}}</td><td>{{r.pon}} / {{r.onu}}</td><td>{{r.serial||'—'}}</td><td><span class="pill" :class="{warn:!['working','Online'].includes(r.status)||stale(r.statusTime||r.time,900000)}">{{stale(r.statusTime||r.time,900000)?'Data lama':r.status||'Belum diketahui'}}</span></td><td>{{r.rx==null?'—':r.rx+' dBm'}}</td><td>{{r.reason||'—'}}</td><td>{{date(r.statusTime||(r.status?r.time:null))}}</td><td :class="{red:stale(r.time,900000)}">{{date(r.time)}}</td></template>
-<template v-else><td>{{r.identity}}<small>{{r.method}} {{r.linked===false?'· Belum terikat':''}} {{stale(r.sampled_at,30000)?'· Data lama':''}}</small></td><td>{{number(r.up_bps)}} bps</td><td>{{number(r.down_bps)}} bps</td><td>{{number(r.up_delta)}} / {{number(r.down_delta)}}<small v-if="r.quality==='gap'||r.quality==='counter_reset'">{{r.quality==='gap'?'Jeda polling':'Counter direset'}}</small></td><td>{{r.uptime||'—'}}</td><td>{{date(r.sampled_at)}}</td></template>
+<template v-else>
+<td><b>{{r.identity}}</b><small>{{r.method}} · {{r.target||'—'}}</small></td>
+<td>{{r.customer||'—'}}<small>{{r.plan||'Belum terikat'}}</small></td>
+<td v-for="key in ['down_bps','up_bps']" :key="key" :class="key==='down_bps'?'down':'up'">{{rate(r[key])}}
+<progress v-if="r[key]!=null" :value="Number(r[key])" :max="peaks[key]" title="Relatif terhadap trafik tertinggi saat ini"/></td>
+<td>{{bytes(r.down_bytes)}}</td><td>{{bytes(r.up_bytes)}}</td><td>{{r.uptime||'—'}}</td>
+<td>{{date(r.sampled_at)}}<small :class="{red:error||stale(r.sampled_at,30000)}">{{error||stale(r.sampled_at,30000)?'Data lama':r.quality==='gap'?'Jeda polling':r.quality==='counter_reset'?'Reset':'Terkini'}}</small></td></template>
 </tr></tbody></table></div>
 <p v-if="!visible.length && !busy" class="muted">{{query?'Tidak ada hasil.':plans?'Belum ada paket.':olt?'Belum ada snapshot ONU.':'Tidak ada sampel untuk filter ini.'}}</p>
 </section></template>
@@ -76,4 +95,4 @@ onUnmounted(()=>clearInterval(timer))
 .ops td{white-space:nowrap;font-variant-numeric:tabular-nums}.ops th{position:sticky;top:0;background:#f3f7f8}.scroll{max-height:65vh;margin-top:16px}
 .ops tbody tr:hover{background:#f2faf8}
 @media(max-width:850px){.ops>.row,.ops .row{flex-wrap:wrap}.ops input{max-width:100%}.ops{padding:12px}}
-</style>
+.ops .sort{background:none;border:0;padding:0;color:inherit;font-weight:600;white-space:nowrap}.down,.up{font-weight:650;color:#087358}.up{color:#985705}progress{display:block;height:5px;width:98px;accent-color:currentColor;margin-top:4px}.ops th{z-index:1}.ops .scroll{max-height:calc(100dvh - 225px);min-height:230px}</style>

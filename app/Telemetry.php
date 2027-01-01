@@ -47,9 +47,11 @@ final class Telemetry
                 ) latest USING (olt_id,sampled_at) ORDER BY olt,pon,onu";
             return ['sources'=>$sources,'rows'=>$db->query($sql)->fetchAll(PDO::FETCH_ASSOC)];
         }
-        $devices = DB::table('devices')->whereNotNull('identity')->whereNotNull('method')->get(['identity','method']);
+        $devices = DB::table('devices as d')->join('subscriptions as s','s.id','=','d.subscription_id')
+            ->join('users as u','u.id','=','s.user_id')->whereNotNull('d.identity')->whereNotNull('d.method')
+            ->get(['d.identity','d.method','d.serial','s.plan','s.speed','u.name as customer']);
         $sql = "SELECT source_key, identity, method, sampled_at, tx_bps AS up_bps, rx_bps AS down_bps,
-            tx_delta AS up_delta, rx_delta AS down_delta, quality,
+            tx_bytes AS up_bytes, rx_bytes AS down_bytes, target, tx_delta AS up_delta, rx_delta AS down_delta, quality,
             (uptime_seconds * interval '1 second')::text AS uptime
             FROM traffic_samples WHERE sampled_at=(SELECT max(sampled_at) FROM traffic_samples)
             AND sampled_at > now()-interval '2 hours'";
@@ -64,7 +66,9 @@ final class Telemetry
         }
         foreach ($samples as $key=>$sample) {
             $sample['linked'] = isset($bound[$key]);
-            if ($sample['linked']) $sample['method'] = $bound[$key]->method;
+            if ($sample['linked']) {
+                $sample = array_merge($sample, (array) $bound[$key]);
+            }
             $rows[] = $sample;
         }
         return ['sources'=>$sources,'rows'=>$rows,'state'=>['time'=>$samples->first()['sampled_at'] ?? null,

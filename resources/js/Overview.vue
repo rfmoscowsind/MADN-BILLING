@@ -32,12 +32,12 @@ onUnmounted(()=>clearInterval(timer))
 <div class="summary">
 <div><small>Masuk hari ini</small><strong>{{rp(data.money.received)}}</strong></div>
 <div><small>Belum lunas</small><strong>{{rp(data.money.outstanding)}}</strong></div>
-<div><small>Simulasi isolir · H+2</small><strong>{{data.money.eligible}}</strong></div>
+<div><small>Tunggakan ≥ 2 hari</small><strong>{{data.money.eligible}}</strong></div>
 <div><small>ONU online / offline · 15 menit</small><strong>{{Object.keys(data.counts).length?(data.counts.online||0)+' / '+(data.counts.offline||0):'—'}}</strong></div>
 </div>
 </section>
 <div v-if="data&&!failed" class="network-grid">
-<section><div class="row between"><h2>Trafik queue</h2><small>10 menit · Mbps</small></div>
+<section><div class="row between"><h2>Trafik pelanggan</h2><small>10 menit · Mbps</small></div>
 <template v-if="latest">
 <div class="legend"><b>↓ {{latest.down}}</b><b>↑ {{latest.up}}</b><span v-if="!fresh" class="red">Data lama</span></div>
 <svg viewBox="0 0 600 150" preserveAspectRatio="none" role="img" aria-label="Trafik unduhan dan unggahan queue MikroTik">
@@ -45,7 +45,7 @@ onUnmounted(()=>clearInterval(timer))
 <path v-for="key in ['down','up']" :d="path(key)" fill="none" stroke-width="2" vector-effect="non-scaling-stroke" :stroke="key==='down'?'#008575':'#4273c3'"/>
 </svg><div class="row between"><small>−10 menit</small><small>{{new Date(latest.sampled_at).toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta'})}} WIB</small></div>
 </template><p v-else>Belum ada sampel terbaru.</p>
-</section><section><div class="row between"><h2>Putus terakhir</h2><small>24 jam</small></div>
+</section><section><div class="row between"><h2>Koneksi terputus</h2><small>24 jam</small></div>
 <small v-if="!data.events.length">Belum terdeteksi perubahan dari online ke offline.</small>
 <div v-for="e in data.events" :key="e.olt+e.serial+e.sampled_at" class="row between">
 <span>{{e.olt}} {{e.pon_id}}/{{e.onu_id}} · {{e.serial}}</span><span>{{e.reason||'Tidak diketahui'}}</span>

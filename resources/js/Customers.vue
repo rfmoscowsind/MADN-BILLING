@@ -104,8 +104,8 @@ onMounted(()=>run('list'))
 <button v-if="choice" type="button" class="primary" :disabled="busy" @click="run('bind')">Ikat ke {{selected.name}} · {{owned.find(s=>s.id===target)?.location}}</button>
 </form>
 <template v-else>
-<div v-for="s in owned" :key="s.id" class="line row between"><div><b>{{s.location}} · {{s.plan}}</b><small v-if="s.plan_id">Unduh {{s.speed}} Mbps · Unggah {{s.upload_speed==null?'belum diketahui':s.upload_speed+' Mbps'}} · Rp{{Number(s.price).toLocaleString('id-ID')}} · {{s.profile}}</small><small>Media akses · {{medium(s.access_medium)}}</small><small>Jatuh tempo {{s.due_date || 'belum diatur'}}</small><button type="button" :disabled="busy" :aria-label="'Ubah jatuh tempo '+s.location" @click="open('due-date',s.id)">Ubah jatuh tempo</button>
-<p v-if="s.device">{{s.model}} · {{s.serial}}</p><small v-if="s.method">Metode perangkat · {{s.method}} · {{s.identity}} · {{s.wan_ip}}</small></div>
+<div v-for="s in owned" :key="s.id" class="line service"><div><b>{{s.location}} · {{s.plan}}</b><small v-if="s.plan_id">Unduh {{s.speed}} Mbps · Unggah {{s.upload_speed==null?'belum diketahui':s.upload_speed+' Mbps'}} · Rp{{Number(s.price).toLocaleString('id-ID')}} · {{s.profile}}</small><small>Media akses · {{medium(s.access_medium)}}</small></div><div><small>Jatuh tempo {{s.due_date || 'belum diatur'}}</small><button type="button" :disabled="busy" :aria-label="'Ubah jatuh tempo '+s.location" @click="open('due-date',s.id)">Ubah jatuh tempo</button>
+</div><div><p v-if="s.device">{{s.model}} · {{s.serial}}</p><small v-if="s.method">Metode perangkat · {{s.method}} · {{s.identity}} · {{s.wan_ip}}</small></div>
 <button v-if="!s.device" @click="open('bind',s.id)">Ikat ONT</button><span class="pill" v-else>Terikat</span></div>
 <p v-if="selected && !owned.length" class="muted">Belum ada langganan.</p></template>
 <p :role="error?'alert':'status'" :class="error?'red':'green'">{{busy?'Memproses…':error || note}}</p>
@@ -121,4 +121,4 @@ form{width:min(100%,480px)}.candidate{display:flex;align-items:center;gap:12px;p
 .candidate input{width:18px;height:18px}
 button:disabled{opacity:.6;cursor:default}
 @media(max-width:760px){.directory{grid-template-columns:1fr}section:first-child{max-height:245px}}
-</style>
+.service{display:grid;grid-template-columns:1fr 155px 1fr auto;gap:12px;align-items:center;overflow-wrap:anywhere}.service p{margin:0}.service button{margin-top:5px}.directory{margin:0;gap:12px;grid-template-columns:260px minmax(0,1fr)}@media(max-width:1150px){.service{grid-template-columns:1fr 1fr}}@media(max-width:760px){.directory,.service{grid-template-columns:minmax(0,1fr)}.service{gap:6px}}</style>
