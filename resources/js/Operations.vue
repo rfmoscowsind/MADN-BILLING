@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import {confirmAction} from "./confirm"
+import Modal from "./Modal.vue"
 import {ref,computed,onMounted,onUnmounted} from 'vue'
 const props=defineProps<{csrf:string,page:string}>()
 const plans=props.page==='Paket', olt=props.page==='OLT'
@@ -42,6 +44,11 @@ async function refresh(action='',data:any={}){
  }catch(e){error.value=e instanceof Error?e.message:'Koneksi gagal'}
  finally{busy.value=false}
 }
+async function toggle(r:any){
+ const verb=r.active?'Nonaktifkan':'Aktifkan'
+ if(await confirmAction(verb+' paket?',r.name+(r.active?' tidak akan tersedia untuk langganan baru. Langganan saat ini tetap berjalan.':' akan tersedia untuk langganan baru.'),verb,r.active))
+  await refresh('toggle',{id:r.id,active:!r.active})
+}
 let timer:number
 onMounted(()=>{refresh();if(!plans)timer=window.setInterval(()=>{if(!document.hidden)refresh()},olt?60000:10000)})
 onUnmounted(()=>clearInterval(timer))
@@ -59,16 +66,17 @@ onUnmounted(()=>clearInterval(timer))
 <button v-if="plans" class="primary" :disabled="busy || !profiles.length" @click="draft={billing_mode:'prepaid',terms_days:0,name:'',speed:'',upload_speed:null,price:'',profile:''}">+ Paket</button></div></div>
 <p role="status" :class="error?'red':'green'">{{error||notice||(busy?'Memuat…':'')}}</p>
 <p v-if="plans && !busy && !profiles.length" class="red">Profil belum terbaca. Periksa koneksi MikroTik di Pengaturan.</p>
-<form v-if="draft" @submit.prevent="refresh('save',draft)">
-<label>Nama paket<input v-model.trim="draft.name" maxlength="100" required></label>
+<Modal v-if="draft" :title="draft.id?'Edit paket':'Tambah paket'" :busy="busy" @close="draft=null;error=''">
+<form class="plan-fields" @submit.prevent="refresh('save',draft)">
+<label>Nama paket<input autofocus v-model.trim="draft.name" maxlength="100" required></label>
 <label>Unduh (Mbps)<input type="number" min="1" v-model.number="draft.speed" required></label>
-<label>Unggah (Mbps, opsional)<input type="number" min="1" max="100000" step="1" v-model.number="draft.upload_speed"><small>Kosong berarti belum diketahui.</small></label>
+<label>Unggah (Mbps, opsional)<input type="number" min="1" max="100000" step="1" v-model.number="draft.upload_speed"></label>
 <label>Harga (Rp)<input type="number" min="0" v-model.number="draft.price" required></label>
 <label>Siklus<select v-model="draft.billing_mode"><option value="prepaid">Prabayar</option><option value="postpaid">Pascabayar</option></select></label>
 <label v-if="draft.billing_mode==='postpaid'">Jeda setelah akhir periode (hari)<input type="number" required min="0" max="90" v-model.number="draft.terms_days"></label>
 <label>Profil PPPoE<select v-model="draft.profile" required><option value="">Pilih profil</option><option v-for="p in profiles" :key="p">{{p}}</option></select></label>
-<div class="row"><button type="button" @click="draft=null">Batal</button><button class="primary" :disabled="busy">Simpan</button></div>
-</form>
+<p v-if="error" role="alert" class="red">{{error}}</p><div class="row"><button type="button" :disabled="busy" @click="draft=null">Batal</button><button class="primary" :disabled="busy">{{busy?'Menyimpan…':'Simpan paket'}}</button></div>
+</form></Modal>
 <small v-if="!olt&&!plans">Pembaruan 10 detik · Total sejak penghitung terakhir direset</small><div class="scroll"><table>
 <thead v-if="!plans&&!olt"><tr><th>Identitas</th><th>Pelanggan / Paket</th>
 <th v-for="[key,label] in [['down_bps','↓ Download'],['up_bps','↑ Upload'],['down_bytes','Total turun'],['up_bytes','Total naik']]" :key="key" :aria-sort="order===key?(desc?'descending':'ascending'):'none'"><button class="sort" @click="sort(key)">{{label}} {{order===key?(desc?'▾':'▴'):'↕'}}</button></th>
@@ -76,7 +84,7 @@ onUnmounted(()=>clearInterval(timer))
 <thead v-else><tr><th v-for="h in plans?['Nama paket','Unduh Mbps','Unggah Mbps','Harga','Profil PPPoE','Status','Aksi']:olt?['OLT','PON / ONU','Serial','Status','RX ONU','Alasan terakhir','Status dibaca','Optik dibaca']:['Identitas','Upload','Download','Δ naik / turun (B)','Uptime','Dibaca']" :key="h">{{h}}</th></tr></thead>
 <tbody><tr v-for="r in visible" :key="r.source_key||r.id||r.device_id||r.olt+'-'+r.pon+'-'+r.onu+'-'+r.serial">
 <template v-if="plans"><td><b>{{r.name}}</b><small>{{r.billing_mode==='postpaid'?`Pascabayar +${r.terms_days} hari`:'Prabayar'}}</small></td><td>{{r.speed}}</td><td>{{r.upload_speed==null?'Belum diketahui':r.upload_speed}}</td><td>Rp{{number(r.price)}}</td><td>{{r.profile}}</td><td><span class="pill" :class="{warn:!r.active}">{{r.active?'Aktif':'Nonaktif'}}</span></td>
-<td><button class="link" @click="draft={...r}">Edit</button><button :disabled="busy" @click="refresh('toggle',{id:r.id,active:!r.active})">{{r.active?'Nonaktifkan':'Aktifkan'}}</button></td></template>
+<td><button class="link" @click="draft={...r}">Edit</button><button :disabled="busy" @click="toggle(r)">{{r.active?'Nonaktifkan':'Aktifkan'}}</button></td></template>
 <template v-else-if="olt"><td>{{r.olt}}</td><td>{{r.pon}} / {{r.onu}}</td><td>{{r.serial||'—'}}</td><td><span class="pill" :class="{warn:!['working','Online'].includes(r.status)||stale(r.statusTime||r.time,900000)}">{{stale(r.statusTime||r.time,900000)?'Data lama':r.status||'Belum diketahui'}}</span></td><td>{{r.rx==null?'—':r.rx+' dBm'}}</td><td>{{r.reason||'—'}}</td><td>{{date(r.statusTime||(r.status?r.time:null))}}</td><td :class="{red:stale(r.time,900000)}">{{date(r.time)}}</td></template>
 <template v-else>
 <td><b>{{r.identity}}</b><small>{{r.method}} · {{r.target||'—'}}</small></td>
@@ -95,4 +103,9 @@ onUnmounted(()=>clearInterval(timer))
 .ops td{white-space:nowrap;font-variant-numeric:tabular-nums}.ops th{position:sticky;top:0;background:#f3f7f8}.scroll{max-height:65vh;margin-top:16px}
 .ops tbody tr:hover{background:#f2faf8}
 @media(max-width:850px){.ops>.row,.ops .row{flex-wrap:wrap}.ops input{max-width:100%}.ops{padding:12px}}
-.ops .sort{background:none;border:0;padding:0;color:inherit;font-weight:600;white-space:nowrap}.down,.up{font-weight:650;color:#087358}.up{color:#985705}progress{display:block;height:5px;width:98px;accent-color:currentColor;margin-top:4px}.ops th{z-index:1}.ops .scroll{max-height:calc(100dvh - 225px);min-height:230px}</style>
+.ops .sort{background:none;border:0;padding:0;color:inherit;font-weight:600;white-space:nowrap}.down,.up{font-weight:650;color:#087358}.up{color:#985705}progress{display:block;height:5px;width:98px;accent-color:currentColor;margin-top:4px}.ops th{z-index:1}.ops .scroll{max-height:calc(100dvh - 225px);min-height:230px}.ops form.plan-fields{background:white;padding:0;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+.plan-fields label:first-child,.plan-fields label:last-of-type,.plan-fields .row,.plan-fields p{grid-column:1/-1}
+.ops form.plan-fields :is(input,select){margin-top:5px;min-height:38px;font-weight:400}
+.plan-fields .row{justify-content:flex-end;border-top:1px solid #dee6ea;padding-top:14px}
+.plan-fields .primary{width:auto}
+@media(max-width:520px){.ops form.plan-fields{grid-template-columns:1fr;gap:10px}}</style>

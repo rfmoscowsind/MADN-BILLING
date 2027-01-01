@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import {confirmAction} from "./confirm"
+import Modal from "./Modal.vue"
 import {ref,computed,onMounted,onUnmounted} from 'vue'
 const props=defineProps<{csrf:string}>()
 const plans=ref<any[]>([]), customers=ref<any[]>([]), services=ref<any[]>([]), options=ref<any[]>([])
@@ -52,7 +54,7 @@ async function run(action:string,event?:Event) {
    open();note.value='Perangkat berhasil diikat.'
   } else if(action==='due-date'&&event){
    const payload:any=Object.fromEntries(new FormData(event.target as HTMLFormElement))
-   if(!window.confirm(`Ubah jatuh tempo langganan menjadi ${payload.due_date}?`))return
+   if(!await confirmAction('Ubah jatuh tempo?',selected.value.name+' · '+owned.value.find(s=>s.id===target.value)?.location+' menjadi '+payload.due_date,'Ubah tanggal'))return
    await api('due-date',{id:target.value,due_date:payload.due_date})
    open();note.value='Jatuh tempo langganan berhasil diperbarui.'
   } else if(event){
@@ -81,9 +83,10 @@ onMounted(()=>run('list'))
 </section>
 <section>
 <div class="row between"><h2>{{mode==='create'?'Pelanggan baru':selected?.name || 'Pilih pelanggan'}}</h2>
-<button v-if="mode" :disabled="busy" @click="open()">Batal</button>
-<button v-else-if="selected" class="primary" @click="open('subscribe')">+ Langganan</button></div>
+<button v-if="selected" class="primary" @click="open('subscribe')">+ Langganan</button></div>
 <small v-if="selected && mode!=='create'">{{selected.phone}} {{selected.email}}</small>
+<Modal v-if="mode" :key="mode" :title="mode==='create'?'Tambah pelanggan':mode==='subscribe'?'Tambah langganan':mode==='bind'?'Ikat perangkat':'Ubah jatuh tempo'" :busy="busy" @close="open()">
+<b v-if="mode!=='create'">{{selected?.name}}</b>
 <form v-if="mode==='create'" @submit.prevent="run('create',$event)">
 <label>Nama<input required name="name"></label><label>Nomor HP<input type="tel" required name="phone"></label><label>Email (opsional)<input type="email" name="email"></label>
 <button :disabled="busy" class="primary">Simpan profil</button></form>
@@ -103,6 +106,7 @@ onMounted(()=>run('list'))
 <span>{{o.method}} · {{o.ip}}<small>{{o.model}} · {{o.name}}</small><small>{{o.identity}} · {{o.ok?o.evidence:'Belum terverifikasi'}}</small></span></label>
 <button v-if="choice" type="button" class="primary" :disabled="busy" @click="run('bind')">Ikat ke {{selected.name}} · {{owned.find(s=>s.id===target)?.location}}</button>
 </form>
+<p v-if="error||note" role="status" :class="error?'red':'green'">{{error||note}}</p></Modal>
 <template v-else>
 <div v-for="s in owned" :key="s.id" class="line service"><div><b>{{s.location}} · {{s.plan}}</b><small v-if="s.plan_id">Unduh {{s.speed}} Mbps · Unggah {{s.upload_speed==null?'belum diketahui':s.upload_speed+' Mbps'}} · Rp{{Number(s.price).toLocaleString('id-ID')}} · {{s.profile}}</small><small>Media akses · {{medium(s.access_medium)}}</small></div><div><small>Jatuh tempo {{s.due_date || 'belum diatur'}}</small><button type="button" :disabled="busy" :aria-label="'Ubah jatuh tempo '+s.location" @click="open('due-date',s.id)">Ubah jatuh tempo</button>
 </div><div><p v-if="s.device">{{s.model}} · {{s.serial}}</p><small v-if="s.method">Metode perangkat · {{s.method}} · {{s.identity}} · {{s.wan_ip}}</small></div>
@@ -121,4 +125,4 @@ form{width:min(100%,480px)}.candidate{display:flex;align-items:center;gap:12px;p
 .candidate input{width:18px;height:18px}
 button:disabled{opacity:.6;cursor:default}
 @media(max-width:760px){.directory{grid-template-columns:1fr}section:first-child{max-height:245px}}
-.service{display:grid;grid-template-columns:1fr 155px 1fr auto;gap:12px;align-items:center;overflow-wrap:anywhere}.service p{margin:0}.service button{margin-top:5px}.directory{margin:0;gap:12px;grid-template-columns:260px minmax(0,1fr)}@media(max-width:1150px){.service{grid-template-columns:1fr 1fr}}@media(max-width:760px){.directory,.service{grid-template-columns:minmax(0,1fr)}.service{gap:6px}}</style>
+.service{display:grid;grid-template-columns:1fr 155px 1fr auto;gap:12px;align-items:center;overflow-wrap:anywhere}.service p{margin:0}.service button{margin-top:5px}.directory{margin:0;gap:12px;grid-template-columns:260px minmax(0,1fr)}@media(max-width:1150px){.service{grid-template-columns:1fr 1fr}}@media(max-width:760px){.directory,.service{grid-template-columns:minmax(0,1fr)}.service{gap:6px}}.directory dialog form{width:100%}.directory dialog form label{margin-top:12px}.directory dialog form .primary{margin-bottom:0}</style>

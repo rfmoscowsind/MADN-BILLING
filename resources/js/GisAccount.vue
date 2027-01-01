@@ -11,7 +11,8 @@ async function refresh(){
 }
 onMounted(refresh)
 const a=computed(()=>data.value?.account)
-const previous=ref(false)
+const previous=ref(false),focusDay=ref('')
+const activeDay=computed(()=>d.value.find((r:any)=>r.day===focusDay.value)??d.value.at(-1))
 const month=computed(()=>previous.value?data.value?.previous:data.value?.month)
 const d=computed(()=>data.value?.daily.filter((r:any)=>r.day.startsWith(month.value+'-'))??[])
 const sum=(k:string)=>d.value.reduce((n:number,r:any)=>n+Number(r[k]),0)
@@ -40,17 +41,27 @@ const status=computed(()=>session.value?'Online':data.value.lease==='verified'?'
 <div><small>↑ Upload</small><b class="gold">{{rate(data.sample?.tx_bps)}}</b></div>
 </div>
 <div class="columns"><div>
-<section><div class="title"><b>Trafik &amp; pemakaian</b><select aria-label="Bulan pemakaian" v-model="previous"><option :value="false">{{data.month}}</option><option :value="true">{{data.previous}}</option></select><span v-if="d.length">{{bytes(sum('down')+sum('up'))}}</span></div>
+<section><div class="title"><b>Grafik pemakaian harian</b><select aria-label="Bulan pemakaian" v-model="previous"><option :value="false">{{data.month}}</option><option :value="true">{{data.previous}}</option></select><span v-if="d.length">{{bytes(sum('down')+sum('up'))}}</span></div>
 <template v-if="d.length">
 <div class="legend"><b class="blue">↓ {{bytes(sum('down'))}}</b><b class="gold">↑ {{bytes(sum('up'))}}</b></div>
-<div class="bars" :class="{dense:d.length>15}" aria-label="Pemakaian harian" role="list">
-<div v-for="r in d" :key="r.day" role="listitem" tabindex="0" :title="r.day+' · '+r.source+' ↓ '+bytes(r.down)+' ↑ '+bytes(r.up)">
+<div class="plot"><div class="axis"><span>{{bytes(peak)}}</span><span>{{bytes(peak/2)}}</span><span>0</span></div><div class="bars" :class="{dense:d.length>15}" aria-label="Pemakaian harian" role="list">
+<div v-for="r in d" :key="r.day" role="listitem" tabindex="0" :class="{chosen:activeDay?.day===r.day}" @mouseenter="focusDay=r.day" @click="focusDay=r.day" @focus="focusDay=r.day" :title="r.day+' · '+r.source+' ↓ '+bytes(r.down)+' ↑ '+bytes(r.up)">
 <i :style="{height:100*r.down/peak+'%'}"></i><i :style="{height:100*r.up/peak+'%'}"></i><span>{{r.day.slice(-2)}}</span>
-</div></div>
+</div></div></div>
+<div class="tip" v-if="activeDay"><b>{{activeDay.day}}</b><span class="blue">↓ {{bytes(activeDay.down)}}</span><span class="gold">↑ {{bytes(activeDay.up)}}</span></div>
 <details><summary>{{d.length}} hari tercatat · Rincian harian</summary>
 <table><thead><tr><th>Hari</th><th>Unduh</th><th>Unggah</th><th>Sumber</th></tr></thead><tbody><tr v-for="r in d" :key="r.day"><td>{{r.day.slice(5)}}</td><td>{{bytes(r.down)}}</td><td>{{bytes(r.up)}}</td><td>{{r.source}}</td></tr></tbody></table></details>
 <small><span v-if="a.method==='ipoe'">Histori berdasarkan IP terdaftar, kepemilikan lampau belum diverifikasi. </span>Hanya interval tercatat. Rincian memakai satu sumber per hari.</small>
 </template><p v-else>Belum ada sampel untuk bulan ini.</p></section>
+<section class="events">
+<div class="title">Tiga kejadian terakhir <small>WIB</small></div>
+<b>ONU terputus · 30 hari</b>
+<div v-for="e in data.disconnects" :key="e.sampled_at" class="event"><time>{{time(Date.parse(e.sampled_at)/1000)}}</time><span>{{e.olt}} {{e.pon_id}}/{{e.onu_id}}</span><strong>{{e.reason||'Penyebab tidak tercatat'}}</strong></div>
+<small v-if="!data.disconnects?.length">{{data.disconnects==null?'Riwayat OLT tidak tersedia.':'Tidak ada perubahan online ke offline yang tercatat.'}}</small>
+<template v-if="data.history"><div class="history-label"><b>Sesi PPPoE berakhir</b><small>Arsip {{time(data.history.asof)}}</small></div>
+<div class="event" v-for="end in data.history.ends" :key="end"><time>{{time(end)}}</time><span>{{a.username}}</span></div>
+<small v-if="!data.history.ends.length">Tidak ada sesi berakhir dalam arsip.</small></template>
+</section>
 <section><div class="title">Profil layanan</div><dl>
 <dt>ID pelanggan</dt><dd>{{a.code}}</dd><dt>Nama</dt><dd>{{a.name}}</dd><dt>Akun</dt><dd>{{a.username||'—'}}</dd><dt>Berakhir</dt><dd>{{a.expiry||'—'}}</dd>
 </dl></section>
@@ -94,4 +105,13 @@ dl{display:grid;grid-template-columns:1fr 1.4fr;gap:7px;margin:0}dt{color:#52667
 .bars i{background:#10627b;width:43%;border-radius:3px 3px 0 0}.bars i+i{background:#cb854b}.bars span{position:absolute;bottom:-19px;font-size:10px}
 .pay{padding:5px 0}.account p{padding:6px 0}.account .warning{background:#fff3dd;color:#7e4100;padding:8px 12px;margin-bottom:10px;border-radius:6px}
 @media(max-width:860px){.columns{grid-template-columns:minmax(0,1fr)}.strip{grid-template-columns:1fr 1fr}.account{margin:7px}.bars.dense div:nth-child(even) span{display:none}.account table{font-size:11px}.account section table td,.account section table th{padding:4px}}
+
+.plot{display:grid;grid-template-columns:66px minmax(0,1fr);gap:8px}
+.axis{display:flex;flex-direction:column;justify-content:space-between;font-size:10px;text-align:right;color:#526675;margin:7px 0 20px}
+.bars div{cursor:crosshair}.bars .chosen{background:#0a758011;outline:1px dashed #65969e}
+.tip,.event,.history-label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between}
+.tip{border-radius:5px;background:#eef5f8;padding:6px 9px;margin:6px 0;font-size:12px}
+.history-label{margin-top:12px}.event{border-bottom:1px solid #e3eaf0;padding:7px 0;font-size:12px}.event strong{color:#963f22}
+.events>small{margin:5px 0}.account .title select{width:auto}
+@media(max-width:600px){.plot{grid-template-columns:46px minmax(0,1fr)}.bars.dense div:not(:nth-child(5n+1)) span{display:none}.bars.dense div{gap:0}}
 </style>

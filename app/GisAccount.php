@@ -86,6 +86,7 @@ final class GisAccount
             $errors[]='Sesi MikroTik tidak tersedia';
         }
         $optical=null;
+        $disconnects=null;
         if ($a['serial']) try {
             $db=new PDO(trim(file_get_contents('/etc/madn-telemetry/dsn')));
             $db->exec("SET statement_timeout='3s'");
@@ -99,7 +100,21 @@ final class GisAccount
             if (count($hits)===1 && $hits[0]['quality']==='ok' && strtolower($hits[0]['status'])==='online') {
                 $optical=array_intersect_key($hits[0],array_flip(['sampled_at','rx_onu_dbm','tx_onu_dbm']));
             }
-        } catch (Throwable) { $errors[]='Optik OLT tidak tersedia'; }
+            if (count($hits)<=1) {
+                $q=$db->prepare("WITH observations AS (
+                SELECT olt_id,pon_id,onu_id,status,reason,sampled_at,
+                    lag(status) OVER w AS prev,lag(sampled_at) OVER w AS seen
+                FROM olt_samples
+                WHERE sampled_at BETWEEN now()-interval '30 days' AND now()
+                    AND upper(btrim(serial))=?
+                WINDOW w AS (PARTITION BY olt_id,pon_id,onu_id ORDER BY sampled_at))
+                SELECT upper(olt_id) AS olt,pon_id,onu_id,reason,sampled_at FROM observations
+                WHERE status='offline' AND prev='online' AND sampled_at-seen<=interval '15 minutes'
+                ORDER BY sampled_at DESC LIMIT 3");
+                $q->execute([$a['serial']]);
+                $disconnects=$q->fetchAll(PDO::FETCH_ASSOC);
+            }
+        } catch (Throwable) { $errors[]='Data OLT tidak lengkap'; }
         if ($identity) try {
             $db = new PDO(trim(file_get_contents('/etc/madn-telemetry/dsn')));
             $db->exec("SET statement_timeout='3s'");
@@ -123,10 +138,20 @@ final class GisAccount
         if ($a['serial']) try {
             $ont=Cache::remember('gis-ont-v2:'.hash('sha256',$a['serial']),60,fn()=>self::ont($sources['acs'],$a['serial']));
         } catch (Throwable) { $errors[]='Detail ACS tidak tersedia'; }
+        $history=null;
+        $file=storage_path('app/private/gis-session-history.jsonl');
+        if ($ppp && $identity && is_readable($file)) {
+            foreach (file($file,FILE_SKIP_EMPTY_LINES|FILE_IGNORE_NEW_LINES) as $line) {
+                $row=json_decode($line,true);
+                if (($row['id']??null)!==$id || ($row['username']??null)!==$identity) continue;
+                $history=['asof'=>$row['asof'],'ends'=>array_slice($row['ends']??[],0,3)];
+                break;
+            }
+        }
         ksort($days);
         unset($a['daily'],$a['coords']);
         return ['account'=>$a,'daily'=>array_values($days),'previous'=>$previous,'month'=>$month,'sample'=>$sample,
-            'lease'=>$lease,'optical'=>$optical,'session'=>$session,'ont'=>$ont,'errors'=>$errors,'read_at'=>time()];
+            'history'=>$history,'disconnects'=>$disconnects,'lease'=>$lease,'optical'=>$optical,'session'=>$session,'ont'=>$ont,'errors'=>$errors,'read_at'=>time()];
     }
 
     public static function hostIp(string $value): ?string

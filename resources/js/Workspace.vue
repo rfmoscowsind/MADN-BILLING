@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {confirmAction} from "./confirm"
 import {ref,onMounted,onUnmounted,defineAsyncComponent} from 'vue'
 const MapEditor=defineAsyncComponent(()=>import('./MapEditor.vue'))
 const {page,admin,csrf}=defineProps<{page:string,admin:boolean,csrf:string}>()
@@ -51,7 +52,9 @@ onMounted(()=>{
  },3000)
 })
 onUnmounted(()=>clearInterval(timer))
-function simulate(r:any,op:string,dns?:string){run('simulate',{id:r.id,op,dns,reference:r.reference,amount:r.amount,test_amount:r.test_amount})}
+async function simulate(r:any,op:string,dns?:string){
+ if(op==='reset'&&!await confirmAction('Reset pengujian?',r.location+' · '+r.plan+' akan kembali ke kondisi awal uji lokal.','Reset',true))return
+ run('simulate',{id:r.id,op,dns,reference:r.reference,amount:r.amount,test_amount:r.test_amount})}
 onMounted(()=>{if(page!=='GIS')run()})
 </script>
 <template>

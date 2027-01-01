@@ -61,3 +61,12 @@ header nav button{padding:10px}
 .shell main .tabs{margin:10px 0}
 .shell main .scroll{overflow:auto}
 @media(max-width:650px){.shell .desk>.bar{gap:6px;padding:0 8px}.shell main button{min-height:36px}.shell .desk>main{padding:10px}.shell main section{padding:10px}}
+
+body:has(dialog[open]){overflow:hidden}
+.decision{border:0;border-radius:12px;width:min(400px,calc(100vw - 28px));color:#173343;padding:22px;box-shadow:0 20px 80px #0d203345;font:14px/1.5 system-ui,sans-serif}
+.decision::backdrop{background:#0c22376b}
+.decision p{margin:8px 0 22px;color:#4c6271;overflow-wrap:anywhere}
+.decision footer{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.decision button{padding:8px 14px;font-weight:600;border-radius:6px}
+.decision .danger{background:#b42332;color:white;border-color:#b42332}
+.decision button:focus-visible{outline:3px solid #59a5c2;outline-offset:2px}
