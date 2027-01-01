@@ -99,12 +99,13 @@ Route::post('/admin/operations/{action}',function(Request $request,string $actio
         $r=$request->validate(['month'=>'nullable|date_format:Y-m']);
         $start=\Carbon\CarbonImmutable::parse(($r['month']??now('Asia/Jakarta')->format('Y-m')).'-01','Asia/Jakarta');
         $counts=DB::selectOne("WITH per_customer AS (
-            SELECT u.id,count(i.id) bills,count(p.invoice_id) settled,
+            SELECT u.id,u.name,count(i.id) bills,count(p.invoice_id) settled,
                 coalesce(sum(p.amount),0) paid_amount,
                 coalesce(sum(i.amount) FILTER(WHERE p.invoice_id IS NULL),0) open_amount
             FROM users u LEFT JOIN invoices i ON i.user_id=u.id AND i.due_date>=? AND i.due_date<?
             LEFT JOIN manual_payments p ON p.invoice_id=i.id WHERE NOT u.is_admin GROUP BY u.id)
-            SELECT count(*) customers, count(*) FILTER(WHERE bills=0) unbilled,
+            SELECT coalesce(json_agg(per_customer ORDER BY name),'[]') AS directory,
+            count(*) customers, count(*) FILTER(WHERE bills=0) unbilled,
             count(*) FILTER(WHERE bills>0 AND bills=settled) paid,
             count(*) FILTER(WHERE bills>settled) unpaid,
             coalesce(sum(settled),0) paid_bills, coalesce(sum(bills-settled),0) unpaid_bills,
@@ -115,6 +116,14 @@ Route::post('/admin/operations/{action}',function(Request $request,string $actio
         $counts->isolated=app()->environment('local')?DB::table('qa_scenarios as q')
             ->join('subscriptions as s','s.id','=','q.subscription_id')->where('q.blocked',true)
             ->distinct()->count('s.id'):null;
+        $counts->directory=json_decode($counts->directory,true);
+        $counts->blocked=app()->environment('local')?DB::table('qa_scenarios as q')
+            ->join('subscriptions as s','s.id','=','q.subscription_id')->join('users as u','u.id','=','s.user_id')
+            ->where('q.blocked',true)->get(['u.name','s.location','s.plan','s.id']):[];
+        $counts->tickets=DB::table('support_tickets')->where('status','<>','Selesai')->count();
+        $counts->due=DB::selectOne("SELECT count(*) AS n, coalesce(sum(i.amount),0) AS amount FROM invoices i
+            LEFT JOIN manual_payments p ON p.invoice_id=i.id WHERE p.invoice_id IS NULL
+            AND i.due_date=(now() AT TIME ZONE 'Asia/Jakarta')::date");
         $counts->month=$start->format('Y-m');
         return response()->json($counts)->header('Cache-Control','private, no-store');
     }

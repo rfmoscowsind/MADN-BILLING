@@ -1,10 +1,21 @@
 <script setup lang="ts">
+import Modal from './Modal.vue'
 import {computed,ref,onMounted,onUnmounted} from 'vue'
 import {RefreshCw,ArrowUpRight} from 'lucide-vue-next'
 const props=defineProps<{csrf:string,page:string,customers:number,subscriptions:number}>()
 defineEmits<{go:[name:string]}>()
 const billing=props.page==='Billing',noc=props.page==='NOC'
-const totals=ref<any>()
+const totals=ref<any>(),panel=ref('')
+const people=computed(()=>panel.value==='Isolir'?totals.value?.blocked??[]:(totals.value?.directory??[]).filter((r:any)=>{
+ if(panel.value==='Lunas')return +r.bills>0&&+r.settled===+r.bills
+ if(panel.value==='Belum lunas')return +r.bills>+r.settled
+ if(panel.value==='Belum ditagih')return +r.bills===0
+ return true
+}))
+const ratio=computed(()=>{
+ const paid=Number(totals.value.paid_amount),total=paid+Number(totals.value.open_amount)
+ return total?Math.round(1000*paid/total)/10:null
+})
 const data=ref<any>(),failed=ref(false),loading=ref(false),link=ref(''),hover=ref<number>(),now=ref(Date.now())
 const month=ref(new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit'}).format(new Date()))
 const rp=(n:any)=>'Rp'+Number(n).toLocaleString('id-ID')
@@ -83,12 +94,23 @@ function health(k:string,s:any){
 <section v-if="!noc&&totals" class="ledger">
 <div class="lineup"><h2>Pelanggan &amp; tagihan</h2><small>Jatuh tempo {{totals.month}} · Billing QA</small></div>
 <div class="metrics">
-<div><small>Total pelanggan</small><b>{{totals.customers}}</b><small>{{totals.subscriptions}} langganan</small></div>
-<div class="settled"><small>Lunas · {{totals.paid}} pelanggan</small><b>{{rp(totals.paid_amount)}}</b><small>{{totals.paid_bills}} tagihan dibayar</small></div>
-<div class="outstanding"><small>Belum lunas · {{totals.unpaid}} pelanggan</small><b>{{rp(totals.open_amount)}}</b><small>{{totals.unpaid_bills}} tagihan terbuka</small></div>
-<div class="blocked"><small>Isolir saat ini · QA</small><b>{{totals.isolated??'—'}}</b><small>Langganan diblokir</small></div>
+<button @click="panel='Pelanggan'"><small>Total pelanggan</small><b>{{totals.customers}}</b><small>{{totals.subscriptions}} langganan</small></button>
+<button class="settled" @click="panel='Lunas'"><small>Lunas · {{totals.paid}} pelanggan</small><b>{{rp(totals.paid_amount)}}</b><small>{{totals.paid_bills}} tagihan dibayar</small></button>
+<button class="outstanding" @click="panel='Belum lunas'"><small>Belum lunas · {{totals.unpaid}} pelanggan</small><b>{{rp(totals.open_amount)}}</b><small>{{totals.unpaid_bills}} tagihan terbuka</small></button>
+<button class="blocked" @click="panel='Isolir'"><small>Isolir saat ini · QA</small><b>{{totals.isolated??'—'}}</b><small>Langganan diblokir</small></button>
 </div>
-<div class="lineup foot"><span>{{totals.unbilled}} pelanggan belum ditagih</span><span>{{totals.mapped}} pelanggan arsip GIS di luar hitungan</span></div>
+<div class="lineup foot">
+<button class="link" @click="panel='Belum ditagih'">{{totals.unbilled}} pelanggan belum ditagih</button>
+<div v-if="ratio!=null" class="row"><progress :value="ratio" max="100"></progress><b>{{ratio}}% tertagih</b></div>
+<small>{{totals.mapped}} pelanggan arsip GIS di luar hitungan</small></div>
+<Modal v-if="panel" :title="panel+' · '+people.length" :busy="false" @close="panel=''">
+<small>{{panel==='Isolir'?'Status lokal saat ini':'Jatuh tempo '+totals.month}}</small>
+<div v-for="r in people" :key="r.id" class="item"><b>{{r.name}}</b>
+<template v-if="panel==='Isolir'"><span>{{r.location}}</span><span>{{r.plan}}</span></template>
+<template v-else><span>{{r.settled}} / {{r.bills}} lunas</span><b>{{panel==='Lunas'?rp(r.paid_amount):rp(r.open_amount)+' tersisa'}}</b></template></div>
+<p v-if="!people.length">Tidak ada data untuk kategori ini.</p>
+<button class="primary" @click="$emit('go',panel==='Pelanggan'||panel==='Belum ditagih'||panel==='Isolir'?'Pelanggan':'Tagihan')">Buka daftar →</button>
+</Modal>
 </section>
 <p v-else-if="!noc&&!loading" role="alert">Ringkasan pelanggan tidak tersedia.</p>
 <p v-if="failed" role="alert">Pembaruan gagal. {{data?'Menampilkan pembacaan sebelumnya.':'Coba muat ulang.'}}</p>
@@ -133,7 +155,11 @@ function health(k:string,s:any){
 <h2>Interface WAN</h2><div class="item" v-for="(running,key) in wan.links" :key="key"><b>{{key}}</b><span>{{fresh&&running?rate(last.rates[key]?.rx):'—'}}</span><small>{{!fresh||running==null?'Belum diketahui':running?'Aktif':'Tidak aktif'}}</small></div></section>
 <section><h2>Status collector</h2><div class="item" v-for="(s,k) in data.sources" :key="k"><div><b>{{labels[k]||k}}</b><small>{{s.row_count}} data</small></div><span>{{clock(s.last_success_at,true)}}</span><b :class="health(String(k),s)==='Terkini'?'good':'warn'">{{health(String(k),s)}}</b></div></section>
 </div>
-<section class="lineup" v-else><div><b>{{data.money.eligible}} tagihan terlambat ≥ 2 hari</b></div><div class="row"><button v-for="name in ['Pelanggan','Billing','NOC']" :key="name" @click="$emit('go',name)">{{name}} <ArrowUpRight :size="13"/></button></div></section>
+<section class="lineup tasks" v-else-if="totals">
+<button @click="$emit('go','Tagihan')"><b>{{totals.due.n}}</b> jatuh tempo hari ini · {{rp(totals.due.amount)}} <ArrowUpRight :size="14"/></button>
+<button @click="$emit('go','Billing')"><b>{{data.money.eligible}}</b> terlambat ≥ 2 hari <ArrowUpRight :size="14"/></button>
+<button @click="$emit('go','Tiket')"><b>{{totals.tickets}}</b> tiket terbuka <ArrowUpRight :size="14"/></button>
+<button @click="$emit('go','NOC')">Buka NOC <ArrowUpRight :size="14"/></button></section>
 <div class="row" v-if="noc"><button v-for="name in ['Trafik','Perangkat','GIS']" :key="name" @click="$emit('go',name)">{{name}} →</button></div>
 </template>
 </template></div>
@@ -152,4 +178,4 @@ function health(k:string,s:any){
 .chart svg{flex:1;min-width:0;background:repeating-linear-gradient(#e3ebef 0 1px,transparent 1px 25%);border-bottom:1px solid #c5d5df}
 @media(max-width:1150px){.split{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:760px){.metrics{grid-template-columns:1fr 1fr}.board .item{grid-template-columns:minmax(0,1fr) auto;gap:4px}.item>:last-child{grid-column:2}.item>:first-child{grid-row:span 2}.chart{height:150px}.board .lineup input{max-width:155px}}
-.ledger .foot{border-top:1px solid #e2e9ed;padding-top:9px;margin-top:13px;color:#526675;font-size:12px}.ledger .settled{border-color:#128360}.settled b{color:#087552}.ledger .outstanding{border-color:#d49632}.ledger .blocked{border-color:#bb4553}.ledger .lineup h2{margin:0}.ledger .metrics{margin-top:12px}</style>
+.ledger .foot{border-top:1px solid #e2e9ed;padding-top:9px;margin-top:13px;color:#526675;font-size:12px}.ledger .settled{border-color:#128360}.settled b{color:#087552}.ledger .outstanding{border-color:#d49632}.ledger .blocked{border-color:#bb4553}.ledger .lineup h2{margin:0}.ledger .metrics{margin-top:12px}.board .ledger .metrics button{min-width:0;text-align:left;border:0;border-left:3px solid #488499;border-radius:0;padding:4px 12px}.board .ledger .metrics button:hover,.tasks button:hover{background:#f1f7fa}.board .ledger button.settled{border-color:#15815d}.board .ledger button.outstanding{border-color:#dc9530}.board .ledger button.blocked{border-color:#c3505d}.board .ledger progress{width:100px;accent-color:#087552}.board .tasks button{border:0}.tasks b{font-size:16px}</style>

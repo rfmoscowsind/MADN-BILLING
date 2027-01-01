@@ -14,14 +14,27 @@ import Bills from './Bills.vue'
 import Operations from './Operations.vue'
 import Customers from './Customers.vue'
 import Workspace from './Workspace.vue'
-import {Gauge,Wallet,LayoutDashboard,Users,Package,ReceiptText,Network,Activity,MapPinned,MessagesSquare,Bell,Router,Settings,LogOut,Menu,PanelLeft,ChevronRight} from 'lucide-vue-next'
+import {FileSpreadsheet,Layers,Coins,ShieldCheck,Gauge,Wallet,LayoutDashboard,Users,Package,ReceiptText,Network,Activity,MapPinned,MessagesSquare,Bell,Router,Settings,LogOut,Menu,PanelLeft,ChevronRight} from 'lucide-vue-next'
 const groups=[
- {label:'Utama',items:[['Ringkasan',LayoutDashboard],['Billing',Wallet],['Pelanggan',Users],['Paket',Package],['Tagihan',ReceiptText]]},
+ {label:'Utama',items:[['Ringkasan',LayoutDashboard],['Pelanggan',Users],['Paket',Package],...(p?.admin?[]:[['Tagihan',ReceiptText],...(p?.demo?[[ 'Layanan saya',ShieldCheck]]:[])])]},
+ {label:'Keuangan',items:p?.admin?[['Billing',Wallet],['Tagihan',ReceiptText],['Pengeluaran',Coins],['Laporan',FileSpreadsheet],['Add-on',Layers]]:[]},
  {label:'Jaringan',items:[['NOC',Gauge],['OLT',Network],['Trafik',Activity],['Perangkat',Router],['GIS',MapPinned]]},
  {label:'Layanan',items:[['Tiket',MessagesSquare],['Notifikasi',Bell],['Pengaturan',Settings]]}
-].map(g=>({...g,items:g.items.filter(([name])=>p?.admin||['Ringkasan','Tagihan','Tiket','Notifikasi'].includes(String(name)))}))
+].map(g=>({...g,items:g.items.filter(([name])=>p?.admin||['Ringkasan','Tagihan','Tiket','Notifikasi','Layanan saya'].includes(String(name)))}))
 const page=ref('Ringkasan'),drawer=ref(false),compact=ref(false)
-function go(name:string){page.value=name;drawer.value=false;search.value='';window.scrollTo(0,0)}
+const paths=new Map(groups.flatMap(g=>g.items.map(([name])=>[String(name).toLowerCase().replaceAll(' ','-'),String(name)] as const)))
+if(p?.admin&&p.demo)paths.set('alat-qa','Simulasi')
+function restore(){
+ page.value=paths.get(location.hash.slice(1))||'Ringkasan'
+ drawer.value=false;search.value='';window.scrollTo(0,0)
+ document.title='MADN Network · '+page.value
+}
+function go(name:string){
+ const key=[...paths].find(([,label])=>label===name)?.[0]
+ if(key)location.hash=key
+ restore()
+}
+if(p){restore();window.addEventListener('hashchange',restore)}
 function toggleNav(){if(window.innerWidth<=850)drawer.value=!drawer.value;else compact.value=!compact.value}
 
 const sources = [{key:'acs',name:'GenieACS',port:7557},{key:'router',name:'MikroTik',port:8728}]
@@ -63,12 +76,12 @@ const medium = (value:string|null|undefined) => ({gpon:'GPON/ONT',ethernet:'Medi
 <main>
 <h1 v-if="page==='Ringkasan'&&!p.admin">Halo, {{p.name}}</h1>
 <p v-if="error || p.notice" role="status" :class="error?'red':'green'">{{error || p.notice}}</p>
-<Workspace v-if="['GIS','Tiket','Notifikasi','Simulasi'].includes(page)" :key="page" :page="page" :admin="p.admin" :csrf="csrf"/>
-<Bills v-else-if="page==='Tagihan'" :admin="p.admin" :csrf="csrf"/>
+<Workspace v-if="['GIS','Tiket','Notifikasi','Simulasi','Layanan saya'].includes(page)" :key="page" :page="page==='Layanan saya'?'Simulasi':page" :admin="p.admin" :csrf="csrf"/>
+<Bills v-else-if="['Tagihan','Add-on','Pengeluaran','Laporan'].includes(page)" :key="page" :view="page" :admin="p.admin" :csrf="csrf"/>
 <Operations v-else-if="p.admin && ['Paket','OLT','Trafik'].includes(page)" :key="page" :page="page" :csrf="csrf"/>
 <Customers v-else-if="p.admin && page==='Pelanggan'" :csrf="csrf"/>
 <div v-else-if="p.admin && page==='Pengaturan'" class="connections wide">
-<section v-for="s in sources" :key="s.key"><h2>{{s.name}}</h2>
+<section v-for="s in sources" :key="s.key"><div class="row between"><h2>{{s.name}}</h2><span class="pill">{{p.network[s.key]?.rows?.length??0}} data</span></div><small>{{p.network[s.key]?.failed?'Gagal sinkron':'Sinkronisasi'}} · {{stamp(p.network[s.key]?.time)}}</small>
 <form method="post" :action="'/settings/'+s.key">
 <input type="hidden" name="_token" :value="csrf">
 <label>Alamat IPv4<input name="host" required :value="p.network[s.key]?.host"></label>
@@ -77,16 +90,18 @@ const medium = (value:string|null|undefined) => ({gpon:'GPON/ONT',ethernet:'Medi
 <label>Kata sandi<input type="password" name="password" autocomplete="new-password" placeholder="Kosongkan jika tetap"></label>
 <label>Interval (detik)<input type="number" min="30" max="3600" name="seconds" required :value="p.network[s.key]?.seconds ?? 60"></label>
 <button class="primary">Simpan dan sinkronkan</button></form></section>
-<section v-if="p.demo"><h2>Lingkungan QA</h2><p>Pembayaran, isolir dan DNS hanya berlaku lokal.</p><button @click="go('Simulasi')">Buka alat uji</button></section>
+<section v-if="p.demo" class="lab-access"><h2>Integrasi lokal</h2><p>Pembayaran, isolir dan DNS hanya berlaku lokal.</p><button @click="go('Simulasi')">Buka alat uji</button></section>
 </div>
 <template v-else-if="p.admin">
 <Overview v-if="['Ringkasan','Billing','NOC'].includes(page)" :key="page" :page="page" :csrf="csrf" :customers="p.customers" :subscriptions="services.length" @go="go"/>
 <Inventory v-else :network="p.network" :csrf="csrf"/></template>
-<div v-else class="grid">
-<button v-if="p.demo" @click="go('Simulasi')">Pembayaran dan DNS · Uji lokal</button>
-<div v-for="r in services" :key="r.id" class="hero"><small>{{r.location}}</small><strong class="value">{{r.plan}}</strong><p v-if="r.speed!=null">Unduh {{r.speed}} Mbps · Unggah {{r.upload_speed==null?'belum diketahui':r.upload_speed+' Mbps'}} · Rp{{Number(r.price).toLocaleString('id-ID')}}</p><small>Media akses · {{medium(r.access_medium)}}</small>Jatuh tempo · {{r.due_date?date(r.due_date):'Belum diatur'}}</div>
+<div v-else class="portal-list">
+<div class="row between"><h2>Langganan saya · {{services.length}}</h2><div class="row"><button @click="go('Tagihan')">Lihat tagihan</button><button v-if="p.demo" class="primary" @click="go('Layanan saya')">Pembayaran &amp; DNS</button></div></div>
+<p v-if="!services.length">Belum ada langganan.</p>
+
+<div v-for="r in services" :key="r.id" class="portal-plan"><small>{{r.location}}</small><strong class="value">{{r.plan}}</strong><p v-if="r.speed!=null">Unduh {{r.speed}} Mbps · Unggah {{r.upload_speed==null?'belum diketahui':r.upload_speed+' Mbps'}} · Rp{{Number(r.price).toLocaleString('id-ID')}}</p><small>Media akses · {{medium(r.access_medium)}}</small>Jatuh tempo · {{r.due_date?date(r.due_date):'Belum diatur'}}</div>
 </div>
-<section v-if="!p.admin" class="wide">
+<section v-if="!p.admin&&page==='Ringkasan'" class="wide">
 <div class="row between"><h2>Perangkat {{p.admin?'pelanggan':'saya'}} · {{devices.length}}</h2><input type="search" v-model="search" aria-label="Cari perangkat" placeholder="Cari lokasi, model, serial"></div>
 <p v-if="!visible.length" class="muted">{{rows.length?'Tidak ada hasil.':'Belum ada langganan.'}}</p>
 <div class="row between line" v-for="r in visible" :key="r.id+'-'+r.model+'-'+r.serial">

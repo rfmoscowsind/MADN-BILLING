@@ -104,3 +104,12 @@ body:has(dialog[open]){overflow:hidden}
 .shell .stacked .inspect{min-height:0;overflow-wrap:anywhere;text-align:left}
 .shell .stacked progress{max-width:100%}
 }
+
+.shell .rail .group{margin:10px 0 14px}.shell .rail nav button{padding-block:6px}.shell .rail .group small{margin-bottom:4px}
+.shell .portal-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;margin:12px 0}
+.portal-list>.row{grid-column:1/-1}.portal-plan{background:white;padding:16px;border:1px solid var(--l);border-left:4px solid var(--t);border-radius:8px;overflow-wrap:anywhere}
+.portal-plan strong{display:block;margin:4px 0}.portal-plan p{margin:8px 0}
+.shell .connections .lab-access{grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.shell .lab-access button{margin-left:auto}
+.shell main .connections label{margin-top:10px}.shell main .connections form .primary{margin:16px 0 0}
+@media(max-width:850px){.shell .rail nav button{min-height:40px}.shell .portal-list{grid-template-columns:minmax(0,1fr)}}

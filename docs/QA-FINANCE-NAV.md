@@ -1,0 +1,4 @@
+# QA • daily operations
+Dashboard customer counts open scoped month breakdowns. Blocked services are local QA state. Current-day due totals and open tickets use the current date and status. Monthly invoices, payment dates and expenses are separate date bases. The monthly report now returns daily rows with billed, paid and spent totals on WIB dates. List accepts optional q, status (paid/open/late), page. Non-admin invoice ownership remains enforced.
+
+Regression: open dashboard categories, search invoices, change status, check expense modal, reload the report URL and download CSV. Test role switching and deny non-admin billing-counts. Check mobile widths and test QA checkout, postpaid and reminders. No migration. Restore routes, resources and old manifest together to roll back.

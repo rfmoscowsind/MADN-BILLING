@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import {confirmAction} from "./confirm"
-import {ref,onMounted,onUnmounted,defineAsyncComponent} from 'vue'
+import {computed,ref,onMounted,onUnmounted,defineAsyncComponent} from 'vue'
 const MapEditor=defineAsyncComponent(()=>import('./MapEditor.vue'))
 const {page,admin,csrf}=defineProps<{page:string,admin:boolean,csrf:string}>()
+const query=ref(''),status=ref('')
+const filtered=computed(()=>rows.value.filter(r=>(!status.value||r.status===status.value||r.channel===status.value)&&[r.subject,r.body,r.channel,r.id].join(' ').toLowerCase().includes(query.value.trim().toLowerCase())))
 const staff=ref<any[]>([]),upload=ref<HTMLInputElement>()
 const rows=ref<any[]>([]),posts=ref<any[]>([]),ticket=ref<any>(),subject=ref(''),body=ref(''),error=ref(''),busy=ref(false),note=ref('')
 const date=(s:string)=>new Date(s).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'})
@@ -63,7 +65,9 @@ onMounted(()=>{if(page!=='GIS')run()})
 <p v-if="error" role="alert" class="red">{{error}}</p>
 <div v-if="page==='Tiket'" class="split">
 <section><div class="row between"><h2>Tiket · {{rows.length}}</h2><button class="primary" @click="ticket=null;body='';subject=''">+ Tiket</button></div>
-<button class="item" v-for="t in rows" :key="t.id" :aria-pressed="ticket?.id===t.id" @click="run('thread',t)"><b>#{{t.id}} · {{t.subject}}</b><small>{{t.status}} · {{date(t.updated_at)}}</small></button>
+<div class="row searchbox"><input type="search" placeholder="Cari tiket…" v-model="query"><select aria-label="Filter tiket" v-model="status"><option value="">Semua</option><option>Baru</option><option>Diproses</option><option>Selesai</option></select></div>
+<small v-if="rows.length&&!filtered.length">Tidak ada hasil.</small>
+<button class="item" v-for="t in filtered" :key="t.id" :aria-pressed="ticket?.id===t.id" @click="run('thread',t)"><b>#{{t.id}} · {{t.subject}}</b><small>{{t.status}} · {{date(t.updated_at)}}</small></button>
 <p v-if="!rows.length&&!busy">Belum ada tiket.</p></section>
 <section><div class="row between"><h2>{{ticket?ticket.subject:'Tiket baru'}}</h2>
 <select v-if="admin&&ticket" aria-label="Status tiket" :value="ticket.status" :disabled="busy" @change="run('status',{id:ticket.id,status:($event.target as HTMLSelectElement).value})"><option>Baru</option><option>Diproses</option><option>Selesai</option></select></div>
@@ -74,24 +78,25 @@ onMounted(()=>{if(page!=='GIS')run()})
 <label>Pesan<textarea v-model.trim="body" required maxlength="3000" rows="4"></textarea></label><label>Gambar opsional · JPG/PNG, maks. 1 MB<input type="file" accept="image/png,image/jpeg" ref="upload"></label>
 <button class="primary" :disabled="busy">{{ticket?'Balas':'Buat tiket'}}</button></form></section>
 </div>
-<section v-else-if="page==='Notifikasi'"><div class="row between"><h2>{{admin?'Kotak keluar lokal':'Notifikasi'}}</h2><button v-if="admin" :disabled="busy" @click="run('remind')">Cek pengingat</button></div>
-<small v-if="admin">Email dan WhatsApp hanya tersimpan di QA. {{note}}</small>
+<section v-else-if="page==='Notifikasi'"><div class="row between"><h2>{{admin?'Riwayat notifikasi':'Notifikasi'}} · {{filtered.length}}</h2><button v-if="admin" :disabled="busy" @click="run('remind')">Cek pengingat</button></div>
+<div class="row searchbox"><input type="search" placeholder="Cari notifikasi…" v-model="query"><select aria-label="Kanal" v-model="status"><option value="">Semua kanal</option><option v-for="ch in [...new Set(rows.map(r=>r.channel))]" :key="ch">{{ch}}</option></select></div>
+<small v-if="admin">QA · Pengiriman eksternal nonaktif. {{note}}</small>
 <p v-if="!rows.length&&!busy">Belum ada notifikasi.</p>
-<div class="line row between" v-for="r in rows" :key="r.id"><div><small>{{r.channel}} · {{date(r.created_at)}}</small>{{r.body}}</div>
+<div class="line row between" v-for="r in filtered" :key="r.id"><div><small>{{r.channel}} · {{date(r.created_at)}}</small>{{r.body}}</div>
 <button v-if="!admin&&!r.read_at" @click="run('read',r)">Tandai dibaca</button><small v-if="r.read_at">Dibaca</small></div></section>
-<section v-else><h2>{{admin?'Alat uji lokal':'Pembayaran dan DNS'}}</h2><button :disabled="busy" @click="run()">Segarkan</button> <small>TriPay, isolir, dan Smart DNS hanya berlaku di ruang uji ini.</small>
-<p v-if="!rows.length&&!busy">Tambahkan langganan dari menu Pelanggan.</p>
+<section v-else><h2>{{admin?'Alat uji lokal':'Layanan saya'}}</h2><button :disabled="busy" @click="run()">Segarkan</button> <small>TriPay, isolir, dan Smart DNS hanya berlaku di ruang uji ini.</small>
+<p v-if="!rows.length&&!busy">{{admin?'Tambahkan langganan dari menu Pelanggan.':'Belum ada langganan.'}}</p>
 <div v-for="r in rows" :key="r.id" class="lab">
 <div><b>#{{r.id}} · {{r.location}} · {{r.plan}}</b><small>{{(r.amount||r.price)?'Rp'+Number(r.amount||r.price).toLocaleString('id-ID'):'Harga belum diatur'}} · {{r.payment||'Belum dibuat'}}</small></div>
 <small>Jatuh tempo {{r.due_date}} · {{r.blocked?'Terisolir':'Akses aktif'}}</small>
 <div class="row"><template v-if="admin"><button :disabled="busy" @click="simulate(r,'liveclock')">Ikuti kalender WIB</button><button :disabled="busy" @click="simulate(r,'day1')">H+1</button><button :disabled="busy" @click="simulate(r,'day2')">H+2</button></template>
 <button v-if="admin" :disabled="busy" @click="simulate(r,r.blocked?'restore':'block')">{{r.blocked?'Buka isolir':'Isolir'}}</button>
-<label>DNS 21 + 23 <select :disabled="busy" :value="r.dns||'Resolve only'" @change="simulate(r,'dns',($event.target as HTMLSelectElement).value)"><option>Resolve only</option><option>Adblock</option><option>Family</option></select></label>
+<label>Profil DNS <select :disabled="busy" :value="r.dns||'Resolve only'" @change="simulate(r,'dns',($event.target as HTMLSelectElement).value)"><option>Resolve only</option><option>Adblock</option><option>Family</option></select></label>
 <label v-if="admin&&!r.price&&r.payment!=='PENDING'">Nominal uji (Rp)<input v-model.number="r.test_amount" type="number" min="1" placeholder="Masukkan nominal"></label>
 <button v-if="!['PENDING','PAID'].includes(r.payment)" class="primary" :disabled="busy||(!r.price&&!(r.test_amount>0))" @click="simulate(r,'checkout')">Uji pembayaran TriPay</button>
 <template v-else-if="admin && r.payment==='PENDING'"><button v-for="op in ['FAILED','EXPIRED']" :disabled="busy" @click="simulate(r,op)">{{op}}</button></template>
 <button v-if="admin" :disabled="busy" @click="simulate(r,'reset')">Reset</button></div>
-<small>DNS 21 · {{r.dns21||'Resolve only'}} {{r.down21?'(offline)':''}}　DNS 23 · {{r.dns23||'Resolve only'}} {{r.down23?'(offline)':''}}</small>
+<small v-if="admin">DNS 21 · {{r.dns21||'Resolve only'}} {{r.down21?'(offline)':''}}　DNS 23 · {{r.dns23||'Resolve only'}} {{r.down23?'(offline)':''}}</small>
 <div v-if="admin" class="row"><button v-for="node in [21,23]" :key="node" :disabled="busy" @click="simulate(r,'toggle'+node)">{{r['down'+node]?'Pulihkan':'Matikan'}} DNS {{node}}</button></div>
 <small v-if="r.scheduled">Waktu simulasi · {{r.clock_date||'Kalender WIB'}}</small><small v-if="r.next_due">Jatuh tempo berikutnya {{r.next_due}}</small>
 <small v-if="r.payment==='PENDING'">Menunggu konfirmasi otomatis TriPay lokal</small>
@@ -102,4 +107,4 @@ onMounted(()=>{if(page!=='GIS')run()})
 </template>
 <style scoped>
 .split{display:grid;grid-template-columns:minmax(230px,32%) 1fr;gap:16px;align-items:start}.workspace form,.item{width:100%}.item{text-align:left;margin-top:10px}.item[aria-pressed=true]{background:#ecf9f6;border-color:var(--t)}.post,.lab{padding:15px 0;border-bottom:1px solid var(--l);overflow-wrap:anywhere;white-space:pre-wrap}.lab .row{flex-wrap:wrap;margin:10px 0}.lab label{margin:0}.workspace p{margin:12px 0}.workspace button{margin-top:0}.workspace .item{margin-top:10px}.workspace small{overflow-wrap:anywhere}@media(max-width:850px){.split{grid-template-columns:1fr}}
-</style>
+.workspace .searchbox{margin:12px 0;gap:6px}.workspace .searchbox input{flex:1;min-width:90px}.workspace .post{padding:12px;background:#f5f8fa;border-radius:7px;margin:8px 0}.workspace .lab{display:grid;gap:6px}.workspace .lab .row{gap:8px}.workspace .lab label{display:flex;align-items:center;gap:8px}.workspace .item{border:0;border-bottom:1px solid #e3ebee}.workspace form label{margin-top:10px}</style>

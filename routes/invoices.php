@@ -49,7 +49,13 @@ Route::post('/billing/{action}',function(Request $r,string $action){
                 fclose($out);
             },'laporan-'.$month.'.csv',['Content-Type'=>'text/csv; charset=UTF-8']);
         }
-        return ['expenses'=>$costs->orderByDesc('spent_on')->orderByDesc('id')->limit(50)->get(),'summary'=>$summary,'services'=>DB::table('subscriptions as s')->join('users as u','u.id','=','s.user_id')
+        $daily=DB::select("WITH totals AS (
+            SELECT due_date AS day,amount AS billed,0 AS paid,0 AS spent FROM invoices WHERE due_date>=? AND due_date<?
+            UNION ALL SELECT (paid_at AT TIME ZONE 'Asia/Jakarta')::date,0,amount,0 FROM manual_payments WHERE paid_at>=? AND paid_at<?
+            UNION ALL SELECT spent_on,0,0,amount FROM expenses WHERE spent_on>=? AND spent_on<?)
+            SELECT day,sum(billed) billed,sum(paid) paid,sum(spent) spent FROM totals GROUP BY day ORDER BY day",
+            [$start->toDateString(),$end->toDateString(),$start->utc(),$end->utc(),$start->toDateString(),$end->toDateString()]);
+        return ['daily'=>$daily,'expenses'=>$costs->orderByDesc('spent_on')->orderByDesc('id')->limit(50)->get(),'summary'=>$summary,'services'=>DB::table('subscriptions as s')->join('users as u','u.id','=','s.user_id')
             ->orderBy('u.name')->get(['s.id','u.name','s.location','s.extras'])];
     }
     if($action==='issue') return ['issued'=>Invoices::issue()];
@@ -62,9 +68,19 @@ Route::post('/billing/{action}',function(Request $r,string $action){
         }
         return ['ok'=>true];
     }
+    $params=$r->validate(['q'=>'nullable|string|max:100','status'=>'nullable|in:paid,open,late','page'=>'nullable|integer|min:1']);
+    $term=trim($params['q']??'');
+    $status=$params['status']??'';
     $bills=DB::table('invoices as i')->join('users as u','i.user_id','=','u.id')
         ->leftJoin('manual_payments as p','p.invoice_id','=','i.id')
         ->when(!$user->is_admin,fn($q)=>$q->where('i.user_id',$user->id))
+        ->when($term!=='',fn($q)=>$q->where(function($sub)use($term){
+            foreach(['u.name','i.location','i.plan'] as $field)$sub->orWhere($field,'ilike','%'.$term.'%');
+            if(ctype_digit(ltrim($term,'#')))$sub->orWhere('i.id',(int)ltrim($term,'#'));
+        }))
+        ->when($status==='paid',fn($q)=>$q->whereNotNull('p.paid_at'))
+        ->when(in_array($status,['open','late'],true),fn($q)=>$q->whereNull('p.paid_at'))
+        ->when($status==='late',fn($q)=>$q->where('i.due_date','<',now('Asia/Jakarta')->toDateString()))
         ->orderByRaw('p.paid_at IS NOT NULL, i.due_date DESC, i.id DESC')
         ->paginate(50,['i.id','i.plan','i.location','i.amount','i.extras','i.billing_mode','i.period_start','i.period_end','i.due_date','u.name','p.paid_at','p.next_due']);
     return response()->json($bills)->header('Cache-Control','no-store');
