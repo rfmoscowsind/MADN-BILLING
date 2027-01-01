@@ -57,6 +57,7 @@ final class Invoices
 
                 return;
             }
+            abort_if(DB::table('transfer_proofs')->where('invoice_id',$id)->whereNull('reviewed_at')->exists(),409,'Verifikasi bukti transfer terlebih dahulu.');
             $s = DB::table('subscriptions')->where('id', $bill->subscription_id)->lockForUpdate()->first();
             if($bill->billing_mode==='postpaid'){
                 abort_unless($s && $s->user_id===$bill->user_id,409);

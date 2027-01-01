@@ -83,7 +83,7 @@ final class Telemetry
                  WHERE sampled_at>now()-interval '15 minutes' GROUP BY olt_id) last USING(olt_id,sampled_at)
                 GROUP BY status")->fetchAll(PDO::FETCH_KEY_PAIR);
             $money=DB::selectOne("SELECT coalesce(sum(i.amount) FILTER (WHERE p.invoice_id IS NULL),0) outstanding,
-                coalesce(sum(i.amount) FILTER (WHERE (p.paid_at AT TIME ZONE 'Asia/Jakarta')::date=(now() AT TIME ZONE 'Asia/Jakarta')::date),0) received,
+                (SELECT coalesce(sum(amount),0) FROM cash_lines WHERE (paid_at AT TIME ZONE 'Asia/Jakarta')::date=(now() AT TIME ZONE 'Asia/Jakarta')::date) received,
                 count(*) FILTER (WHERE p.invoice_id IS NULL AND i.due_date+2 <= (now() AT TIME ZONE 'Asia/Jakarta')::date) eligible
                 FROM invoices i LEFT JOIN manual_payments p ON p.invoice_id=i.id");
             $traffic=$db->query("SELECT sampled_at,round(sum(tx_bps)/1000000,2) AS up,

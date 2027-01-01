@@ -125,3 +125,10 @@ body:has(dialog[open]){overflow:hidden}
 .shell dialog{max-height:90dvh;overscroll-behavior:contain}
 .shell dialog header{position:sticky;top:0;background:white;z-index:2}
 @media(max-width:620px){.shell .desk>main .lineup{flex-wrap:wrap}.shell main .row>*{min-width:0}.shell .bar{gap:6px}.shell .desk>main :is(h1,h2,b){overflow-wrap:anywhere}}
+
+.shell main table tbody tr:focus-within{background:#edf8f6}
+.shell main :is(button,a):focus-visible,.decision button:focus-visible{outline:3px solid #057287;outline-offset:2px}
+.shell main a{color:#006673;text-underline-offset:3px}
+.shell main [aria-busy=true]{cursor:progress}
+.shell .decision footer{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+@media(max-width:620px){.shell main .finance table td{white-space:normal;min-width:88px}.shell main .finance table td:nth-child(2){min-width:142px}.shell main .finance .filters input{width:100%}.shell main .finance .filters select{flex:1}.decision{max-width:94vw;overflow-wrap:anywhere}}
