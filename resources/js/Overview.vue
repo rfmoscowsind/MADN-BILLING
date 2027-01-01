@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import OnuDetail from './OnuDetail.vue'
+const incident=ref<any>()
 import Modal from './Modal.vue'
 import {computed,ref,onMounted,onUnmounted} from 'vue'
 import {RefreshCw,ArrowUpRight} from 'lucide-vue-next'
@@ -53,7 +55,7 @@ const tiles=computed(()=>{
  if(billing)return [['Penerimaan',rp(d.summary.received)],['Pengeluaran',rp(d.summary.spent)],['Arus kas bersih',rp(d.summary.net)],['Tagihan jatuh tempo',rp(d.summary.issued)]]
  const onu=hasONU.value?(counts.value.online||0)+' / '+(counts.value.offline||0):'—'
  return noc?[['ONU online / offline',onu],['Sesi PPPoE',sessionCount.value],['Queue IPoE / statik',d.sessions.at?d.sessions.queues:'—'],['Perangkat ACS',d.sources.acs?.row_count??'—']]:
- [['Masuk hari ini',rp(d.money.received)],['Piutang semua periode',rp(d.money.outstanding)],['Sesi PPPoE',sessionCount.value],['ONU online / offline',onu]]
+ [['Masuk hari ini',rp(d.money.received)],['Piutang semua periode',rp(d.money.outstanding)],['Masuk bulan ini',totals.value?rp(totals.value.received):'—'],['ONU online / offline',onu]]
 })
 async function request(path:string,body={}){
  const res=await fetch(path,{method:'POST',headers:{Accept:'application/json','Content-Type':'application/json','X-CSRF-TOKEN':props.csrf},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)})
@@ -68,7 +70,7 @@ async function update(){
  try{
  if(billing){
  const [finance,report]=await Promise.all([request('/admin/operations/finance'),request('/billing/report',{month:month.value})])
- data.value={...finance,summary:report.summary}
+ data.value={...finance,summary:report.summary,receipts:report.receipts}
  }else data.value=await request('/admin/operations/noc')
  failed.value=false
  }catch{failed.value=true;if(billing)data.value=null}
@@ -76,6 +78,28 @@ async function update(){
 }
 onMounted(()=>{update();timer=window.setInterval(()=>{if(!document.hidden)update()},billing?60000:15000)})
 onUnmounted(()=>clearInterval(timer))
+const plan=ref(''),day=ref('')
+const receipts=computed<any[]>(()=>data.value?.receipts??[])
+const plans=computed(()=>[...new Set(receipts.value.map(r=>String(r.plan)))])
+const selected=computed(()=>receipts.value.filter(r=>!plan.value||r.plan===plan.value))
+const days=computed(()=>{
+ const [y,m]=month.value.split('-').map(Number)
+ return Array.from({length:new Date(y,m,0).getDate()},(_,i)=>{
+  const date=month.value+'-'+String(i+1).padStart(2,'0')
+  return {date,total:selected.value.reduce((n,r)=>n+(r.day===date?Number(r.amount):0),0)}
+ })
+})
+const peak=computed(()=>Math.max(1,...days.value.map(d=>d.total)))
+const breakdown=computed(()=>{
+ const rows=new Map<string,{name:string,total:number,count:number}>()
+ for(const r of selected.value){
+  if(day.value&&day.value!==r.day)continue
+  const name=r.plan+' · '+(r.method==='cash'?'Tunai':r.method==='transfer'?'Transfer':'Belum tercatat')
+  const row=rows.get(name)??{name,total:0,count:0}
+  row.total+=Number(r.amount);row.count+=Number(r.bills);rows.set(name,row)
+ }
+ return [...rows.values()].sort((a,b)=>b.total-a.total)
+})
 const labels:Record<string,string>={acs:'GenieACS',routeros:'MikroTik',olt_global:'Global',olt_hsgq:'HSGQ'}
 function health(k:string,s:any){
  if(s.last_error_code)return 'Gagal'
@@ -86,13 +110,14 @@ function health(k:string,s:any){
 <template>
 <div class="board">
 <div class="lineup head"><h1>{{page}}</h1><div class="row">
-<input v-if="billing" aria-label="Bulan billing" type="month" :disabled="loading" v-model="month" @change="data=null;totals=null;update()">
+<input v-if="billing" aria-label="Bulan billing" type="month" :disabled="loading" v-model="month" @change="plan='';day='';data=null;totals=null;update()">
 <small v-else>WIB · {{clock(now)}}</small>
 <button class="reload" aria-label="Segarkan dashboard" :disabled="loading" @click="update"><RefreshCw :size="15"/></button>
 <button v-if="billing" class="primary" @click="$emit('go','Tagihan')">Kelola tagihan</button>
 </div></div>
+<p v-if="!noc&&!totals&&!loading" role="status">Ringkasan tagihan belum tersedia.</p>
 <section v-if="!noc&&totals" class="ledger">
-<div class="lineup"><h2>Pelanggan &amp; tagihan</h2><small>Jatuh tempo {{totals.month}} · Billing QA</small></div>
+<div class="lineup"><h2>Pelanggan &amp; tagihan</h2><small v-if="!billing">Sesi PPPoE · {{sessionCount}}</small><small>Jatuh tempo {{totals.month}}</small></div>
 <div class="metrics">
 <button @click="panel='Pelanggan'"><small>Total pelanggan</small><b>{{totals.customers}}</b><small>{{totals.subscriptions}} langganan</small></button>
 <button class="settled" @click="panel='Lunas'"><small>Lunas · {{totals.paid}} pelanggan</small><b>{{rp(totals.paid_amount)}}</b><small>{{totals.paid_bills}} tagihan dibayar</small></button>
@@ -118,6 +143,17 @@ function health(k:string,s:any){
 <template v-if="data">
 <section class="metrics"><div v-for="[label,n] in tiles" :key="label"><small>{{label}}</small><b>{{n}}</b></div></section>
 <template v-if="billing">
+<div class="split">
+<section><div class="lineup"><h2>Penerimaan harian · WIB</h2>
+<select aria-label="Filter paket penerimaan" v-model="plan" @change="day=''"><option value="">Semua paket</option><option v-for="name in plans" :key="name">{{name}}</option></select></div>
+<div v-if="selected.length" class="income">
+<button type="button" v-for="(d,i) in days" :key="d.date" :title="d.date+' · '+rp(d.total)" :aria-label="d.date+' · '+rp(d.total)" :aria-pressed="day===d.date" @click="day=day===d.date?'':d.date">
+<i :style="{height:(d.total/peak*100)+'%'}"></i><small>{{i%5===0?i+1:''}}</small></button></div>
+<p v-else>Belum ada penerimaan pada periode ini.</p></section>
+<section><div class="lineup"><h2>{{day||month}} · {{rp(breakdown.reduce((n,r)=>n+r.total,0))}}</h2><button v-if="day" @click="day=''">Sebulan</button></div>
+<div class="receipt-list"><div class="item" v-for="r in breakdown" :key="r.name"><b>{{r.name}}</b><small>{{r.count}} tagihan</small><b>{{rp(r.total)}}</b></div></div>
+<p v-if="!breakdown.length">Tidak ada pembayaran terverifikasi.</p></section>
+</div>
 <section class="lineup"><b>{{data.summary.total}} tagihan bulan pilihan</b><span>Belum lunas {{rp(data.summary.outstanding)}}</span></section>
 <section><div class="lineup"><h2>Piutang seluruh periode</h2><b>{{rp(data.balance.unpaid)}}</b></div>
 <div class="metrics aging"><div v-for="[label,k] in [['H−7 s.d. H−1','soon'],['Hari ini','today'],['Tenggang H+1','grace'],['Terlambat ≥ 2 hari','overdue']]" :key="k"><small>{{label}}</small><b>{{data.balance[k]}}</b></div></div></section>
@@ -144,8 +180,8 @@ function health(k:string,s:any){
 </svg></div>
 <div class="lineup"><small>−10 menit · Mbps</small><small>RX masuk / TX keluar</small></div>
 </section>
-<section class="disconnect"><div class="lineup"><h2>5 koneksi terputus terakhir</h2><small>24 jam</small></div>
-<div class="item" v-for="e in data.events" :key="e.serial+e.sampled_at"><div><b>{{e.customer||e.serial||'ONU'}}</b><small>{{e.olt}} {{e.pon_id}}/{{e.onu_id}} {{e.customer?'· '+e.serial:''}}</small></div><span>{{e.reason||'Tidak tercatat'}}</span><small>{{clock(e.sampled_at,true)}}</small></div>
+<section class="disconnect"><OnuDetail v-if="incident" :record="incident" :csrf="csrf" @close="incident=null"/><div class="lineup"><h2>5 koneksi terputus terakhir</h2><small>24 jam</small></div>
+<div class="item" v-for="e in data.events" :key="e.serial+e.sampled_at"><div><button class="inspect" v-if="e.serial&&e.olt&&e.pon_id!=null&&e.onu_id!=null" @click="incident={olt:e.olt,pon:Number(e.pon_id),onu:Number(e.onu_id),serial:e.serial}">{{e.customer||e.serial}}</button><b v-else>{{e.customer||e.serial||'ONU'}}</b><small>{{e.olt}} {{e.pon_id}}/{{e.onu_id}} {{e.customer?'· '+e.serial:''}}</small></div><span>{{e.reason||'Tidak tercatat'}}</span><small>{{clock(e.sampled_at,true)}}</small></div>
 <p v-if="!data.events.length">Tidak ada transisi putus yang tercatat.</p>
 </section></div>
 <div v-if="noc" class="split">
@@ -178,4 +214,9 @@ function health(k:string,s:any){
 .chart svg{flex:1;min-width:0;background:repeating-linear-gradient(#e3ebef 0 1px,transparent 1px 25%);border-bottom:1px solid #c5d5df}
 @media(max-width:1150px){.split{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:760px){.metrics{grid-template-columns:1fr 1fr}.board .item{grid-template-columns:minmax(0,1fr) auto;gap:4px}.item>:last-child{grid-column:2}.item>:first-child{grid-row:span 2}.chart{height:150px}.board .lineup input{max-width:155px}}
-.ledger .foot{border-top:1px solid #e2e9ed;padding-top:9px;margin-top:13px;color:#526675;font-size:12px}.ledger .settled{border-color:#128360}.settled b{color:#087552}.ledger .outstanding{border-color:#d49632}.ledger .blocked{border-color:#bb4553}.ledger .lineup h2{margin:0}.ledger .metrics{margin-top:12px}.board .ledger .metrics button{min-width:0;text-align:left;border:0;border-left:3px solid #488499;border-radius:0;padding:4px 12px}.board .ledger .metrics button:hover,.tasks button:hover{background:#f1f7fa}.board .ledger button.settled{border-color:#15815d}.board .ledger button.outstanding{border-color:#dc9530}.board .ledger button.blocked{border-color:#c3505d}.board .ledger progress{width:100px;accent-color:#087552}.board .tasks button{border:0}.tasks b{font-size:16px}</style>
+.ledger .foot{border-top:1px solid #e2e9ed;padding-top:9px;margin-top:13px;color:#526675;font-size:12px}.ledger .settled{border-color:#128360}.settled b{color:#087552}.ledger .outstanding{border-color:#d49632}.ledger .blocked{border-color:#bb4553}.ledger .lineup h2{margin:0}.ledger .metrics{margin-top:12px}.board .ledger .metrics button{min-width:0;text-align:left;border:0;border-left:3px solid #488499;border-radius:0;padding:4px 12px}.board .ledger .metrics button:hover,.tasks button:hover{background:#f1f7fa}.board .ledger button.settled{border-color:#15815d}.board .ledger button.outstanding{border-color:#dc9530}.board .ledger button.blocked{border-color:#c3505d}.board .ledger progress{width:100px;accent-color:#087552}.board .tasks button{border:0}.tasks b{font-size:16px}.income{display:flex;height:136px;gap:2px;margin:10px 0 25px;background:repeating-linear-gradient(#dae6e9 0 1px,transparent 1px 25%)}
+.shell main .income button{flex:1;min-width:0;position:relative;padding:0;border:0;background:transparent;display:flex;align-items:end}
+.income i{width:100%;background:#057d76;min-height:2px;border-radius:3px 3px 0 0}
+.income button:is(:hover,[aria-pressed=true]) i{background:#ba5900;min-height:5px}
+.income small{position:absolute;top:100%;left:0}.receipt-list{max-height:210px;overflow:auto}.board select{max-width:100%}
+</style>

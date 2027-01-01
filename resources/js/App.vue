@@ -22,11 +22,17 @@ const groups=[
  {label:'Layanan',items:[['Tiket',MessagesSquare],['Notifikasi',Bell],['Pengaturan',Settings]]}
 ].map(g=>({...g,items:g.items.filter(([name])=>p?.admin||['Ringkasan','Tagihan','Tiket','Notifikasi','Layanan saya'].includes(String(name)))}))
 const page=ref('Ringkasan'),drawer=ref(false),compact=ref(false)
+const query=ref('')
+const menus=computed(()=>groups.map(g=>({...g,items:g.items.filter(([n])=>String(n).toLowerCase().includes(query.value.trim().toLowerCase()))})))
+function firstMatch(){
+ const item=menus.value.flatMap(g=>g.items)[0]
+ if(item)go(String(item[0]))
+}
 const paths=new Map(groups.flatMap(g=>g.items.map(([name])=>[String(name).toLowerCase().replaceAll(' ','-'),String(name)] as const)))
 if(p?.admin&&p.demo)paths.set('alat-qa','Simulasi')
 function restore(){
  page.value=paths.get(location.hash.slice(1))||'Ringkasan'
- drawer.value=false;search.value='';window.scrollTo(0,0)
+ drawer.value=false;query.value='';search.value='';window.scrollTo(0,0)
  document.title='MADN Network · '+page.value
 }
 function go(name:string){
@@ -35,7 +41,7 @@ function go(name:string){
  restore()
 }
 if(p){restore();window.addEventListener('hashchange',restore)}
-function toggleNav(){if(window.innerWidth<=850)drawer.value=!drawer.value;else compact.value=!compact.value}
+function toggleNav(){if(window.innerWidth<=850)drawer.value=!drawer.value;else {query.value="";compact.value=!compact.value}}
 
 const sources = [{key:'acs',name:'GenieACS',port:7557},{key:'router',name:'MikroTik',port:8728}]
 const stamp = (v:string)=> v ? new Date(v).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'})+' WIB' : 'Belum sinkron'
@@ -62,7 +68,10 @@ const medium = (value:string|null|undefined) => ({gpon:'GPON/ONT',ethernet:'Medi
 <div class="shell" :class="{compact,drawer}" @keydown.esc="drawer=false">
 <button v-if="drawer" class="shade" aria-label="Tutup menu" @click="drawer=false"></button>
 <aside class="rail"><div class="brand"><svg viewBox="0 0 40 40"><rect width="40" height="40" rx="11" fill="#08a88a"/><path d="M8 28V12l12 14 12-14v16M15 12l5 6 5-6" fill="none" stroke="white" stroke-width="3.2" stroke-linejoin="round"/></svg>MADN Network</div>
-<nav aria-label="Menu utama"><template v-for="g in groups" :key="g.label">
+<nav aria-label="Menu utama">
+<input v-if="p.admin" class="menu-search" type="search" placeholder="Cari menu" aria-label="Cari menu" v-model="query" @keydown.enter.prevent="firstMatch" @keydown.esc.stop="query=''">
+<small v-if="!menus.some(g=>g.items.length)" role="status">Menu tidak ditemukan</small>
+<template v-for="g in menus" :key="g.label">
 <div v-if="g.items.length" class="group"><small>{{g.label}}</small>
 <button v-for="[name,icon] in g.items" :key="String(name)" :title="String(name)" :aria-label="String(name)" :aria-current="page===name?'page':undefined" @click="go(String(name))"><component :is="icon" :size="18"/><span>{{name}}</span></button>
 </div></template></nav>
@@ -73,7 +82,7 @@ const medium = (value:string|null|undefined) => ({gpon:'GPON/ONT',ethernet:'Medi
 <span class="desktop">{{p.admin?'Admin':'Portal'}}</span><ChevronRight class="desktop" :size="14"/><b>{{page==='Simulasi'?'Uji lokal':page}}</b>
 <span class="spacer"></span><small v-if="p.demo" class="qa" title="Pembayaran, isolir dan DNS hanya lokal">QA · Lokal</small><button title="Notifikasi" aria-label="Buka notifikasi" @click="go('Notifikasi')"><Bell :size="18"/></button>
 <span class="account">{{p.name}}</span><b class="avatar">{{p.name.slice(0,1).toUpperCase()}}</b></div>
-<main>
+<main :aria-label="page">
 <h1 v-if="page==='Ringkasan'&&!p.admin">Halo, {{p.name}}</h1>
 <p v-if="error || p.notice" role="status" :class="error?'red':'green'">{{error || p.notice}}</p>
 <Workspace v-if="['GIS','Tiket','Notifikasi','Simulasi','Layanan saya'].includes(page)" :key="page" :page="page==='Layanan saya'?'Simulasi':page" :admin="p.admin" :csrf="csrf"/>

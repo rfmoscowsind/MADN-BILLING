@@ -36,7 +36,16 @@ try {
     ensureQA($bills()->count()===2 && $bills()->last()->period_end==='2027-03-31');
     $api=App\MobilePortal::handle(Request::create('/'),'invoices',$u);
     ensureQA($api['data'][0]->addons_total===12000 && $api['data'][0]->addons[0]['name']==='QA');
-    Invoices::pay($bill->id,112000,'QA-'.$s,$admin);
+    $payload=['id'=>$bill->id,'amount'=>112000,'reference'=>'QA-'.$s,'method'=>'cash'];
+    $call('/billing/','pay',$payload);
+    $call('/billing/','pay',$payload);
+    $paid=DB::table('manual_payments')->where('invoice_id',$bill->id)->sole();
+    ensureQA($paid->method==='cash');
+    $month=Carbon\CarbonImmutable::parse($paid->paid_at)->setTimezone('Asia/Jakarta')->format('Y-m');
+    $cash=$call('/billing/','report',['month'=>$month]);
+    ensureQA($cash['receipts']->sum('amount')==$cash['summary']->received);
+    ensureQA($cash['receipts']->where('method','cash')->sum('amount')>=112000);
+    echo "PASS cash retry and receipt reconciliation\n";
     ensureQA(DB::table('subscriptions')->find($s)->period_start==='2027-03-31');
     echo "PASS postpaid Jan31-Feb28-Mar31, outstanding carry, payment and mobile addons\n";
     $expense=['spent_on'=>'2027-03-01','category'=>'QA','description'=>'Expense QA','amount'=>31000,'reference'=>'QA-'.$s];

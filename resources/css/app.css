@@ -113,3 +113,15 @@ body:has(dialog[open]){overflow:hidden}
 .shell .lab-access button{margin-left:auto}
 .shell main .connections label{margin-top:10px}.shell main .connections form .primary{margin:16px 0 0}
 @media(max-width:850px){.shell .rail nav button{min-height:40px}.shell .portal-list{grid-template-columns:minmax(0,1fr)}}
+
+.shell nav .menu-search{display:block;width:100%;min-width:0;flex:none;background:#ffffff12;color:#fff;border:1px solid #ffffff42;padding:7px 10px;border-radius:6px}
+.menu-search::placeholder{color:#d0e4e9}
+@media(min-width:851px){.shell.compact nav .menu-search{display:none}}
+.shell :is(button,a,summary,input,select,textarea):focus-visible{outline:2px solid #007893;outline-offset:2px}
+.shell .rail :focus-visible{outline-color:#ffc458}
+.shell .desk>main :is(input,textarea,select){max-width:100%;min-width:0}
+.shell .desk>main :is(th,td){font-variant-numeric:tabular-nums}
+.shell .desk>main .scroll thead th{position:sticky;top:0;z-index:1}
+.shell dialog{max-height:90dvh;overscroll-behavior:contain}
+.shell dialog header{position:sticky;top:0;background:white;z-index:2}
+@media(max-width:620px){.shell .desk>main .lineup{flex-wrap:wrap}.shell main .row>*{min-width:0}.shell .bar{gap:6px}.shell .desk>main :is(h1,h2,b){overflow-wrap:anywhere}}

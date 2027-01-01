@@ -43,7 +43,7 @@ Route::post('/billing/{action}',function(Request $r,string $action){
                 foreach(DB::table('invoices')->where('due_date','>=',$start->toDateString())->where('due_date','<',$end->toDateString())->orderBy('id')->cursor() as $i)
                     $line(['Jatuh tempo',$i->due_date,$i->id,$i->plan,$i->amount]);
                 foreach(DB::table('manual_payments')->where('paid_at','>=',$start->utc())->where('paid_at','<',$end->utc())->orderBy('paid_at')->cursor() as $p)
-                    $line(['Penerimaan',\Carbon\CarbonImmutable::parse($p->paid_at)->setTimezone('Asia/Jakarta')->toDateString(),$p->reference,'Invoice #'.$p->invoice_id,$p->amount]);
+                    $line(['Penerimaan',\Carbon\CarbonImmutable::parse($p->paid_at)->setTimezone('Asia/Jakarta')->toDateString(),$p->reference,'Invoice #'.$p->invoice_id.' · '.match($p->method){'cash'=>'Tunai','transfer'=>'Transfer',default=>'Belum tercatat'},$p->amount]);
                 foreach($costs->orderBy('spent_on')->cursor() as $e)$line(['Pengeluaran',$e->spent_on,$e->reference,$e->category.' · '.$e->description,$e->amount]);
                 $line(['Arus kas bersih','','','',$summary->net]);
                 fclose($out);
@@ -55,14 +55,18 @@ Route::post('/billing/{action}',function(Request $r,string $action){
             UNION ALL SELECT spent_on,0,0,amount FROM expenses WHERE spent_on>=? AND spent_on<?)
             SELECT day,sum(billed) billed,sum(paid) paid,sum(spent) spent FROM totals GROUP BY day ORDER BY day",
             [$start->toDateString(),$end->toDateString(),$start->utc(),$end->utc(),$start->toDateString(),$end->toDateString()]);
-        return ['daily'=>$daily,'expenses'=>$costs->orderByDesc('spent_on')->orderByDesc('id')->limit(50)->get(),'summary'=>$summary,'services'=>DB::table('subscriptions as s')->join('users as u','u.id','=','s.user_id')
+        $receipts=DB::table('manual_payments as p')->join('invoices as i','i.id','=','p.invoice_id')
+            ->where('p.paid_at','>=',$start->utc())->where('p.paid_at','<',$end->utc())
+            ->selectRaw("(p.paid_at AT TIME ZONE 'Asia/Jakarta')::date as day, i.plan, p.method, count(*) as bills, sum(p.amount) as amount")
+            ->groupBy('day','i.plan','p.method')->orderBy('day')->orderBy('i.plan')->get();
+        return ['receipts'=>$receipts,'daily'=>$daily,'expenses'=>$costs->orderByDesc('spent_on')->orderByDesc('id')->limit(50)->get(),'summary'=>$summary,'services'=>DB::table('subscriptions as s')->join('users as u','u.id','=','s.user_id')
             ->orderBy('u.name')->get(['s.id','u.name','s.location','s.extras'])];
     }
     if($action==='issue') return ['issued'=>Invoices::issue()];
     if($action==='pay'){
-        $data=$r->validate(['id'=>'required|integer|min:1','amount'=>'required|integer|min:1','reference'=>'required|string|max:100']);
+        $data=$r->validate(['id'=>'required|integer|min:1','amount'=>'required|integer|min:1','method'=>'sometimes|in:cash,transfer','reference'=>'required|string|max:100']);
         try {
-            Invoices::pay($data['id'],$data['amount'],strtoupper(trim($data['reference'])),$user->id);
+            Invoices::pay($data['id'],$data['amount'],strtoupper(trim($data['reference'])),$user->id,$data['method']??'transfer');
         } catch(Illuminate\Database\UniqueConstraintViolationException){
             abort(409,'Referensi pembayaran sudah dipakai.');
         }
@@ -82,6 +86,6 @@ Route::post('/billing/{action}',function(Request $r,string $action){
         ->when(in_array($status,['open','late'],true),fn($q)=>$q->whereNull('p.paid_at'))
         ->when($status==='late',fn($q)=>$q->where('i.due_date','<',now('Asia/Jakarta')->toDateString()))
         ->orderByRaw('p.paid_at IS NOT NULL, i.due_date DESC, i.id DESC')
-        ->paginate(50,['i.id','i.plan','i.location','i.amount','i.extras','i.billing_mode','i.period_start','i.period_end','i.due_date','u.name','p.paid_at','p.next_due']);
+        ->paginate(50,['i.id','i.plan','i.location','i.amount','i.extras','i.billing_mode','i.period_start','i.period_end','i.due_date','u.name','p.paid_at','p.next_due','p.method']);
     return response()->json($bills)->header('Cache-Control','no-store');
 })->whereIn('action',['list','issue','pay','report','extras','expense','export'])->middleware(['auth','throttle:60,1']);

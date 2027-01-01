@@ -93,6 +93,10 @@ Route::post('/admin/operations/{action}',function(Request $request,string $actio
         try { $result=\App\Telemetry::onu($data); }
         catch (Throwable) { return response()->json(['message'=>'Riwayat OLT tidak tersedia.'],503); }
         if (!$result) return response()->json(['message'=>'Identitas ONU berubah atau data kedaluwarsa. Muat ulang daftar.'],404);
+        try {
+            $acs=\App\GisAccount::ontForSerial($data['serial']);
+            $result['acs']=$acs?array_intersect_key($acs,array_flip(['vendor','model','inform','temperature','temperature_at','optical'])):null;
+        } catch (Throwable) { $result['acs']=null; }
         return response()->json($result)->header('Cache-Control','private, no-store');
     }
     if ($action==='billing-counts') {
@@ -116,6 +120,7 @@ Route::post('/admin/operations/{action}',function(Request $request,string $actio
         $counts->isolated=app()->environment('local')?DB::table('qa_scenarios as q')
             ->join('subscriptions as s','s.id','=','q.subscription_id')->where('q.blocked',true)
             ->distinct()->count('s.id'):null;
+        $counts->received=DB::table('manual_payments')->where('paid_at','>=',$start->utc())->where('paid_at','<',$start->addMonth()->utc())->sum('amount');
         $counts->directory=json_decode($counts->directory,true);
         $counts->blocked=app()->environment('local')?DB::table('qa_scenarios as q')
             ->join('subscriptions as s','s.id','=','q.subscription_id')->join('users as u','u.id','=','s.user_id')

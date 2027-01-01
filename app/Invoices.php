@@ -45,22 +45,22 @@ final class Invoices
         });
     }
 
-    public static function pay(int $id, int $amount, string $ref, int $actor): void
+    public static function pay(int $id, int $amount, string $ref, int $actor, string $method = 'transfer'): void
     {
-        DB::transaction(function () use ($id, $amount, $ref, $actor) {
+        DB::transaction(function () use ($id, $amount, $ref, $actor, $method) {
             $bill = DB::table('invoices')->where('id', $id)->lockForUpdate()->first();
             abort_unless($bill, 404);
             abort_unless((int) $bill->amount === $amount, 422, 'Nominal harus sesuai tagihan.');
             $payment = DB::table('manual_payments')->where('invoice_id', $id)->first();
             if ($payment) {
-                abort_unless($payment->reference === $ref, 409, 'Tagihan sudah lunas.');
+                abort_unless($payment->reference === $ref && (!$payment->method || $payment->method === $method), 409, 'Tagihan sudah lunas.');
 
                 return;
             }
             $s = DB::table('subscriptions')->where('id', $bill->subscription_id)->lockForUpdate()->first();
             if($bill->billing_mode==='postpaid'){
                 abort_unless($s && $s->user_id===$bill->user_id,409);
-                DB::table('manual_payments')->insert(['invoice_id'=>$id,'amount'=>$amount,'reference'=>$ref,
+                DB::table('manual_payments')->insert(['method'=>$method, 'invoice_id'=>$id,'amount'=>$amount,'reference'=>$ref,
                     'verified_by'=>$actor,'next_due'=>$s->due_date]);
                 return;
             }
@@ -71,7 +71,7 @@ final class Invoices
             $anchor = $late ? $today->day : ((int) ($s->due_day_anchor ?: $due->day));
             $next = ($late ? $today : $due)->startOfMonth()->addMonthNoOverflow();
             $next = $next->setDay(min($anchor, $next->daysInMonth))->toDateString();
-            DB::table('manual_payments')->insert(['invoice_id' => $id, 'amount' => $amount, 'reference' => $ref,
+            DB::table('manual_payments')->insert(['method'=>$method, 'invoice_id' => $id, 'amount' => $amount, 'reference' => $ref,
                 'verified_by' => $actor, 'next_due' => $next]);
             DB::table('subscriptions')->where('id', $s->id)->update(['due_date' => $next, 'due_day_anchor' => $anchor]);
         });

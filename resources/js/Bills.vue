@@ -4,6 +4,7 @@ import {confirmAction} from "./confirm"
 import {ref,onMounted} from 'vue'
 const props=defineProps<{admin:boolean,csrf:string,view:string}>()
 const query=ref(''),filter=ref(''),total=ref(0)
+const method=ref("transfer")
 const rows=ref<any[]>([]),page=ref(1),last=ref(1),busy=ref(false),msg=ref(''),selected=ref<any>(),reference=ref(''),amount=ref<number>()
 const money=new Intl.NumberFormat('id-ID',{style:'currency',currency:'IDR',maximumFractionDigits:0})
 async function request(action:string,body:object){
@@ -22,8 +23,8 @@ async function load(n=1,action=''){
   if(action==='issue'&&!await confirmAction('Terbitkan tagihan?','Proses semua langganan yang sudah masuk periode H−7.','Terbitkan'))return
   if(action==='issue')msg.value=(await request(action,{})).issued+' tagihan baru.'
   if(action==='pay'){
-   if(!await confirmAction('Konfirmasi pembayaran?',selected.value.name+' · #'+selected.value.id+' · '+money.format(amount.value!)+' · '+reference.value,'Tandai lunas'))return
-   await request(action,{id:selected.value.id,reference:reference.value,amount:amount.value})
+   if(!await confirmAction('Konfirmasi pembayaran?',selected.value.name+' · #'+selected.value.id+' · '+money.format(amount.value!)+' · '+(method.value==='cash'?'Tunai':'Transfer')+' · '+reference.value,'Tandai lunas'))return
+   await request(action,{id:selected.value.id,method:method.value,reference:reference.value,amount:amount.value})
    selected.value=null;msg.value='Pembayaran tercatat.'
   }
   const data=await request('list',{page:n,q:query.value,status:filter.value})
@@ -97,16 +98,17 @@ onMounted(()=>{if(props.view!=='Tagihan')report()})
 <input type="search" aria-label="Cari tagihan" placeholder="Nomor, pelanggan, paket…" maxlength="100" v-model.trim="query">
 <select v-model="filter" aria-label="Status tagihan" @change="load(1)"><option value="">Semua status</option><option value="open">Belum lunas</option><option value="late">Lewat jatuh tempo</option><option value="paid">Lunas</option></select>
 <button :disabled="busy">Cari</button></form>
-<Modal v-if="admin&&selected" title="Verifikasi transfer" :busy="busy" @close="selected=null"><form class="entry" @submit.prevent="load(page,'pay')">
+<Modal v-if="admin&&selected" title="Catat pembayaran" :busy="busy" @close="selected=null"><form class="entry" @submit.prevent="load(page,'pay')">
 <strong>#{{selected.id}} · {{selected.name}} · {{selected.location}} · {{money.format(selected.amount)}}</strong>
-<label>Referensi transfer<input required maxlength="100" v-model.trim="reference"></label>
+<label>Metode<select v-model="method"><option value="transfer">Transfer</option><option value="cash">Tunai</option></select></label>
+<label>{{method==='cash'?'Nomor kuitansi':'Referensi transfer'}}<input required maxlength="100" v-model.trim="reference"></label>
 <label>Nominal masuk (Rp)<input required type="number" min="1" v-model.number="amount"></label>
 <p v-if="msg" role="alert">{{msg}}</p><button class="primary" :disabled="busy||amount!==Number(selected.amount)||!reference">Konfirmasi lunas</button>
 <button type="button" :disabled="busy" @click="selected=null">Batal</button>
 </form></Modal>
 <div style="overflow:auto"><table><thead><tr><th>Nomor</th><th>Langganan</th><th>Jatuh tempo</th><th>Jumlah</th><th>Status</th></tr></thead>
 <tbody><tr v-for="r in rows" :key="r.id"><td>#{{r.id}}</td><td>{{r.name}} · {{r.location}}<small>{{r.plan}}</small><small v-if="r.billing_mode==='postpaid'">Pascabayar · {{r.period_start}} hingga sebelum {{r.period_end}}</small><small v-for="x in extras(r.extras)" :key="x.name">{{x.name}} · {{money.format(x.amount)}}</small></td><td>{{r.due_date}}</td><td>{{money.format(r.amount)}}</td>
-<td><span v-if="r.paid_at" class="pill">Lunas</span><button v-else-if="admin" :disabled="busy" @click="msg='';selected=r;reference='';amount=undefined">Verifikasi transfer</button><span v-else>Belum lunas</span></td></tr></tbody></table></div>
+<td><span v-if="r.paid_at" class="pill">Lunas</span><small v-if="r.paid_at">{{r.method==='cash'?'Tunai':r.method==='transfer'?'Transfer':''}}</small><button v-else-if="admin" :disabled="busy" @click="msg='';selected=r;method='transfer';reference='';amount=undefined">Catat pembayaran</button><span v-else>Belum lunas</span></td></tr></tbody></table></div>
 <p v-if="!busy&&!rows.length">Belum ada tagihan.</p>
 <div v-if="last>1" class="row"><button :disabled="busy||page<=1" @click="load(page-1)">Sebelumnya</button>{{page}} / {{last}}<button :disabled="busy||page>=last" @click="load(page+1)">Berikutnya</button></div>
 </template></section></template>
