@@ -1,0 +1,8 @@
+# R06 • GIS customer details
+POST /workspace/gis-account is for authenticated local QA administrators only. Input id is a positive legacy account ID, never the signed map marker ID. A mapped row and matching coordinates are required. The response contains the profile, up to ten payments, session, recent rates, ACS allowlisted fields, and daily bytes for this and last month. Unknown measurements are left empty. No network writes.
+
+Offline input: storage/app/private/gis-accounts.jsonl (mode 0600, outside public, never commit). Import only approved mapped rows. Use the legacy customer primary key, coordinates and profile, serial and uniqueness flags, payment rows by customer ID and historical daily usage by unique username. Export timestamps as Unix seconds. Verify record count, identity matches and uniqueness before atomic replacement. Payment history and profiles are as of export time, not continuously synchronized.
+
+Collector deltas use WIB dates, only valid samples, with no inferred traffic for gaps. Current day prefers collector when available. Historical days prefer legacy daily totals on the original accounting dates. No cross-source addition. A queue is not proof of a connected client. PPPoE session lookup is exact and read only. ACS details cache for 60 seconds. Duplicate or mismatched serial suppresses optical association.
+
+Run php scripts/qa-gis-account.php, npm run typecheck and npm run build. Test both months, payments, missing measurements, duplicate serial and non-admin denial. Rollback by restoring previous Workspace and frontend manifest/resources, removing the added class/component and restricting the private export. No schema changes.

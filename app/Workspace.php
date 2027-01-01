@@ -69,6 +69,10 @@ public static function handle(Request $r,string $action){
     abort_unless(app()->environment('local') && in_array($action,['my-lab','my-simulate'],true),403);
     $action=substr($action,3);
  }
+ if($action==='gis-account'){
+    abort_unless($admin,403);
+    return response()->json(GisAccount::detail($r->integer('id')))->header('Cache-Control','private, no-store');
+ }
  if($action==='points'){
     $rows=DB::table('gis_points as gp')
         ->leftJoin('subscriptions as s','s.id','=','gp.subscription_id')
@@ -80,11 +84,18 @@ public static function handle(Request $r,string $action){
         ->orderBy('gp.id')->get();
         $legacy=[];
         if(app()->environment('local') && DB::getSchemaBuilder()->hasTable('gis_legacy_customers')){
+            $profiles=GisAccount::profiles();
             $offset=(int)$rows->max('id');
             foreach(DB::table('gis_legacy_customers')->orderBy('legacy_id')->get() as $point){
                 $point->id=$offset+$point->legacy_id;
                 $point->kind='Pelanggan';
                 $point->name='Pelanggan #'.$point->legacy_id;
+                if($a=GisAccount::match($point,$profiles)){
+                    $point->customer_name=$a['name'] ?: $a['code'];
+                    $point->customer_id=$a['code'];
+                    $point->pppoe=$a['method']==='pppoe'?$a['username']:null;
+                    $point->serial=$a['serial'];
+                }
                 if($point->serial)$legacy[]=['id'=>$point->id,'serial'=>$point->serial];
                 $point->ont_serial=$point->serial;
                 unset($point->serial);
