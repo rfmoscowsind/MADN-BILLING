@@ -8,6 +8,7 @@ const services = [...new Map(rows.map(r=>[r.id,r])).values()]
 const devices = rows.filter(r=>r.model)
 const search = ref('')
 const visible = computed(()=>rows.filter(r=>[r.location,r.owner,r.model,r.serial,r.plan].join(' ').toLowerCase().includes(search.value.trim().toLowerCase())))
+import Inventory from './Inventory.vue'
 import Overview from './Overview.vue'
 import Bills from './Bills.vue'
 import Operations from './Operations.vue'
@@ -22,9 +23,8 @@ const groups=[
 const page=ref('Ringkasan'),drawer=ref(false),compact=ref(false)
 function go(name:string){page.value=name;drawer.value=false;search.value='';window.scrollTo(0,0)}
 function toggleNav(){if(window.innerWidth<=850)drawer.value=!drawer.value;else compact.value=!compact.value}
-const source = ref('acs')
+
 const sources = [{key:'acs',name:'GenieACS',port:7557},{key:'router',name:'MikroTik',port:8728}]
-const inventory = computed(()=> (p?.network?.[source.value]?.rows ?? []).filter((row:string[])=>row.join(' ').toLowerCase().includes(search.value.trim().toLowerCase())))
 const stamp = (v:string)=> v ? new Date(v).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'})+' WIB' : 'Belum sinkron'
 const show = ref(false)
 const date = (value:string) => new Date(value).toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'})
@@ -81,14 +81,7 @@ const medium = (value:string|null|undefined) => ({gpon:'GPON/ONT',ethernet:'Medi
 </div>
 <template v-else-if="p.admin">
 <Overview v-if="['Ringkasan','Billing','NOC'].includes(page)" :key="page" :page="page" :csrf="csrf" :customers="p.customers" :subscriptions="services.length" @go="go"/>
-<section v-else class="wide">
-<div class="row between"><h2>Inventaris jaringan</h2><input type="search" v-model="search" placeholder="Cari serial, nama, IP" aria-label="Cari perangkat"></div>
-<div class="tabs"><button v-for="s in sources" :key="s.key" :class="{active:source===s.key}" @click="source=s.key;search=''">{{s.name}}</button></div>
-<div class="row between"><small :class="{red:p.network[source]?.failed}">{{p.network[source]?.failed?'Gagal · Data terakhir':'Sinkronisasi'}} {{stamp(p.network[source]?.time)}} · {{inventory.length}} hasil</small>
-<form class="sync" method="post" :action="'/settings/'+source"><input type="hidden" name="_token" :value="csrf"><button name="refresh" value="1">Perbarui</button></form></div>
-<div class="scroll"><table><thead><tr><th>{{source==='acs'?'Model':'Sesi / Queue'}}</th><th>{{source==='acs'?'Serial':'IP / Target'}}</th><th>{{source==='acs'?'Kontak terakhir':'Uptime / Rate (bps)'}}</th></tr></thead>
-<tbody><tr v-for="(row,i) in inventory" :key="i"><td>{{row[0]}}</td><td>{{row[1]}}</td><td>{{source==='acs'?stamp(row[2]):row[2]}}</td></tr></tbody></table></div>
-</section></template>
+<Inventory v-else :network="p.network" :csrf="csrf"/></template>
 <div v-else class="grid">
 <button v-if="p.demo" @click="go('Simulasi')">Pembayaran dan DNS · Uji lokal</button>
 <div v-for="r in services" :key="r.id" class="hero"><small>{{r.location}}</small><strong class="value">{{r.plan}}</strong><p v-if="r.speed!=null">Unduh {{r.speed}} Mbps · Unggah {{r.upload_speed==null?'belum diketahui':r.upload_speed+' Mbps'}} · Rp{{Number(r.price).toLocaleString('id-ID')}}</p><small>Media akses · {{medium(r.access_medium)}}</small>Jatuh tempo · {{r.due_date?date(r.due_date):'Belum diatur'}}</div>

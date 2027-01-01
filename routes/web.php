@@ -76,6 +76,10 @@ Route::post('/settings/{kind}', function (Request $request, string $kind) {
         DB::table('network_sources')->updateOrInsert(['kind'=>$kind],$fields);
     }
     \App\Network::collect($kind, true);
+    if ($request->expectsJson() && $request->has('refresh')) {
+        $snapshot=\App\Network::data()[$kind]??[];
+        return response()->json(array_intersect_key($snapshot,array_flip(['time','failed','rows'])))->header('Cache-Control','private, no-store');
+    }
     return redirect('/dashboard')->with('notice','Status sinkronisasi tersedia di inventaris.');
 })->whereIn('kind',['acs','router'])->middleware(['auth','throttle:12,1']);
 
@@ -83,6 +87,14 @@ require __DIR__.'/customers.php';
 
 Route::post('/admin/operations/{action}',function(Request $request,string $action,\App\BillingNetwork $router){
     abort_unless($request->user()->is_admin,403);
+    if ($action==='onu') {
+        $data=$request->validate(['olt'=>'required|string|max:64','pon'=>'required|integer|min:0',
+            'onu'=>'required|integer|min:0','serial'=>'required|string|max:128']);
+        try { $result=\App\Telemetry::onu($data); }
+        catch (Throwable) { return response()->json(['message'=>'Riwayat OLT tidak tersedia.'],503); }
+        if (!$result) return response()->json(['message'=>'Identitas ONU berubah atau data kedaluwarsa. Muat ulang daftar.'],404);
+        return response()->json($result)->header('Cache-Control','private, no-store');
+    }
     if ($action==='finance') {
         $today="(now() AT TIME ZONE 'Asia/Jakarta')::date";
         $balance=DB::selectOne("SELECT count(*) AS open_count,coalesce(sum(i.amount),0) AS unpaid,
@@ -139,7 +151,7 @@ Route::post('/admin/operations/{action}',function(Request $request,string $actio
         return response()->json(['message'=>'Nama paket sudah digunakan.'],409);
     }
     return ['ok'=>true];
-})->whereIn('action',['plans','save','toggle','traffic','olt','noc','finance'])->middleware(['auth','throttle:90,1']);
+})->whereIn('action',['plans','save','toggle','traffic','olt','noc','finance','onu'])->middleware(['auth','throttle:90,1']);
 
 require __DIR__.'/invoices.php';
 

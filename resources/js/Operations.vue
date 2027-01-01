@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {confirmAction} from "./confirm"
+import OnuDetail from './OnuDetail.vue'
 import ConnectionDetail from './ConnectionDetail.vue'
 const detail=ref<any>()
 import Modal from "./Modal.vue"
@@ -16,7 +17,14 @@ function health(name:string,limit:number){
  if(stale(s.last_success_at,limit))return 'Data lama'
  return s.row_count+' · '+date(s.last_success_at)
 }
-const filtered=computed(()=>rows.value.filter(r=>(!filter.value||(olt?r.olt===filter.value:filter.value==='archive'?!!r.legacy_id:filter.value==='linked'?r.linked:!r.legacy_id&&!r.linked))&&Object.values(r).join(' ').toLowerCase().includes(query.value.toLowerCase().trim())))
+const status=ref('')
+function condition(r:any){
+ return stale(r.time,900000)?'Data lama':r.status||'Unknown'
+}
+function matches(r:any){
+ return !status.value||(status.value==='weak'?condition(r)==='Online'&&r.rx!=null&&Number(r.rx)<-27:condition(r)===status.value)
+}
+const filtered=computed(()=>rows.value.filter(r=>matches(r)&&(!filter.value||(olt?r.olt===filter.value:filter.value==='archive'?!!r.legacy_id:filter.value==='linked'?r.linked:!r.legacy_id&&!r.linked))&&Object.values(r).join(' ').toLowerCase().includes(query.value.toLowerCase().trim())))
 const peaks=computed(()=>Object.fromEntries(['up_bps','down_bps'].map(k=>[k,rows.value.reduce((n,r)=>Math.max(n,Number(r[k])||0),1)])))
 const order=ref('down_bps'),desc=ref(true)
 const visible=computed(()=>plans||olt?filtered.value:[...filtered.value].sort((a,b)=>{
@@ -56,17 +64,19 @@ onMounted(()=>{refresh();if(!plans)timer=window.setInterval(()=>{if(!document.hi
 onUnmounted(()=>clearInterval(timer))
 </script>
 <template>
-<section class="wide ops" :class="{stacked:!olt&&!plans}">
-<ConnectionDetail v-if="detail" :record="detail" :csrf="csrf" @close="detail=null"/>
+<section class="wide ops" :class="{stacked:!plans}">
+<OnuDetail v-if="detail&&olt" :record="detail" :csrf="csrf" @close="detail=null"/>
+<ConnectionDetail v-else-if="detail" :record="detail" :csrf="csrf" @close="detail=null"/>
 <div class="row between">
 <div><h2>{{plans?'Katalog paket':olt?'Status ONU':'Monitor trafik MikroTik'}} · {{visible.length}}</h2>
 <small v-if="plans">{{profiles.length}} profil PPPoE dari MikroTik</small>
-<small v-else-if="olt">Global HTTPS · {{health('olt_global',900000)}} / HSGQ SNMP · {{health('olt_hsgq',900000)}}</small>
+<small v-else-if="olt">Global · {{health('olt_global',900000)}} / HSGQ SNMP · {{health('olt_hsgq',900000)}}</small>
 <small v-else-if="state" :class="{red:Date.now()-Date.parse(state.time)>30000}">{{date(state.time)}} WIB · {{state.queues}} queue · {{state.matched}} dari {{state.bound}} terikat terbaca · ACS {{health('acs',180000)}}</small></div>
 <div class="row"><select v-if="!olt && !plans" v-model="filter" aria-label="Filter binding"><option value="">Semua queue</option><option value="linked">Terikat</option><option value="archive">Arsip GIS</option><option value="free">Tanpa pelanggan</option></select><select v-if="olt" v-model="filter" aria-label="Filter OLT"><option value="">Semua OLT</option><option v-for="o in [...new Set(rows.map(r=>r.olt))]" :key="o">{{o}}</option></select>
 <input type="search" v-model="query" :placeholder="plans?'Cari paket atau profil':olt?'Cari serial atau ONU':'Nama, IP, akun, paket…'" aria-label="Cari">
 <button :disabled="busy" @click="refresh()">Muat ulang</button>
 <button v-if="plans" class="primary" :disabled="busy || !profiles.length" @click="draft={billing_mode:'prepaid',terms_days:0,name:'',speed:'',upload_speed:null,price:'',profile:''}">+ Paket</button></div></div>
+<div v-if="olt" class="switcher onu-states"><button v-for="[key,label] in [['','Semua'],['Online','Online'],['Offline','Offline'],['weak','RX < −27 dBm'],['Data lama','Data lama']]" :key="key" :aria-pressed="status===key" @click="status=key">{{label}} · {{rows.filter(r=>(!filter||r.olt===filter)&&(!key||(key==='weak'?condition(r)==='Online'&&r.rx!=null&&Number(r.rx)<-27:condition(r)===key))).length}}</button></div>
 <p role="status" :class="error?'red':'green'">{{error||notice||(busy?'Memuat…':'')}}</p>
 <p v-if="plans && !busy && !profiles.length" class="red">Profil belum terbaca. Periksa koneksi MikroTik di Pengaturan.</p>
 <Modal v-if="draft" :title="draft.id?'Edit paket':'Tambah paket'" :busy="busy" @close="draft=null;error=''">
@@ -85,11 +95,17 @@ onUnmounted(()=>clearInterval(timer))
 <thead v-if="!plans&&!olt"><tr><th>Identitas</th><th>Pelanggan / Paket</th>
 <th v-for="[key,label] in [['down_bps','↓ Download'],['up_bps','↑ Upload'],['down_bytes','Total turun'],['up_bytes','Total naik']]" :key="key" :aria-sort="order===key?(desc?'descending':'ascending'):'none'"><button class="sort" @click="sort(key)">{{label}} {{order===key?(desc?'▾':'▴'):'↕'}}</button></th>
 <th>Uptime</th><th>Sampel WIB</th></tr></thead>
-<thead v-else><tr><th v-for="h in plans?['Nama paket','Unduh Mbps','Unggah Mbps','Harga','Profil PPPoE','Status','Aksi']:olt?['OLT','PON / ONU','Serial','Status','RX ONU','Alasan terakhir','Status dibaca','Optik dibaca']:['Identitas','Upload','Download','Δ naik / turun (B)','Uptime','Dibaca']" :key="h">{{h}}</th></tr></thead>
-<tbody><tr v-for="r in visible" :class="{inspectable:r.subscription_id||r.legacy_id}" @click="(r.subscription_id||r.legacy_id)&&(detail=r)" :key="r.source_key||r.id||r.device_id||r.olt+'-'+r.pon+'-'+r.onu+'-'+r.serial">
+<thead v-else><tr><th v-for="h in plans?['Nama paket','Unduh Mbps','Unggah Mbps','Harga','Profil PPPoE','Status','Aksi']:olt?['OLT','PON / ONU','Serial','Status','RX ONU','TX ONU','Alasan OLT','Sampel WIB']:['Identitas','Upload','Download','Δ naik / turun (B)','Uptime','Dibaca']" :key="h">{{h}}</th></tr></thead>
+<tbody><tr v-for="r in visible" :class="{inspectable:olt?r.serial:r.subscription_id||r.legacy_id}" @click="(olt?r.serial:r.subscription_id||r.legacy_id)&&(detail=r)" :key="r.source_key||r.id||r.device_id||r.olt+'-'+r.pon+'-'+r.onu+'-'+r.serial">
 <template v-if="plans"><td><b>{{r.name}}</b><small>{{r.billing_mode==='postpaid'?`Pascabayar +${r.terms_days} hari`:'Prabayar'}}</small></td><td>{{r.speed}}</td><td>{{r.upload_speed==null?'Belum diketahui':r.upload_speed}}</td><td>Rp{{number(r.price)}}</td><td>{{r.profile}}</td><td><span class="pill" :class="{warn:!r.active}">{{r.active?'Aktif':'Nonaktif'}}</span></td>
 <td><button class="link" @click="draft={...r}">Edit</button><button :disabled="busy" @click="toggle(r)">{{r.active?'Nonaktifkan':'Aktifkan'}}</button></td></template>
-<template v-else-if="olt"><td>{{r.olt}}</td><td>{{r.pon}} / {{r.onu}}</td><td>{{r.serial||'—'}}</td><td><span class="pill" :class="{warn:!['working','Online'].includes(r.status)||stale(r.statusTime||r.time,900000)}">{{stale(r.statusTime||r.time,900000)?'Data lama':r.status||'Belum diketahui'}}</span></td><td>{{r.rx==null?'—':r.rx+' dBm'}}</td><td>{{r.reason||'—'}}</td><td>{{date(r.statusTime||(r.status?r.time:null))}}</td><td :class="{red:stale(r.time,900000)}">{{date(r.time)}}</td></template>
+<template v-else-if="olt">
+<td><b>{{r.olt}}</b></td><td data-label="PON / ONU">{{r.pon}} / {{r.onu}}</td>
+<td><button v-if="r.serial" class="inspect">{{r.serial}}</button><span v-else>—</span></td>
+<td><span class="pill" :class="{warn:condition(r)!=='Online'}">{{condition(r)}}</span></td>
+<td data-label="RX ONU" :class="{red:r.rx!=null&&r.rx<-27}">{{r.rx==null?'—':Number(r.rx).toFixed(2)+' dBm'}}</td>
+<td data-label="TX ONU">{{r.tx==null?'—':Number(r.tx).toFixed(2)+' dBm'}}</td>
+<td data-label="Alasan OLT">{{r.reason||'—'}}</td><td data-label="Sampel WIB">{{date(r.time)}}</td></template>
 <template v-else>
 <td><b>{{r.identity}}</b><small>{{r.method}} · {{r.target||'—'}}</small></td>
 <td><button v-if="r.subscription_id||r.legacy_id" class="inspect">{{r.customer||r.identity}}</button><span v-else>—</span><small>{{r.legacy_id?'GIS · ':''}}{{r.plan||'Belum terikat'}}</small></td>
@@ -112,4 +128,4 @@ onUnmounted(()=>clearInterval(timer))
 .ops form.plan-fields :is(input,select){margin-top:5px;min-height:38px;font-weight:400}
 .plan-fields .row{justify-content:flex-end;border-top:1px solid #dee6ea;padding-top:14px}
 .plan-fields .primary{width:auto}
-@media(max-width:520px){.ops form.plan-fields{grid-template-columns:1fr;gap:10px}}.traffic-strip{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding-top:10px;font-variant-numeric:tabular-nums}.traffic-strip small{margin-left:auto}.ops .scroll{margin-top:10px}</style>
+@media(max-width:520px){.ops form.plan-fields{grid-template-columns:1fr;gap:10px}}.traffic-strip{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding-top:10px;font-variant-numeric:tabular-nums}.traffic-strip small{margin-left:auto}.ops .scroll{margin-top:10px}.onu-states{flex-wrap:wrap;margin:12px 0 0}.ops .inspect{font-family:ui-monospace,monospace}.ops .red{color:#ab3e24}</style>

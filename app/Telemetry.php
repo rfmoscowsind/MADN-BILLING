@@ -7,6 +7,38 @@ use PDO;
 
 final class Telemetry
 {
+    public static function onu(array $input): ?array
+    {
+        $db=new PDO(trim(file_get_contents('/etc/madn-telemetry/dsn')));
+        $db->exec("SET statement_timeout='3s'");
+        $key=[$input['olt'],$input['pon'],$input['onu']];
+        $q=$db->prepare("SELECT upper(olt_id) AS olt,pon_id AS pon,onu_id AS onu,serial,vendor,
+            initcap(status) AS status,reason,quality,rx_onu_dbm AS rx,tx_onu_dbm AS tx,rx_olt_dbm AS upstream,sampled_at AS time
+            FROM olt_samples WHERE upper(olt_id)=? AND pon_id=? AND onu_id=?
+            AND sampled_at BETWEEN now()-interval '2 hours' AND now() ORDER BY sampled_at DESC LIMIT 1");
+        $q->execute($key);
+        $current=$q->fetch(PDO::FETCH_ASSOC);
+        if (!$current || !$current['serial'] || $current['serial']!==$input['serial']) return null;
+        $key[]=$current['serial'];
+        $q=$db->prepare("SELECT sampled_at AS time,
+            CASE WHEN status='online' AND quality='ok' THEN rx_onu_dbm END AS rx
+            FROM olt_samples WHERE upper(olt_id)=? AND pon_id=? AND onu_id=? AND serial=?
+            AND sampled_at BETWEEN now()-interval '24 hours' AND now() ORDER BY sampled_at");
+        $q->execute($key);
+        $samples=$q->fetchAll(PDO::FETCH_ASSOC);
+        $q=$db->prepare("WITH observations AS (
+            SELECT sampled_at,status,reason,serial,lag(serial) OVER w AS prior_serial,
+                lag(status) OVER w AS prev,lag(sampled_at) OVER w AS seen
+            FROM olt_samples WHERE upper(olt_id)=? AND pon_id=? AND onu_id=?
+            AND sampled_at BETWEEN now()-interval '30 days' AND now() WINDOW w AS (ORDER BY sampled_at))
+            SELECT sampled_at AS time,reason FROM observations WHERE serial=? AND prior_serial=serial
+            AND prev='online' AND status='offline' AND sampled_at-seen<=interval '15 minutes'
+            ORDER BY sampled_at DESC LIMIT 3");
+        $q->execute($key);
+        $events=$q->fetchAll(PDO::FETCH_ASSOC);
+        return compact('current','samples','events');
+    }
+
     public static function read(string $action): array
     {
         $db = new PDO(trim(file_get_contents('/etc/madn-telemetry/dsn')));
@@ -63,7 +95,8 @@ final class Telemetry
         }
         if ($action === 'olt') {
             $sql = "SELECT upper(olt_id) AS olt, pon_id AS pon, onu_id AS onu, serial,
-                initcap(status) AS status, rx_onu_dbm AS rx, reason, sampled_at AS time
+                initcap(status) AS status, CASE WHEN quality='ok' AND status='online' THEN rx_onu_dbm END AS rx,
+                CASE WHEN quality='ok' AND status='online' THEN tx_onu_dbm END AS tx, reason, sampled_at AS time
                 FROM olt_samples o JOIN (
                     SELECT olt_id, max(sampled_at) AS sampled_at FROM olt_samples
                     WHERE sampled_at > now()-interval '2 hours' GROUP BY olt_id
