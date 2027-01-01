@@ -23,14 +23,14 @@ const money=(n:number)=>n==null?'—':'Rp'+fmt(Number(n))
 const time=(t:number)=>t?new Date(t*1000).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'}):'—'
 const info=computed(()=>data.value?.ont)
 const session=computed(()=>data.value?.session)
-const status=computed(()=>session.value?'Online':a.value.method==='pppoe'?(data.value.sample?.online===false?'Offline':'Belum terkonfirmasi'):data.value.sample?'Queue terpantau':'Belum terpantau')
+const status=computed(()=>session.value?'Online':data.value.lease==='verified'?'DHCP terikat':a.value.method==='pppoe'?(data.value.sample?.online===false?'Offline':'Belum terkonfirmasi'):data.value.sample?'Queue terpantau':'Belum terpantau')
 </script>
 <template>
 <div class="account">
 <div class="tools"><small>{{data?'Sampel dibaca '+time(data.read_at)+' WIB':''}}</small><button :disabled="busy" @click="refresh">{{busy?'Membaca…':'Segarkan sesi'}}</button></div>
 <p role="alert" v-if="failed">Detail akun tidak tersedia. Periksa kecocokan titik.</p>
 <template v-if="data">
-<p role="status" v-if="data.errors.length">{{data.errors.join(' · ')}}</p>
+<p class="warning" role="status" v-if="data.errors.length">{{data.errors.join(' · ')}}</p>
 <div class="strip">
 <div><small>Kondisi</small><b :class="{ok:session}">{{status}}</b><small>{{session?.uptime||a.method.toUpperCase()}}</small></div>
 <div><small>Paket</small><b>{{a.plan||'—'}}</b><small>{{money(a.price)}}</small></div>
@@ -49,15 +49,18 @@ const status=computed(()=>session.value?'Online':a.value.method==='pppoe'?(data.
 </div></div>
 <details><summary>{{d.length}} hari tercatat · Rincian harian</summary>
 <table><thead><tr><th>Hari</th><th>Unduh</th><th>Unggah</th><th>Sumber</th></tr></thead><tbody><tr v-for="r in d" :key="r.day"><td>{{r.day.slice(5)}}</td><td>{{bytes(r.down)}}</td><td>{{bytes(r.up)}}</td><td>{{r.source}}</td></tr></tbody></table></details>
-<small>Hanya interval tercatat. Rincian memakai satu sumber per hari.</small>
+<small><span v-if="a.method==='ipoe'">Histori berdasarkan IP terdaftar, kepemilikan lampau belum diverifikasi. </span>Hanya interval tercatat. Rincian memakai satu sumber per hari.</small>
 </template><p v-else>Belum ada sampel untuk bulan ini.</p></section>
 <section><div class="title">Profil layanan</div><dl>
 <dt>ID pelanggan</dt><dd>{{a.code}}</dd><dt>Nama</dt><dd>{{a.name}}</dd><dt>Akun</dt><dd>{{a.username||'—'}}</dd><dt>Berakhir</dt><dd>{{a.expiry||'—'}}</dd>
 </dl></section>
 </div><div>
-<section><div class="title">ONT / Modem <b class="blue">{{rx}}</b></div>
+<section><div class="title">ONT / Modem <b class="blue">{{info?.temperature!=null?info.temperature+' °C':'— °C'}}</b></div>
 <p v-if="a.conflict">Serial tidak unik atau berbeda. Perlu verifikasi ONT.</p>
 <dl v-else>
+<dt>RX / TX ONU</dt><dd class="optical">{{data.optical?.rx_onu_dbm!=null?fmt(Number(data.optical.rx_onu_dbm))+' dBm':'—'}} / {{data.optical?.tx_onu_dbm!=null?fmt(Number(data.optical.tx_onu_dbm))+' dBm':'—'}}</dd>
+<template v-if="data.optical"><dt>Sampel OLT</dt><dd>{{time(Date.parse(data.optical.sampled_at)/1000)}} WIB</dd></template>
+<template v-if="info?.temperature_at"><dt>Suhu ACS dibaca</dt><dd>{{time(Date.parse(info.temperature_at)/1000)}} WIB</dd></template>
 <dt>Serial</dt><dd>{{a.serial||'—'}}</dd>
 <template v-if="info"><dt>Vendor / Model</dt><dd>{{info.vendor}} {{info.model}}</dd>
 <dt>Hardware / Firmware</dt><dd>{{info.hardware||'—'}} / {{info.firmware||'—'}}</dd>
@@ -89,6 +92,6 @@ dl{display:grid;grid-template-columns:1fr 1.4fr;gap:7px;margin:0}dt{color:#52667
 .bars{display:flex;gap:3px;height:150px;margin:14px 0 27px;border-bottom:1px solid #bacbd5;background:repeating-linear-gradient(#dfebee 0 1px,transparent 1px 25%);justify-content:center}
 .bars.dense{gap:1px}.bars.dense div{min-width:0}.bars div{position:relative;display:flex;align-items:end;justify-content:center;flex:1;gap:2px;max-width:80%}
 .bars i{background:#10627b;width:43%;border-radius:3px 3px 0 0}.bars i+i{background:#cb854b}.bars span{position:absolute;bottom:-19px;font-size:10px}
-.pay{padding:5px 0}.account p{padding:6px 0}
+.pay{padding:5px 0}.account p{padding:6px 0}.account .warning{background:#fff3dd;color:#7e4100;padding:8px 12px;margin-bottom:10px;border-radius:6px}
 @media(max-width:860px){.columns{grid-template-columns:minmax(0,1fr)}.strip{grid-template-columns:1fr 1fr}.account{margin:7px}.bars.dense div:nth-child(even) span{display:none}.account table{font-size:11px}.account section table td,.account section table th{padding:4px}}
 </style>

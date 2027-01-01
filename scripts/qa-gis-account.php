@@ -12,4 +12,14 @@ foreach ([['serial'=>'OTHER'],['unique_serial'=>false]] as $change) {
     $result=GisAccount::match($point,[1=>$change+$fixture]);
     $check($result['conflict'] && $result['serial']===null);
 }
+$lease=['status'=>'bound','active-address'=>'192.0.2.1','active-mac-address'=>'02:00:00:00:00:01'];
+$verify=fn($rows)=>GisAccount::checkLease($rows,'192.0.2.1','02:00:00:00:00:01');
+$check($verify([$lease])==='verified');
+$check($verify([])==='unknown');
+$check($verify([$lease,$lease])==='unknown');
+$check($verify([['active-address'=>'192.0.2.2']+$lease])==='changed');
+$check($verify([$lease,['active-mac-address'=>'02:00:00:00:00:02']+$lease])==='unknown');
+$check(GisAccount::hostIp('192.0.2.1/32')==='192.0.2.1');
+$check(GisAccount::hostIp('192.0.2.1/24')===null);
+$check($verify([['active-mac-address'=>'02:00:00:00:00:02']+$lease])==='other');
 echo "GIS account identity checks passed\n";
