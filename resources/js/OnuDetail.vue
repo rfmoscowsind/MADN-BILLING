@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {computed,ref,onMounted,inject} from 'vue'
+import OpticalReadings from './OpticalReadings.vue'
 import Modal from './Modal.vue'
 const props=defineProps<{record:any,csrf:string,acs?:any[]}>()
 defineEmits<{close:[]}>()
@@ -9,6 +10,7 @@ const acs=computed(()=>{
  const matches=(props.acs||inventory).filter(r=>r[1]?.toUpperCase()===props.record.serial?.toUpperCase())
  return matches.length===1?matches[0]:null
 })
+const acsDetail=computed(()=>data.value?.acs)
 const current=computed(()=>data.value?.current)
 const stamp=(s:string)=>s?new Date(s).toLocaleString('id-ID',{timeZone:'Asia/Jakarta',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—'
 const dbm=(v:any)=>v==null?'—':Number(v).toFixed(2)+' dBm'
@@ -72,8 +74,10 @@ function inspect(e:PointerEvent){
 <div class="pair"><section><h2>3 diskoneksi terakhir</h2><small>30 hari · WIB</small>
 <div class="log" v-for="e in data.events" :key="e.time"><span>{{stamp(e.time)}}</span><b>{{e.reason||'Alasan tidak tercatat'}}</b></div>
 <p v-if="!data.events.length">Tidak ada transisi online ke offline yang tercatat.</p></section>
-<section><h2>GenieACS</h2><div class="log"><span>Model</span><b>{{acs?.[0]||'—'}}</b></div><div class="log"><span>Kontak terakhir</span><b>{{stamp(acs?.[2])}}</b></div>
-<small v-if="!acs">Serial belum cocok secara unik.</small></section></div>
+<section><h2>GenieACS</h2><div class="log"><span>Model</span><b>{{acsDetail?.model||acs?.[0]||'—'}}</b></div><div class="log"><span>Kontak terakhir</span><b>{{stamp(acsDetail?.inform||acs?.[2])}}</b></div>
+<OpticalReadings v-if="acsDetail" :optical="acsDetail.optical"/>
+<small v-else-if="!acs">Serial belum cocok atau detail ACS tidak tersedia.</small>
+<small v-else>Detail parameter optik belum tersedia dari ACS.</small></section></div>
 </template></div></Modal>
 </template>
 <style>
@@ -86,5 +90,4 @@ dialog.editor-modal.onu-dialog{width:min(830px,calc(100vw - 22px));overflow-wrap
 .onu-body .plot{display:flex;gap:9px}.onu-body .plot div{display:flex;flex-direction:column;justify-content:space-between}
 .onu-body svg{flex:1;min-width:0;height:164px;background:repeating-linear-gradient(#dfe9ee 0 1px,transparent 1px 25%);cursor:crosshair}
 .onu-body input[type=range]{width:100%;padding:0;margin:0}.onu-body p{padding:10px 0;color:#526675}
-@media(max-width:620px){.onu-body .values{grid-template-columns:1fr 1fr;font-size:14px}.onu-body .pair{grid-template-columns:minmax(0,1fr)}.onu-dialog .modal-body{padding:12px}}
-</style>
+@media(max-width:620px){.onu-body .values{grid-template-columns:1fr 1fr;font-size:14px}.onu-body .pair{grid-template-columns:minmax(0,1fr)}.onu-dialog .modal-body{padding:12px}}</style>

@@ -80,6 +80,6 @@ onMounted(()=>update())
 .tools{margin:14px 0}.inventory .switcher{flex-wrap:wrap}.inventory .scroll{max-height:calc(100dvh - 215px)}
 .inventory th{position:sticky;top:0}.inventory td,.inventory dd{overflow-wrap:anywhere}
 .inventory .down{color:#00775f}.inventory .up{color:#9e580d}
-.inventory dl{display:grid;grid-template-columns:1fr 1.6fr;gap:12px}.inventory dd{margin:0;font-weight:600}
+.inventory dl{display:grid;grid-template-columns:1fr 1.6fr;gap:12px;margin:0 0 12px;padding-bottom:12px;border-bottom:1px solid var(--l)}.inventory dt{color:var(--muted)}.inventory dd{text-align:right}.inventory .tools{padding-top:12px;border-top:1px solid var(--l)}.inventory .tools .switcher{background:white;border:0;padding:0}.inventory .tools .switcher button[aria-pressed=true]{background:var(--aqua);box-shadow:none}.inventory dd{margin:0;font-weight:600}
 @media(max-width:700px){.inventory .row{width:100%}.inventory input{flex:1}.inventory .switcher button{font-size:12px}}
 </style>

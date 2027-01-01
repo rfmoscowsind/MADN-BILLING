@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import {computed,ref,onMounted} from 'vue'
+import {Activity,Router,RefreshCw,History,ReceiptText,UserRound,Network} from 'lucide-vue-next'
+import OpticalReadings from './OpticalReadings.vue'
 const props=defineProps<{id:number,native?:boolean,call:(action:string,data?:any)=>Promise<any>,rx:string}>()
 const data=ref<any>(),busy=ref(false),failed=ref(false)
 async function refresh(){
@@ -16,10 +18,23 @@ const activeDay=computed(()=>d.value.find((r:any)=>r.day===focusDay.value)??d.va
 const month=computed(()=>previous.value?data.value?.previous:data.value?.month)
 const d=computed(()=>data.value?.daily.filter((r:any)=>r.day.startsWith(month.value+'-'))??[])
 const sum=(k:string)=>d.value.reduce((n:number,r:any)=>n+Number(r[k]),0)
-const peak=computed(()=>Math.max(1,...d.value.flatMap((r:any)=>[Number(r.down),Number(r.up)])))
+const peak=computed(()=>Math.max(0,...d.value.flatMap((r:any)=>[Number(r.down),Number(r.up)])))
+const calendar=computed(()=>{
+ const [year,m]=String(month.value).split('-').map(Number)
+ const samples=new Map<string,any>(d.value.map((r:any)=>[r.day,r]))
+ return Array.from({length:new Date(year,m,0).getDate()},(_,i)=>{
+  const day=String(i+1).padStart(2,'0')
+  return {day,r:samples.get(month.value+'-'+day)}
+ })
+})
+const height=(n:number)=>peak.value>0?100*Number(n)/peak.value+'%':'0%'
+const monthText=(m:string)=>new Date(m+'-01T00:00:00+07:00').toLocaleDateString('id-ID',{month:'short',year:'numeric',timeZone:'Asia/Jakarta'})
 const fmt=(n:number)=>n.toLocaleString('id-ID',{maximumFractionDigits:2})
-const bytes=(n:number)=>n>=1e9?fmt(n/1e9)+' GB':fmt(n/1e6)+' MB'
-const rate=(n:number)=>n==null?'—':n>=1e6?fmt(n/1e6)+' Mbps':fmt(n/1000)+' Kbps'
+const bytes=(v:number)=>{
+ const n=Number(v)
+ return n>=1e9?fmt(n/1e9)+' GB':n>=1e6?fmt(n/1e6)+' MB':n>=1e3?fmt(n/1e3)+' KB':fmt(n)+' B'
+}
+const rate=(n:number)=>n==null?'—':n>=1e6?fmt(n/1e6)+' Mbps':n>=1e3?fmt(n/1000)+' Kbps':fmt(Number(n))+' bps'
 const money=(n:number)=>n==null?'—':'Rp'+fmt(Number(n))
 const time=(t:number)=>t?new Date(t*1000).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'}):'—'
 const info=computed(()=>data.value?.ont)
@@ -28,90 +43,112 @@ const status=computed(()=>session.value?'Online':data.value.lease==='verified'?'
 </script>
 <template>
 <div class="account">
-<div class="tools"><small>{{data?'Sampel dibaca '+time(data.read_at)+' WIB':''}}</small><button :disabled="busy" @click="refresh">{{busy?'Membaca…':'Segarkan sesi'}}</button></div>
+<div class="tools"><small>{{data?'Diperbarui '+time(data.read_at)+' WIB':busy?'Memuat detail koneksi…':''}}</small><button :disabled="busy" @click="refresh"><RefreshCw :size="14"/>{{busy?'Memuat…':'Segarkan'}}</button></div>
 <p role="alert" v-if="failed">Detail akun tidak tersedia. Muat ulang atau periksa identitas layanan.</p>
 <template v-if="data">
 <p class="warning" role="status" v-if="data.errors.length">{{data.errors.join(' · ')}}</p>
 <div class="strip">
-<div><small>Kondisi</small><b :class="{ok:session}">{{status}}</b><small>{{session?.uptime||a.method.toUpperCase()}}</small></div>
+<div><small>Status koneksi</small><b :class="{ok:session}">{{status}}</b><small>{{session?.uptime||a.method.toUpperCase()}}</small></div>
 <div><small>Paket</small><b>{{a.plan||'—'}}</b><small>{{money(a.price)}}</small></div>
 <div><small>IP</small><b>{{session?.ip||a.ip||'—'}}</b><small>{{a.method.toUpperCase()}}</small></div>
 <div><small>MAC</small><b>{{session?.mac||a.mac||'—'}}</b><small>{{session?.mac?'Sesi':'Terdaftar'}}</small></div>
-<div><small>↓ Download</small><b class="blue">{{rate(data.sample?.rx_bps)}}</b></div>
-<div><small>↑ Upload</small><b class="gold">{{rate(data.sample?.tx_bps)}}</b></div>
+<div><small>↓ Unduh</small><b class="blue">{{rate(data.sample?.rx_bps)}}</b></div>
+<div><small>↑ Unggah</small><b class="gold">{{rate(data.sample?.tx_bps)}}</b></div>
 </div>
 <div class="columns"><div>
-<section><div class="title"><b>Grafik pemakaian harian</b><select aria-label="Bulan pemakaian" v-model="previous"><option :value="false">{{data.month}}</option><option :value="true">{{data.previous}}</option></select><span v-if="d.length">{{bytes(sum('down')+sum('up'))}}</span></div>
+<section class="usage"><div class="title"><Activity :size="16"/>Pemakaian harian
+<select aria-label="Bulan pemakaian" v-model="previous" @change="focusDay=''"><option :value="false">{{monthText(data.month)}}</option><option :value="true">{{monthText(data.previous)}}</option></select></div>
 <template v-if="d.length">
-<div class="legend"><b class="blue">↓ {{bytes(sum('down'))}}</b><b class="gold">↑ {{bytes(sum('up'))}}</b></div>
-<div class="plot"><div class="axis"><span>{{bytes(peak)}}</span><span>{{bytes(peak/2)}}</span><span>0</span></div><div class="bars" :class="{dense:d.length>15}" aria-label="Pemakaian harian" role="list">
-<div v-for="r in d" :key="r.day" role="listitem" tabindex="0" :class="{chosen:activeDay?.day===r.day}" @mouseenter="focusDay=r.day" @click="focusDay=r.day" @focus="focusDay=r.day" :title="r.day+' · '+r.source+' ↓ '+bytes(r.down)+' ↑ '+bytes(r.up)">
-<i :style="{height:100*r.down/peak+'%'}"></i><i :style="{height:100*r.up/peak+'%'}"></i><span>{{r.day.slice(-2)}}</span>
+<div class="legend"><b class="blue">↓ {{bytes(sum('down'))}}</b><b class="gold">↑ {{bytes(sum('up'))}}</b><b>Total {{bytes(sum('down')+sum('up'))}}</b></div>
+<div class="plot" v-if="peak>0"><div class="axis"><span>{{bytes(peak)}}</span><span>{{bytes(peak/2)}}</span><span>0</span></div>
+<div class="bars" aria-label="Pemakaian harian" role="list">
+<div v-for="{day,r} in calendar" :key="day" role="listitem" :aria-label="r?r.day+', unduh '+bytes(r.down)+', unggah '+bytes(r.up):day+', tanpa sampel'" :tabindex="r?0:undefined" :class="{chosen:r&&activeDay?.day===r.day, recorded:r}"
+ @mouseenter="r&&(focusDay=r.day)" @click="r&&(focusDay=r.day)" @focus="r&&(focusDay=r.day)"
+ :title="r?r.day+' · '+r.source+' ↓ '+bytes(r.down)+' ↑ '+bytes(r.up):day+' · Tidak ada sampel'">
+ <template v-if="r"><i :style="{height:height(r.down)}"></i><i :style="{height:height(r.up)}"></i></template><span v-if="Number(day)===1||Number(day)%5===0">{{day}}</span>
 </div></div></div>
+<p v-else class="zero">Tidak ada trafik pada interval yang tercatat.</p>
 <div class="tip" v-if="activeDay"><b>{{activeDay.day}}</b><span class="blue">↓ {{bytes(activeDay.down)}}</span><span class="gold">↑ {{bytes(activeDay.up)}}</span></div>
-<details><summary>{{d.length}} hari tercatat · Rincian harian</summary>
+<details><summary>Rincian harian · {{d.length}} hari tercatat</summary>
 <table><thead><tr><th>Hari</th><th>Unduh</th><th>Unggah</th><th>Sumber</th></tr></thead><tbody><tr v-for="r in d" :key="r.day"><td>{{r.day.slice(5)}}</td><td>{{bytes(r.down)}}</td><td>{{bytes(r.up)}}</td><td>{{r.source}}</td></tr></tbody></table></details>
-<small><span v-if="a.method==='ipoe'">Histori berdasarkan IP terdaftar, kepemilikan lampau belum diverifikasi. </span>Hanya interval tercatat. Rincian memakai satu sumber per hari.</small>
+<small><span v-if="a.method==='ipoe'">Histori berdasarkan IP terdaftar, kepemilikan lampau belum diverifikasi. </span></small>
 </template><p v-else>Belum ada sampel untuk bulan ini.</p></section>
 <section class="events">
-<div class="title">Tiga kejadian terakhir <small>WIB</small></div>
-<b>ONU terputus · 30 hari</b>
+<div class="title"><History :size="16"/>3 diskoneksi terakhir <small>30 hari · WIB</small></div>
 <div v-for="e in data.disconnects" :key="e.sampled_at" class="event"><time>{{time(Date.parse(e.sampled_at)/1000)}}</time><span>{{e.olt}} {{e.pon_id}}/{{e.onu_id}}</span><strong>{{e.reason||'Penyebab tidak tercatat'}}</strong></div>
-<small v-if="!data.disconnects?.length">{{data.disconnects==null?'Riwayat OLT tidak tersedia.':'Tidak ada perubahan online ke offline yang tercatat.'}}</small>
+<small v-if="!data.disconnects?.length">{{data.disconnects==null?'Riwayat ONU belum tersedia.':'Tidak ada diskoneksi ONU yang tercatat.'}}</small>
 <template v-if="data.history"><div class="history-label"><b>Sesi PPPoE berakhir</b><small>Arsip {{time(data.history.asof)}}</small></div>
 <div class="event" v-for="end in data.history.ends" :key="end"><time>{{time(end)}}</time><span>{{a.username}}</span></div>
 <small v-if="!data.history.ends.length">Tidak ada sesi berakhir dalam arsip.</small></template>
 </section>
-<section><div class="title">Profil layanan</div><dl>
+<section class="profile"><div class="title"><UserRound :size="16"/>Profil layanan</div><dl>
 <dt>ID pelanggan</dt><dd>{{a.code}}</dd><dt>Nama</dt><dd>{{a.name}}</dd><dt>Akun</dt><dd>{{a.username||'—'}}</dd><template v-if="a.native"><dt>Lokasi</dt><dd>{{a.location}}</dd></template><dt>{{a.native?'Jatuh tempo':'Berakhir'}}</dt><dd>{{a.expiry||'—'}}</dd>
 </dl></section>
 </div><div>
-<section><div class="title">ONT / Modem <b class="blue">{{info?.temperature!=null?info.temperature+' °C':'— °C'}}</b></div>
+<section><div class="title"><Router :size="16"/>ONT / Modem <b class="blue">{{info?.temperature!=null?fmt(Number(info.temperature))+' °C':'—'}}</b></div>
 <p v-if="a.conflict">Serial tidak unik atau berbeda. Perlu verifikasi ONT.</p>
 <dl v-else>
-<dt>RX / TX ONU</dt><dd class="optical">{{data.optical?.rx_onu_dbm!=null?fmt(Number(data.optical.rx_onu_dbm))+' dBm':'—'}} / {{data.optical?.tx_onu_dbm!=null?fmt(Number(data.optical.tx_onu_dbm))+' dBm':'—'}}</dd>
+<dt>RX / TX dari OLT</dt><dd class="optical">{{data.optical?.rx_onu_dbm!=null?fmt(Number(data.optical.rx_onu_dbm))+' dBm':'—'}} / {{data.optical?.tx_onu_dbm!=null?fmt(Number(data.optical.tx_onu_dbm))+' dBm':'—'}}</dd>
 <template v-if="data.optical"><dt>Sampel OLT</dt><dd>{{time(Date.parse(data.optical.sampled_at)/1000)}} WIB</dd></template>
 <template v-if="info?.temperature_at"><dt>Suhu ACS dibaca</dt><dd>{{time(Date.parse(info.temperature_at)/1000)}} WIB</dd></template>
 <dt>Serial</dt><dd>{{a.serial||'—'}}</dd>
 <template v-if="info"><dt>Vendor / Model</dt><dd>{{info.vendor}} {{info.model}}</dd>
-<dt>Hardware / Firmware</dt><dd>{{info.hardware||'—'}} / {{info.firmware||'—'}}</dd>
+<dt>HW / Firmware</dt><dd>{{info.hardware||'—'}} / {{info.firmware||'—'}}</dd>
 <dt>SSID 1 / Klien</dt><dd>{{info.ssid||'—'}} · {{info.clients??'—'}}</dd>
 <dt>Uptime ONT</dt><dd>{{info.uptime!=null?Math.floor(info.uptime/3600)+' jam':'—'}}</dd>
 <dt>Kontak ACS</dt><dd>{{info.inform?time(Date.parse(info.inform)/1000):'—'}} WIB</dd></template>
-<template v-else><dt>ACS</dt><dd>Belum tersedia</dd></template></dl></section>
-<section><div class="title">{{a.method==='pppoe'?'Sesi PPPoE':'Detail queue'}}</div>
+<template v-else><dt>ACS</dt><dd>Belum tersedia</dd></template></dl>
+<OpticalReadings v-if="!a.conflict && info" :optical="info.optical"/></section>
+<section><div class="title"><Network :size="16"/>{{a.method==='pppoe'?'Sesi PPPoE':'Detail queue'}}</div>
 <dl v-if="session"><dt>NAS</dt><dd>{{session.nas}}</dd><dt>Durasi sesi</dt><dd>{{session.uptime}}</dd></dl>
 <p v-else>{{a.method==='pppoe'?'Tidak ada sesi tunggal yang terkonfirmasi.':'Status queue tidak menentukan status online.'}}</p>
-<small v-if="data.sample">Sampel {{time(Date.parse(data.sample.sampled_at)/1000)}} WIB · {{data.sample.quality}}</small></section>
-<section class="history"><div class="title">Pembayaran terakhir <span>{{a.payments?.length||0}}</span></div>
+<small v-if="data.sample">{{time(Date.parse(data.sample.sampled_at)/1000)}} WIB{{data.sample.quality==='ok'?'':' · '+data.sample.quality}}</small></section>
+<section class="history"><div class="title"><ReceiptText :size="16"/>Pembayaran terakhir <span>{{a.payments?.length||0}}</span></div>
 <div v-for="(pay,i) in a.payments" :key="i" class="pay"><b>{{money(pay.amount)}} · {{pay.status}}</b><small>{{time(pay.date)}} · {{pay.method||'—'}}</small></div>
 <p v-if="!a.payments?.length">Belum ada riwayat pembayaran.</p>
-<small v-if="a.native">Transfer terverifikasi · Billing QA</small><small v-else>Billing lama · {{time(a.at)}} WIB</small></section>
+<small v-if="!a.native">Billing lama · {{time(a.at)}} WIB</small></section>
 </div></div></template></div>
 </template>
 <style scoped>
-.account{margin:10px 14px;font-size:13px;font-variant-numeric:tabular-nums}
-.tools,.title,.legend{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.tools,.strip{margin-bottom:10px}.strip,.columns{display:grid;grid-template-columns:1.1fr 1.4fr 1fr 1.3fr 1fr 1fr}
-.strip{background:white;border:1px solid #dbe3e7;border-radius:8px}.strip>div{padding:10px;border-right:1px solid #e6ebee}
-.columns{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:12px}
-.account section{margin-bottom:10px;background:white;border:1px solid #dbe3e7;padding:10px 13px}
-.title{border-bottom:1px solid #e4e9ec;padding-bottom:7px;margin-bottom:7px;font-weight:650}
-dl{display:grid;grid-template-columns:1fr 1.4fr;gap:7px;margin:0}dt{color:#526675}dd{text-align:right;font-weight:550;margin:0;min-width:0}
-.blue{color:#10627b}.gold{color:#975316}.ok{color:#09734d}
-.legend{justify-content:center;gap:20px}
-.bars{display:flex;gap:3px;height:150px;margin:14px 0 27px;border-bottom:1px solid #bacbd5;background:repeating-linear-gradient(#dfebee 0 1px,transparent 1px 25%);justify-content:center}
-.bars.dense{gap:1px}.bars.dense div{min-width:0}.bars div{position:relative;display:flex;align-items:end;justify-content:center;flex:1;gap:2px;max-width:80%}
-.bars i{background:#10627b;width:43%;border-radius:3px 3px 0 0}.bars i+i{background:#cb854b}.bars span{position:absolute;bottom:-19px;font-size:10px}
-.pay{padding:5px 0}.account p{padding:6px 0}.account .warning{background:#fff3dd;color:#7e4100;padding:8px 12px;margin-bottom:10px;border-radius:6px}
-@media(max-width:860px){.columns{grid-template-columns:minmax(0,1fr)}.strip{grid-template-columns:1fr 1fr}.account{margin:7px}.bars.dense div:nth-child(even) span{display:none}.account table{font-size:11px}.account section table td,.account section table th{padding:4px}}
+.account{margin:10px 15px 14px;font-size:13px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.tools,.title,.legend,.tip,.event,.history-label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between}
+.tools button{display:inline-flex;align-items:center;gap:6px}
+.tools,.strip{margin-bottom:10px}
+.strip,.columns{display:grid;gap:12px;min-width:0}
+.strip{grid-template-columns:1.1fr 1.4fr 1fr 1.3fr 1fr 1fr;gap:0;background:#fff;border:1px solid var(--l);border-radius:9px}
+.strip>div{padding:11px 13px;min-width:0;border-right:1px solid #e6ebee}
+.strip>div:last-child{border:0}.strip b{display:block;margin:2px 0;font-size:14px}
+.columns{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
+.columns>div{display:flex;flex-direction:column;gap:11px;min-width:0}
+.account .columns section{background:white;border:1px solid var(--l);padding:11px 14px;border-radius:9px;box-shadow:none}
+.title{border-bottom:1px solid #e4e9ec;padding-bottom:9px;margin-bottom:9px;font-weight:650;justify-content:flex-start;font-size:14px}
+.title svg{color:#196d7c}.title>:last-child:not(svg){margin-left:auto}.title small{font-weight:400}
+dl{display:grid;grid-template-columns:35% 1fr;gap:6px;margin:0}dt{color:#526675}dd{text-align:right;font-weight:550;margin:0;min-width:0}
+.blue{color:#096a80}.gold{color:#975316}.ok{color:#087253}
+.legend{justify-content:start;gap:15px}.legend b:last-child{margin-left:auto}
+.plot{display:grid;grid-template-columns:58px minmax(0,1fr);gap:8px}
+.axis{display:flex;flex-direction:column;justify-content:space-between;font-size:11px;text-align:right;color:#526675;margin:9px 0 19px}
+.bars{display:flex;height:148px;margin:16px 0 26px;border-bottom:1px solid #bacbd5;background:repeating-linear-gradient(#dfebee 0 1px,transparent 1px 25%)}
+.bars div{position:relative;display:flex;align-items:end;justify-content:center;flex:1;min-width:0;gap:1px}
+.bars i{background:#107289;width:40%;border-radius:2px 2px 0 0}.bars i+i{background:#cb854b}
+.bars span{white-space:nowrap;position:absolute;bottom:-19px;font-size:10px;color:#536976}
+.bars .recorded{cursor:pointer}.bars .chosen{background:#0a758014}
+.tip{border-radius:6px;background:#eff5f8;padding:7px 10px;margin:5px 0 8px;font-size:12px}
+.history-label{margin-top:12px}.event,.pay{border-bottom:1px solid #e3eaf0;padding:7px 0;font-size:12px}.event strong{color:#963f22}
+.account p{padding:5px 0;color:#526675}.account .warning{background:#fff3dd;color:#7e4100;padding:8px 12px;margin-bottom:10px;border-radius:6px}
+.account .zero{padding:28px 0;text-align:center}.account details{overflow:auto}.account summary{color:#075f7c;font-weight:550}
+@media(max-width:940px){.strip{grid-template-columns:repeat(3,minmax(0,1fr))}.strip>div{padding:8px 10px}.columns{grid-template-columns:1fr 1fr}}
+@media(max-width:780px){.columns{grid-template-columns:minmax(0,1fr)}.account{margin:8px}.account .columns section{padding:10px}.strip{grid-template-columns:repeat(2,minmax(0,1fr))}.account .strip b{font-size:13px}.account .tools{gap:4px}.account .tools small{font-size:11px}.legend{gap:8px;font-size:12px}.bars{height:112px}.plot{grid-template-columns:46px minmax(0,1fr)}.axis{font-size:10px}.tip{gap:4px}.account section table :is(th,td){padding:4px}}
 
-.plot{display:grid;grid-template-columns:66px minmax(0,1fr);gap:8px}
-.axis{display:flex;flex-direction:column;justify-content:space-between;font-size:10px;text-align:right;color:#526675;margin:7px 0 20px}
-.bars div{cursor:crosshair}.bars .chosen{background:#0a758011;outline:1px dashed #65969e}
-.tip,.event,.history-label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between}
-.tip{border-radius:5px;background:#eef5f8;padding:6px 9px;margin:6px 0;font-size:12px}
-.history-label{margin-top:12px}.event{border-bottom:1px solid #e3eaf0;padding:7px 0;font-size:12px}.event strong{color:#963f22}
-.events>small{margin:5px 0}.account .title select{width:auto}
-@media(max-width:600px){.plot{grid-template-columns:46px minmax(0,1fr)}.bars.dense div:not(:nth-child(5n+1)) span{display:none}.bars.dense div{gap:0}}
+.account .usage .title select{width:auto;font-size:12px;font-weight:550;min-height:30px;padding:4px 6px}
+@media(min-width:941px){
+.profile dl{grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr);gap:7px 12px}
+.profile dd{text-align:left}
+}
+@media(min-width:781px) and (max-height:850px){
+.account .columns section{padding:8px 11px}.title{padding-bottom:6px;margin-bottom:6px}
+.columns>div{gap:8px}.bars{height:112px}.strip>div{padding:7px 10px}
+.account dl{row-gap:4px}.account .tools{margin-bottom:6px}
+}
+@media(max-width:460px){.account .title{font-size:13px;gap:5px}.account .usage .title select{max-width:99px}.account .tip{font-size:11px}}
 </style>

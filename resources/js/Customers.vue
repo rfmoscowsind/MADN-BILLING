@@ -99,11 +99,11 @@ onMounted(()=>{run('list');archive()})
 <section class="directory wide stacked">
 <div class="row between">
 <div class="switcher"><button :aria-pressed="source==='billing'" @click="source='billing';search=''">Pelanggan · {{customers.length}}</button><button :aria-pressed="source==='gis'" @click="source='gis';search=''">Arsip GIS · {{mapped.length}}</button></div>
-<div class="row"><input type="search" aria-label="Cari pelanggan" placeholder="Nama, HP, paket, IP, serial…" v-model="search"><button class="primary" :disabled="busy" @click="source='billing';open('create')">+ Pelanggan</button></div></div>
+<div class="row directory-tools"><input type="search" aria-label="Cari pelanggan" placeholder="Nama, HP, paket, IP, serial…" v-model="search"><button class="primary" :disabled="busy" @click="source='billing';open('create')">+ Pelanggan</button></div></div>
 <p v-if="source==='gis'&&archiveError" role="alert">Arsip belum tersedia. <button @click="archive">Coba lagi</button></p>
 <div class="scroll"><table><thead><tr><th>Pelanggan</th><th>Layanan</th><th>Akses</th><th>Serial ONT</th><th>{{source==='billing'?'Jatuh tempo':'Berakhir'}}</th><th v-if="source==='billing'">Kelola</th></tr></thead>
 <tbody><tr v-for="r in directory" :key="source+'-'+(r.legacy_id||r.subscription_id||'u'+r.user_id)" class="inspectable" @click="r.subscription_id||r.legacy_id?detail=r:manage(r,'subscribe')">
-<td><button class="inspect" :aria-label="(r.location?r.customer+' · '+r.location:r.customer)">{{r.customer}}</button><small>{{r.phone||r.code}}</small></td>
+<td><div class="subscriber"><span aria-hidden="true">{{String(r.customer||'–').slice(0,1).toUpperCase()}}</span><div><button class="inspect" :aria-label="(r.location?r.customer+' · '+r.location:r.customer)">{{r.customer}}</button><small>{{r.phone||r.code}}</small></div></div></td>
 <td><b>{{r.plan||'Belum berlangganan'}}</b><small>{{r.location}} {{r.speed?'· '+r.speed+' Mbps':''}}</small></td>
 <td data-label="Akses">{{r.identity||'—'}}<small>{{r.method||''}} {{r.access_medium?'· '+medium(r.access_medium):''}}</small></td>
 <td data-label="ONT">{{r.conflict?'Perlu verifikasi':r.serial||'—'}}<small>{{r.model}}</small></td>
@@ -124,11 +124,11 @@ onMounted(()=>{run('list');archive()})
 <label>Lokasi<input required name="location" placeholder="Rumah atau toko"></label><label>Paket<select required v-model.number="selectedPlan" name="plan_id" style="display:block;width:100%"><option value="">{{plans.length?'Pilih paket':'Buat paket aktif di menu Paket'}}</option><option v-for="p in plans" :key="p.id" :value="p.id">{{p.name}} · {{p.billing_mode==='postpaid'?'Pascabayar':'Prabayar'}} · Unduh {{p.speed}} Mbps · Unggah {{p.upload_speed==null?'belum diketahui':p.upload_speed+' Mbps'}} · Rp{{Number(p.price).toLocaleString('id-ID')}}</option></select></label><label>{{postpaid?'Mulai layanan pascabayar':'Jatuh tempo'}}<input :required="postpaid" type="date" name="due_date"></label><label>Media akses (opsional)<select name="access_medium" style="display:block;width:100%"><option value="">Belum diketahui</option><option value="gpon">GPON/ONT</option><option value="ethernet">Media converter/Active Ethernet</option><option value="wireless">Wireless/AP</option><option value="other">Lainnya</option></select></label>
 <button class="primary" :disabled="busy">Simpan langganan</button></form>
 <form v-else-if="mode==='due-date'" @submit.prevent="run('due-date',$event)">
-<h3>Ubah jatuh tempo</h3><small>Jatuh tempo saat ini {{owned.find(s=>s.id===target)?.due_date || 'belum diatur'}}</small>
+<small>Jatuh tempo saat ini {{owned.find(s=>s.id===target)?.due_date || 'belum diatur'}}</small>
 <label>Jatuh tempo baru<input type="date" name="due_date" required></label>
 <button class="primary" :disabled="busy">Simpan jatuh tempo</button></form>
 <form v-else-if="mode==='bind'" @submit.prevent="run('lookup')">
-<h3>{{owned.find(s=>s.id===target)?.location}} · Binding ONT</h3>
+<h3>{{owned.find(s=>s.id===target)?.location}} · Perangkat</h3>
 <label>Serial ONT<input required :disabled="busy" :value="serial" @input="changed" autocapitalize="characters"></label>
 <button :disabled="busy" type="submit">Cari WAN</button>
 <label v-for="o in options" :key="o.path" class="candidate">
@@ -149,4 +149,16 @@ onMounted(()=>{run('list');archive()})
 .directory form{width:100%}.candidate{display:flex;align-items:center;gap:12px;padding:12px;background:#f2f6f7;border-radius:8px;overflow-wrap:anywhere}
 .candidate input{width:18px;height:18px}.directory dialog form label{margin-top:12px}
 @media(max-width:650px){.directory .row{width:100%}.directory input[type=search]{flex:1}.directory td:last-child .row{min-width:130px}}
+
+.directory .directory-tools{gap:8px}
+.directory .directory-tools input[type=search]{width:254px}
+.directory .subscriber{display:flex;align-items:center;gap:10px}
+.subscriber>span{display:grid;place-items:center;border-radius:50%;width:31px;height:31px;background:#e7f2f5;color:#12637a;font-weight:700;flex:none}
+.directory .actions .row{flex-wrap:nowrap}
+.directory td .actions{white-space:nowrap}
+.directory .actions button{color:#2d5267}
+.directory td .inspect{font-size:13px}
+.directory form>button:not(.primary){margin-top:4px}
+.directory .candidate input{flex:none}
+@media(max-width:700px){.directory .actions .row{flex-wrap:wrap}.directory .subscriber{gap:5px}.subscriber>span{display:none}.directory .directory-tools input[type=search]{width:auto;flex:1;min-width:120px}}
 </style>

@@ -101,6 +101,15 @@ final class GisAccount
         return self::report($id,$a);
     }
 
+    public static function ontForSerial(string $serial): ?array
+    {
+        $sn=strtoupper(trim($serial));
+        if ($sn==='' || strlen($sn)>128 || preg_match('/[\x00-\x1F\x7F]/',$sn)) return null;
+        $source=DB::table('network_sources')->where('kind','acs')->first();
+        if (!$source) return null;
+        return self::ont($source,$sn);
+    }
+
     private static function report(int $id,array $a): array
     {
         $native=$a['native']??false;
@@ -201,7 +210,7 @@ final class GisAccount
         } catch (Throwable) { $errors[]='Telemetri tidak tersedia'; }
 
         if ($a['serial']) try {
-            $ont=Cache::remember('gis-ont-v2:'.hash('sha256',$a['serial']),60,fn()=>self::ont($sources['acs'],$a['serial']));
+            $ont=self::ont($sources['acs'],$a['serial']);
         } catch (Throwable) { $errors[]='Detail ACS tidak tersedia'; }
         $history=null;
         $file=storage_path('app/private/gis-session-history.jsonl');
@@ -243,16 +252,20 @@ final class GisAccount
         $http=Http::withoutRedirecting()->timeout(4);
         if ($s->username) $http=$http->withBasicAuth($s->username,decrypt($s->password,false));
         $root='InternetGatewayDevice.';
+        $nativePath=$root.'X_ALU_OntOpticalParam';
         $keys=['hardware'=>'DeviceInfo.HardwareVersion','firmware'=>'DeviceInfo.SoftwareVersion',
             'uptime'=>'DeviceInfo.UpTime','ssid'=>'LANDevice.1.WLANConfiguration.1.SSID',
             'clients'=>'LANDevice.1.WLANConfiguration.1.TotalAssociations'];
         $sensors=['VirtualParameters.gettemp',$root.'WANDevice.1.X_GponInterafceConfig.TransceiverTemperature',
             $root.'DeviceInfo.TemperatureStatus.TemperatureSensor.1.Value'];
+        $projection=['_deviceId','_lastInform',$nativePath];
+        foreach ($sensors as $path) $projection[]=$path;
+        foreach ($keys as $path) $projection[]=$root.$path;
         $rows=$http->get("http://$s->host:$s->port/devices",[
             'query'=>json_encode(['_deviceId._SerialNumber'=>$sn]),'limit'=>2,
-            'projection'=>'_deviceId,_lastInform,'.implode(',',$sensors).','.implode(',',array_map(fn($k)=>$root.$k,$keys))
+            'projection'=>implode(',',$projection)
         ])->throw()->json();
-        if (count($rows)!==1 || data_get($rows[0],'_deviceId._SerialNumber')!==$sn) return null;
+        if (!is_array($rows) || count($rows)!==1 || data_get($rows[0],'_deviceId._SerialNumber')!==$sn) return null;
         $result=['vendor'=>data_get($rows[0],'_deviceId._Manufacturer'),'model'=>data_get($rows[0],'_deviceId._ProductClass'),
             'inform'=>$rows[0]['_lastInform']??null];
         foreach ($keys as $k=>$path) $result[$k]=data_get($rows[0],$root.$path.'._value');
@@ -263,6 +276,36 @@ final class GisAccount
             $result['temperature_at']=data_get($rows[0],$path.'._timestamp');
             break;
         }
+        $result['optical']=['native'=>self::parameterLeaves(data_get($rows[0],$nativePath,[]),$nativePath),'virtual'=>[]];
+        try {
+            $vpRows=$http->get("http://$s->host:$s->port/devices",[
+                'query'=>json_encode(['_deviceId._SerialNumber'=>$sn]),'limit'=>2,
+                'projection'=>'_deviceId,VirtualParameters.RXPower'
+            ])->throw()->json();
+            if (is_array($vpRows) && count($vpRows)===1 && data_get($vpRows[0],'_deviceId._SerialNumber')===$sn) {
+                $result['optical']['virtual']=self::parameterLeaves(data_get($vpRows[0],'VirtualParameters',[]),'VirtualParameters');
+            }
+        } catch (\Throwable) {
+            // A failing virtual parameter must not hide native optical values.
+        }
         return $result;
+    }
+
+    private static function parameterLeaves($node,string $prefix): array
+    {
+        $leaves=[];
+        $walk=function($value,string $path) use (&$walk,&$leaves): void {
+            if (!is_array($value) || count($leaves)>=100) return;
+            if (array_key_exists('_value',$value)) {
+                $leaves[]=['path'=>$path,'value'=>$value['_value'],'timestamp'=>$value['_timestamp']??null];
+                return;
+            }
+            foreach ($value as $name=>$child) {
+                if (!is_string($name) || str_starts_with($name,'_') || !is_array($child)) continue;
+                $walk($child,$path.'.'.$name);
+            }
+        };
+        $walk($node,$prefix);
+        return $leaves;
     }
 }

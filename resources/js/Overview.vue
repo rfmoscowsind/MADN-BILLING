@@ -3,7 +3,7 @@ import OnuDetail from './OnuDetail.vue'
 const incident=ref<any>()
 import Modal from './Modal.vue'
 import {computed,ref,onMounted,onUnmounted} from 'vue'
-import {RefreshCw,ArrowUpRight} from 'lucide-vue-next'
+import {RefreshCw,ArrowUpRight,Users,ReceiptText,CircleCheck,ShieldBan,Activity,Unplug,Wallet,Router,ChartNoAxesCombined,Radio} from 'lucide-vue-next'
 const props=defineProps<{csrf:string,page:string,customers:number,subscriptions:number}>()
 defineEmits<{go:[name:string]}>()
 const billing=props.page==='Billing',noc=props.page==='NOC'
@@ -109,7 +109,7 @@ function health(k:string,s:any){
 </script>
 <template>
 <div class="board">
-<div class="lineup head"><h1>{{page}}</h1><div class="row">
+<div class="lineup head"><h1>{{noc?'Monitoring jaringan':billing?'Ringkasan billing':'Ringkasan'}}</h1><div class="row">
 <input v-if="billing" aria-label="Bulan billing" type="month" :disabled="loading" v-model="month" @change="plan='';day='';data=null;totals=null;update()">
 <small v-else>WIB · {{clock(now)}}</small>
 <button class="reload" aria-label="Segarkan dashboard" :disabled="loading" @click="update"><RefreshCw :size="15"/></button>
@@ -117,17 +117,17 @@ function health(k:string,s:any){
 </div></div>
 <p v-if="!noc&&!totals&&!loading" role="status">Ringkasan tagihan belum tersedia.</p>
 <section v-if="!noc&&totals" class="ledger">
-<div class="lineup"><h2>Pelanggan &amp; tagihan</h2><small v-if="!billing">Sesi PPPoE · {{sessionCount}}</small><small>Jatuh tempo {{totals.month}}</small></div>
+<div class="lineup"><h2>Pelanggan &amp; tagihan</h2><small class="online-sessions" v-if="!billing">{{sessionCount}} sesi PPPoE</small><small>Jatuh tempo · {{totals.month}}</small></div>
 <div class="metrics">
-<button @click="panel='Pelanggan'"><small>Total pelanggan</small><b>{{totals.customers}}</b><small>{{totals.subscriptions}} langganan</small></button>
-<button class="settled" @click="panel='Lunas'"><small>Lunas · {{totals.paid}} pelanggan</small><b>{{rp(totals.paid_amount)}}</b><small>{{totals.paid_bills}} tagihan dibayar</small></button>
-<button class="outstanding" @click="panel='Belum lunas'"><small>Belum lunas · {{totals.unpaid}} pelanggan</small><b>{{rp(totals.open_amount)}}</b><small>{{totals.unpaid_bills}} tagihan terbuka</small></button>
-<button class="blocked" @click="panel='Isolir'"><small>Isolir saat ini · QA</small><b>{{totals.isolated??'—'}}</b><small>Langganan diblokir</small></button>
+<button @click="panel='Pelanggan'"><Users :size="17"/><small>Total pelanggan</small><b>{{totals.customers}}</b><small>{{totals.subscriptions}} langganan</small></button>
+<button class="settled" @click="panel='Lunas'"><CircleCheck :size="17"/><small>Lunas · {{totals.paid}} pelanggan</small><b>{{rp(totals.paid_amount)}}</b><small>{{totals.paid_bills}} tagihan dibayar</small></button>
+<button class="outstanding" @click="panel='Belum lunas'"><ReceiptText :size="17"/><small>Belum lunas · {{totals.unpaid}} pelanggan</small><b>{{rp(totals.open_amount)}}</b><small>{{totals.unpaid_bills}} tagihan terbuka</small></button>
+<button class="blocked" @click="panel='Isolir'"><ShieldBan :size="17"/><small>Isolir lokal</small><b>{{totals.isolated??'—'}}</b><small>Langganan terisolir</small></button>
 </div>
 <div class="lineup foot">
 <button class="link" @click="panel='Belum ditagih'">{{totals.unbilled}} pelanggan belum ditagih</button>
 <div v-if="ratio!=null" class="row"><progress :value="ratio" max="100"></progress><b>{{ratio}}% tertagih</b></div>
-<small>{{totals.mapped}} pelanggan arsip GIS di luar hitungan</small></div>
+<small>{{totals.mapped}} akun arsip GIS terpisah</small></div>
 <Modal v-if="panel" :title="panel+' · '+people.length" :busy="false" @close="panel=''">
 <small>{{panel==='Isolir'?'Status lokal saat ini':'Jatuh tempo '+totals.month}}</small>
 <div v-for="r in people" :key="r.id" class="item"><b>{{r.name}}</b>
@@ -141,14 +141,14 @@ function health(k:string,s:any){
 <p v-if="failed" role="alert">Pembaruan gagal. {{data?'Menampilkan pembacaan sebelumnya.':'Coba muat ulang.'}}</p>
 <p v-else-if="!data" role="status">Memuat data…</p>
 <template v-if="data">
-<section class="metrics"><div v-for="[label,n] in tiles" :key="label"><small>{{label}}</small><b>{{n}}</b></div></section>
+<section class="metrics totals-row"><div v-for="[label,n] in tiles" :key="label"><small>{{label}}</small><b>{{n}}</b></div></section>
 <template v-if="billing">
 <div class="split">
-<section><div class="lineup"><h2>Penerimaan harian · WIB</h2>
+<section><div class="lineup"><h2><ChartNoAxesCombined :size="16"/>Penerimaan harian · WIB</h2>
 <select aria-label="Filter paket penerimaan" v-model="plan" @change="day=''"><option value="">Semua paket</option><option v-for="name in plans" :key="name">{{name}}</option></select></div>
 <div v-if="selected.length" class="income">
 <button type="button" v-for="(d,i) in days" :key="d.date" :title="d.date+' · '+rp(d.total)" :aria-label="d.date+' · '+rp(d.total)" :aria-pressed="day===d.date" @click="day=day===d.date?'':d.date">
-<i :style="{height:(d.total/peak*100)+'%'}"></i><small>{{i%5===0?i+1:''}}</small></button></div>
+<i v-if="d.total>0" :style="{height:(d.total/peak*100)+'%'}"></i><small>{{i%5===0?i+1:''}}</small></button></div>
 <p v-else>Belum ada penerimaan pada periode ini.</p></section>
 <section><div class="lineup"><h2>{{day||month}} · {{rp(breakdown.reduce((n,r)=>n+r.total,0))}}</h2><button v-if="day" @click="day=''">Sebulan</button></div>
 <div class="receipt-list"><div class="item" v-for="r in breakdown" :key="r.name"><b>{{r.name}}</b><small>{{r.count}} tagihan</small><b>{{rp(r.total)}}</b></div></div>
@@ -161,14 +161,14 @@ function health(k:string,s:any){
 <section><div class="lineup"><h2>Jatuh tempo terdekat</h2><small>{{data.balance.open_count}} belum lunas</small></div>
 <div v-for="i in data.pending" :key="i.id" class="item"><div><b>{{i.name}}</b><small>#{{i.id}} · {{i.location}}</small></div><span>{{i.due_date}}</span><b>{{rp(i.amount)}}</b></div>
 <p v-if="!data.pending.length">Tidak ada tagihan terbuka.</p></section>
-<section><h2>Pembayaran terakhir</h2>
+<section><h2><Wallet :size="16"/>Pembayaran terakhir</h2>
 <div v-for="i in data.paid" :key="i.invoice_id" class="item"><b>{{i.name}}</b><small>{{clock(i.paid_at,true)}}</small><b>{{rp(i.amount)}}</b></div>
 <p v-if="!data.paid.length">Belum ada pembayaran terverifikasi.</p></section>
 </div></template>
 <template v-else>
 <div class="split">
 <section>
-<div class="lineup"><h2>Trafik WAN</h2><select aria-label="Jalur WAN" v-model="link" @change="hover=undefined"><option value="">Semua jalur</option><option v-for="(_,name) in wan.links" :key="name" :value="name">{{name}}</option></select></div>
+<div class="lineup"><h2><Activity :size="17"/>Trafik WAN</h2><select aria-label="Jalur WAN" v-model="link" @change="hover=undefined"><option value="">Semua jalur</option><option v-for="(_,name) in wan.links" :key="name" :value="name">{{name}}</option></select></div>
 <div class="row rates" v-if="focus"><b>↓ {{rate(focus.rx)}}</b><b>↑ {{rate(focus.tx)}}</b><small>{{clock(focus.at*1000)}}</small></div>
 <p v-if="!fresh" role="status">Sampel WAN belum diperbarui.</p>
 <p v-else-if="link&&wan.links[link]===false">Interface tidak aktif.</p>
@@ -178,18 +178,18 @@ function health(k:string,s:any){
 <path v-for="k in ['rx','tx']" :key="k" :d="path(k)" :stroke="k==='rx'?'#007764':'#4469b6'" fill="none" stroke-width="2" vector-effect="non-scaling-stroke"/>
 <line v-if="hover&&focus" :x1="x(focus)" :x2="x(focus)" y1="0" y2="150" stroke="#5b7787" stroke-dasharray="3 3"/>
 </svg></div>
-<div class="lineup"><small>−10 menit · Mbps</small><small>RX masuk / TX keluar</small></div>
+<div class="lineup"><small>10 menit terakhir · Mbps</small><small>RX masuk / TX keluar</small></div>
 </section>
-<section class="disconnect"><OnuDetail v-if="incident" :record="incident" :csrf="csrf" @close="incident=null"/><div class="lineup"><h2>5 koneksi terputus terakhir</h2><small>24 jam</small></div>
-<div class="item" v-for="e in data.events" :key="e.serial+e.sampled_at"><div><button class="inspect" v-if="e.serial&&e.olt&&e.pon_id!=null&&e.onu_id!=null" @click="incident={olt:e.olt,pon:Number(e.pon_id),onu:Number(e.onu_id),serial:e.serial}">{{e.customer||e.serial}}</button><b v-else>{{e.customer||e.serial||'ONU'}}</b><small>{{e.olt}} {{e.pon_id}}/{{e.onu_id}} {{e.customer?'· '+e.serial:''}}</small></div><span>{{e.reason||'Tidak tercatat'}}</span><small>{{clock(e.sampled_at,true)}}</small></div>
+<section class="disconnect"><OnuDetail v-if="incident" :record="incident" :csrf="csrf" @close="incident=null"/><div class="lineup"><h2><Unplug :size="16"/>5 diskoneksi terakhir</h2><small>24 jam</small></div>
+<div class="item" v-for="e in data.events" :key="e.serial+e.sampled_at"><div><button class="inspect" v-if="e.serial&&e.olt&&e.pon_id!=null&&e.onu_id!=null" @click="incident={olt:e.olt,pon:Number(e.pon_id),onu:Number(e.onu_id),serial:e.serial}">{{e.customer||e.serial}}</button><b v-else>{{e.customer||e.serial||'ONU'}}</b><small>{{e.olt}} {{e.pon_id}}/{{e.onu_id}} {{e.customer?'· '+e.serial:''}}</small></div><span class="reason">{{e.reason||'Tidak tercatat'}}</span><small>{{clock(e.sampled_at,true)}}</small></div>
 <p v-if="!data.events.length">Tidak ada transisi putus yang tercatat.</p>
 </section></div>
 <div v-if="noc" class="split">
-<section><div class="lineup"><h2>OLT · 15 menit</h2><button class="link" @click="$emit('go','OLT')">Detail OLT</button></div>
+<section><div class="lineup"><h2><Radio :size="16"/>OLT · 15 menit</h2><button class="link" @click="$emit('go','OLT')">Detail OLT</button></div>
 <div v-for="o in data.olts" :key="o.name" class="item"><div><b>{{o.name}}</b><small>{{clock(o.at)}}</small></div><span>{{o.online}} online · {{o.offline}} offline</span><span>{{o.weak}} RX &lt; −27 dBm</span></div>
 <p v-if="!data.olts.length">Sampel OLT belum tersedia.</p>
 <h2>Interface WAN</h2><div class="item" v-for="(running,key) in wan.links" :key="key"><b>{{key}}</b><span>{{fresh&&running?rate(last.rates[key]?.rx):'—'}}</span><small>{{!fresh||running==null?'Belum diketahui':running?'Aktif':'Tidak aktif'}}</small></div></section>
-<section><h2>Status collector</h2><div class="item" v-for="(s,k) in data.sources" :key="k"><div><b>{{labels[k]||k}}</b><small>{{s.row_count}} data</small></div><span>{{clock(s.last_success_at,true)}}</span><b :class="health(String(k),s)==='Terkini'?'good':'warn'">{{health(String(k),s)}}</b></div></section>
+<section><h2><Router :size="16"/>Status collector</h2><div class="item" v-for="(s,k) in data.sources" :key="k"><div><b>{{labels[k]||k}}</b><small>{{s.row_count}} data</small></div><span>{{clock(s.last_success_at,true)}}</span><b :class="health(String(k),s)==='Terkini'?'good':'warn'">{{health(String(k),s)}}</b></div></section>
 </div>
 <section class="lineup tasks" v-else-if="totals">
 <button @click="$emit('go','Tagihan')"><b>{{totals.due.n}}</b> jatuh tempo hari ini · {{rp(totals.due.amount)}} <ArrowUpRight :size="14"/></button>
@@ -219,4 +219,37 @@ function health(k:string,s:any){
 .income i{width:100%;background:#057d76;min-height:2px;border-radius:3px 3px 0 0}
 .income button:is(:hover,[aria-pressed=true]) i{background:#ba5900;min-height:5px}
 .income small{position:absolute;top:100%;left:0}.receipt-list{max-height:210px;overflow:auto}.board select{max-width:100%}
+
+.board .head h1{font-size:21px}
+.board h2{display:flex;align-items:center;gap:8px}
+.board h2 svg{color:var(--t)}
+.board .ledger .metrics{gap:10px;margin-top:14px}
+.board .ledger .metrics button{border:1px solid #d7e6eb;background:#f1f7fb;color:#0e526b;border-radius:8px;padding:12px 14px;text-align:left;font-weight:500}
+.board .ledger .metrics .settled{background:#edf9f4;color:#086548;border-color:#d2ece0}
+.board .ledger .metrics .blocked{background:#fff3f4;color:#a03344;border-color:#f2dade}
+.board .ledger .metrics .outstanding{background:#fff8ea;color:#8c4c08;border-color:#f1e4c9}
+.board .ledger .metrics button:hover{border-color:currentColor}
+.ledger .metrics button svg{float:right;margin-top:1px}
+.board .ledger .metrics b{font-size:clamp(18px,1.7vw,25px);display:block;margin:4px 0;font-weight:700}
+.board .ledger .metrics button small:first-of-type{color:inherit;font-weight:600}
+.ledger .foot{text-align:left;border:0;padding-top:0;margin:10px 0 0}
+.ledger .foot .link{padding:4px 0}.ledger .foot progress{height:7px}
+.ledger .online-sessions{margin-left:auto;margin-right:8px}
+.board .totals-row{padding-block:13px;gap:0}.totals-row>div{border-left:1px solid var(--l);padding-inline:16px}.totals-row>div:first-child{border-left:none;padding-left:0}
+.totals-row b{display:block;font-size:18px;margin-top:2px}
+.disconnect .item{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr) auto}
+.disconnect .item .reason{justify-self:start;border-radius:5px;background:#fdf1eb;color:#994021;font-size:12px;padding:3px 7px}
+.board .tasks{padding:9px 12px}.board .tasks button{display:flex;align-items:center;gap:7px}
+.tasks button b,.tasks button svg{color:#096980}
+@media(max-width:760px){
+.board .ledger .metrics{gap:6px}.board .ledger .metrics button{padding:9px}.ledger .metrics button svg{display:none}
+.board .ledger .metrics b{font-size:17px}.board .ledger .metrics small{font-size:11.5px}
+.board .totals-row{row-gap:10px}.totals-row>div:nth-child(3){border:0;padding-left:0}
+.totals-row>div{padding-inline:9px}.totals-row b{font-size:16px}
+.disconnect .item{grid-template-columns:minmax(0,1fr) auto}
+.disconnect .item .reason{justify-self:end}
+.board .tasks button{padding:6px 3px}.board .lineup.head{align-items:center}
+.ledger .online-sessions{margin:0}
+.board .head .row{gap:5px}.board .head input{width:128px}
+}
 </style>
