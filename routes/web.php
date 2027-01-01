@@ -81,7 +81,7 @@ Route::post('/settings/{kind}', function (Request $request, string $kind) {
         return response()->json(array_intersect_key($snapshot,array_flip(['time','failed','rows'])))->header('Cache-Control','private, no-store');
     }
     return redirect('/dashboard')->with('notice','Status sinkronisasi tersedia di inventaris.');
-})->whereIn('kind',['acs','router'])->middleware(['auth','throttle:12,1']);
+})->whereIn('kind',['acs','router'])->middleware(['auth','throttle:12,1,network-settings']);
 
 require __DIR__.'/customers.php';
 
