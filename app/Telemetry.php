@@ -49,7 +49,7 @@ final class Telemetry
         }
         $devices = DB::table('devices as d')->join('subscriptions as s','s.id','=','d.subscription_id')
             ->join('users as u','u.id','=','s.user_id')->whereNotNull('d.identity')->whereNotNull('d.method')
-            ->get(['d.identity','d.method','d.serial','s.plan','s.speed','u.name as customer']);
+            ->get(['d.subscription_id','s.location','d.identity','d.method','d.serial','s.plan','s.speed','u.name as customer']);
         $sql = "SELECT source_key, identity, method, sampled_at, tx_bps AS up_bps, rx_bps AS down_bps,
             tx_bytes AS up_bytes, rx_bytes AS down_bytes, target, tx_delta AS up_delta, rx_delta AS down_delta, quality,
             (uptime_seconds * interval '1 second')::text AS uptime
@@ -64,10 +64,28 @@ final class Telemetry
                 $bound[$key] = $device;
             }
         }
+        $archive=[];
+        $profiles=GisAccount::directory();
+        $verified=$profiles?GisAccount::verifiedAddresses():[];
+        $ipCounts=array_count_values(array_filter(array_map(fn($a)=>GisAccount::hostIp($a['ip']??''),$profiles)));
+        foreach ($profiles as $a) {
+            if ($a['method']==='pppoe' && $a['unique_user'] && $a['username']) {
+                $archive['router:pppoe:'.$a['username']][]=$a;
+            } elseif ($a['unique_ip'] && ($ip=GisAccount::hostIp($a['ip']??'')) && ($ipCounts[$ip]??0)===1
+                && ($a['method']==='static' || ($a['method']==='ipoe' && ($verified[$a['id']]??null)===$ip))) {
+                $archive['router:ip:'.$ip][]=$a;
+            }
+        }
         foreach ($samples as $key=>$sample) {
             $sample['linked'] = isset($bound[$key]);
             if ($sample['linked']) {
                 $sample = array_merge($sample, (array) $bound[$key]);
+            }
+            if (!$sample['linked'] && count($archive[$key]??[])===1) {
+                $a=$archive[$key][0];
+                $sample['legacy_id']=$a['id'];
+                $sample['customer']=$a['name'];
+                $sample['plan']=$a['plan'];
             }
             $rows[] = $sample;
         }

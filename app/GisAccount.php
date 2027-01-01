@@ -35,15 +35,80 @@ final class GisAccount
         return $a;
     }
 
+    public static function directory(): array
+    {
+        $profiles=self::profiles();
+        if (!$profiles) return [];
+        $rows=[];
+        foreach (DB::table('gis_legacy_customers')->get() as $point) {
+            $a=self::match($point,$profiles);
+            if (!$a) continue;
+            $rows[]=array_intersect_key($a,array_flip(['id','code','name','username','method','ip','plan','serial','expiry','conflict','unique_user','unique_ip','mac']));
+        }
+        return $rows;
+    }
+
+    public static function verifiedAddresses(): array
+    {
+        if (!app()->environment('local')) return [];
+        try {
+            return Cache::remember('gis-verified-ipoe',30,static function(){
+                $s=DB::table('network_sources')->where('kind','router')->first();
+                if (!$s || !in_array("$s->host:$s->port",config('network.router'),true)) return [];
+                $client=new Client(['host'=>$s->host,'port'=>$s->port,'user'=>$s->username,
+                    'pass'=>decrypt($s->password,false),'attempts'=>1,'timeout'=>2,'socket_timeout'=>3]);
+                $leases=$client->query((new Query('/ip/dhcp-server/lease/print'))
+                    ->equal('.proplist','status,active-address,active-mac-address'))->read();
+                $verified=[];
+                foreach (self::profiles() as $a) {
+                    $ip=self::hostIp($a['ip']??'');
+                    if ($ip && $a['method']==='ipoe' && $a['unique_ip']
+                        && self::checkLease($leases,$ip,$a['mac']??'')==='verified') $verified[$a['id']]=$ip;
+                }
+                return $verified;
+            });
+        } catch (Throwable) { return []; }
+    }
+
+    public static function subscription(int $id): array
+    {
+        $s=DB::table('subscriptions as s')->join('users as u','s.user_id','=','u.id')
+            ->where('s.id',$id)->where('u.is_admin',false)->first(['s.*','u.name']);
+        abort_unless($s,404);
+        $devices=DB::table('devices')->where('subscription_id',$id)->get();
+        $d=$devices->count()===1?$devices->first():null;
+        $method=strtolower($d->method??'');
+        $serial=strtoupper(trim($d->serial??''));
+        $conflict=$devices->count()>1 || ($serial!=='' && DB::table('devices')->whereRaw('upper(trim(serial))=?',[$serial])->count()!==1);
+        $verified=$d && $d->identity && $d->bound_at && DB::table('devices')->where('identity',$d->identity)->count()===1;
+        $payments=DB::table('manual_payments as p')->join('invoices as i','i.id','=','p.invoice_id')
+            ->where('i.subscription_id',$id)->where('i.user_id',$s->user_id)->orderByDesc('p.paid_at')->limit(10)
+            ->get(['p.amount','p.paid_at'])->map(fn($p)=>['amount'=>$p->amount,'date'=>strtotime($p->paid_at),'method'=>'Transfer','status'=>'Lunas']);
+        return self::report($id,[
+            'code'=>'#'.$s->user_id,'name'=>$s->name,'location'=>$s->location,'method'=>$method?:'—',
+            'username'=>$method==='pppoe'?$d->identity:null,'unique_user'=>$verified,'unique_ip'=>$verified,
+            'ip'=>$d->wan_ip??null,'mac'=>null,'serial'=>$verified&&!$conflict?$serial:null,'conflict'=>$conflict,
+            'expiry'=>$s->due_date,'plan'=>$s->plan,'price'=>$s->price,'payments'=>$payments,
+            'bound_at'=>$d->bound_at??null,'native'=>true
+        ]);
+    }
+
     public static function detail(int $id): array
     {
         abort_unless(app()->environment('local') && $id>0,404);
         $point = DB::table('gis_legacy_customers')->where('legacy_id',$id)->first();
         abort_unless($point && ($a=self::match($point,self::profiles())),404);
+        return self::report($id,$a);
+    }
+
+    private static function report(int $id,array $a): array
+    {
+        $native=$a['native']??false;
+        $since=$a['bound_at']??'1970-01-01T00:00:00Z';
         $ppp = $a['method']==='pppoe';
         $ip=self::hostIp($a['ip']??'');
         $identity = $ppp ? ($a['unique_user'] ? $a['username'] : null)
-            : ($a['unique_ip'] && $ip && count(array_filter(self::profiles(),fn($other)=>self::hostIp($other['ip']??'')===$ip))===1 ? $ip : null);
+            : ($a['unique_ip'] && $ip && ($native || count(array_filter(self::profiles(),fn($other)=>self::hostIp($other['ip']??'')===$ip))===1) ? $ip : null);
         $month = now('Asia/Jakarta')->format('Y-m');
         $previous = now('Asia/Jakarta')->startOfMonth()->subMonth()->format('Y-m');
         $days = [];
@@ -53,7 +118,7 @@ final class GisAccount
         $sample = $session = $ont = null;
         $errors = [];
         $sources=DB::table('network_sources')->get()->keyBy('kind');
-        if (!$identity) $errors[]='Identitas jaringan belum unik';
+        if (!$identity) $errors[]=$native?'Belum ada identitas jaringan terverifikasi.':'Identitas jaringan belum unik';
         $lease=null;
         if (($ppp || $a['method']==='ipoe') && $identity) try {
             $s=$sources['router'];
@@ -106,12 +171,12 @@ final class GisAccount
                     lag(status) OVER w AS prev,lag(sampled_at) OVER w AS seen
                 FROM olt_samples
                 WHERE sampled_at BETWEEN now()-interval '30 days' AND now()
-                    AND upper(btrim(serial))=?
+                    AND upper(btrim(serial))=? AND sampled_at>=?::timestamptz
                 WINDOW w AS (PARTITION BY olt_id,pon_id,onu_id ORDER BY sampled_at))
                 SELECT upper(olt_id) AS olt,pon_id,onu_id,reason,sampled_at FROM observations
                 WHERE status='offline' AND prev='online' AND sampled_at-seen<=interval '15 minutes'
                 ORDER BY sampled_at DESC LIMIT 3");
-                $q->execute([$a['serial']]);
+                $q->execute([$a['serial'],$since]);
                 $disconnects=$q->fetchAll(PDO::FETCH_ASSOC);
             }
         } catch (Throwable) { $errors[]='Data OLT tidak lengkap'; }
@@ -120,15 +185,15 @@ final class GisAccount
             $db->exec("SET statement_timeout='3s'");
             $key = ($ppp?'router:pppoe:':'router:ip:').$identity;
             $q = $db->prepare("SELECT sampled_at,rx_bps,tx_bps,online,uptime_seconds,quality
-                FROM traffic_samples WHERE source_key=? AND sampled_at BETWEEN now()-interval '30 seconds' AND now()
+                FROM traffic_samples WHERE source_key=? AND sampled_at>=?::timestamptz AND sampled_at BETWEEN now()-interval '30 seconds' AND now()
                 ORDER BY sampled_at DESC LIMIT 1");
-            $q->execute([$key]);
+            $q->execute([$key,$since]);
             $sample = $q->fetch(PDO::FETCH_ASSOC) ?: null;
             $q = $db->prepare("SELECT (sampled_at AT TIME ZONE 'Asia/Jakarta')::date as day,
                 sum(rx_delta) as down,sum(tx_delta) as up,count(*) as samples
-                FROM traffic_samples WHERE source_key=? AND sampled_at>=?::timestamptz AND sampled_at<=now()
+                FROM traffic_samples WHERE source_key=? AND sampled_at>=greatest(?::timestamptz,?::timestamptz) AND sampled_at<=now()
                 AND quality='ok' AND rx_delta IS NOT NULL AND tx_delta IS NOT NULL GROUP BY 1");
-            $q->execute([$key,$previous.'-01 00:00:00+07']);
+            $q->execute([$key,$previous.'-01 00:00:00+07',$since]);
             foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $d) {
                 if (!isset($days[$d['day']]) || $d['day']===now('Asia/Jakarta')->toDateString())
                     $days[$d['day']]=$d+['source'=>'Collector'];
@@ -140,7 +205,7 @@ final class GisAccount
         } catch (Throwable) { $errors[]='Detail ACS tidak tersedia'; }
         $history=null;
         $file=storage_path('app/private/gis-session-history.jsonl');
-        if ($ppp && $identity && is_readable($file)) {
+        if (!$native && $ppp && $identity && is_readable($file)) {
             foreach (file($file,FILE_SKIP_EMPTY_LINES|FILE_IGNORE_NEW_LINES) as $line) {
                 $row=json_decode($line,true);
                 if (($row['id']??null)!==$id || ($row['username']??null)!==$identity) continue;

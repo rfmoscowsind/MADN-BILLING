@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {confirmAction} from "./confirm"
+import ConnectionDetail from './ConnectionDetail.vue'
 import Modal from "./Modal.vue"
 import {ref,computed,onMounted,onUnmounted} from 'vue'
 const props=defineProps<{csrf:string}>()
@@ -9,7 +10,6 @@ const postpaid=computed(()=>plans.value.find(p=>p.id===selectedPlan.value)?.bill
 const current=ref(0), target=ref(0), search=ref(''), serial=ref(''), mode=ref(''), busy=ref(false), error=ref(''), note=ref('')
 const choice=ref<any>(null)
 const selected=computed(()=>customers.value.find(c=>c.id===current.value))
-const list=computed(()=>customers.value.filter(c=>(c.name+' '+c.phone+' '+(c.email||'')).toLowerCase().includes(search.value.trim().toLowerCase())))
 const owned=computed(()=>services.value.filter(s=>s.user_id===current.value))
 const medium=(value:string|null|undefined)=>({gpon:'GPON/ONT',ethernet:'Media converter/Active Ethernet',wireless:'Wireless/AP',other:'Lainnya'} as Record<string,string>)[value||'']||'Belum diketahui'
 let timer: ReturnType<typeof setTimeout>
@@ -21,6 +21,7 @@ function changed(event:Event) {
  if(/^[A-Z0-9_.:-]{8,64}$/.test(serial.value))timer=setTimeout(()=>run('lookup'),650)
 }
 function open(view='',id=0) {
+ if(view==='subscribe')selectedPlan.value=undefined
  clearTimeout(timer);mode.value=view; target.value=id; serial.value=''; options.value=[]; choice.value=null; error.value=''; note.value=''
 }
 async function api(action:string,body:any={}) {
@@ -71,20 +72,49 @@ async function run(action:string,event?:Event) {
  }catch(e){error.value=e instanceof Error?e.message:'Koneksi gagal'}
  finally{busy.value=false}
 }
-onMounted(()=>run('list'))
+const mapped=ref<any[]>([]),source=ref('billing'),detail=ref<any>(),archiveError=ref(false)
+const directory=computed(()=>{
+ const records=source.value==='billing'?customers.value.flatMap(c=>{
+  const linked=services.value.filter(s=>s.user_id===c.id)
+  return (linked.length?linked:[{}]).map(s=>({...s,customer:c.name,phone:c.phone,email:c.email,user_id:c.id,subscription_id:s.id}))
+ }):mapped.value
+ const q=search.value.trim().toLowerCase()
+ return records.filter(r=>[r.customer,r.phone,r.email,r.code,r.identity,r.location,r.serial,r.plan,r.wan_ip].join(' ').toLowerCase().includes(q))
+})
+function manage(r:any,action:string){
+ current.value=r.user_id
+ open(action,r.subscription_id)
+}
+async function archive(){
+ archiveError.value=false
+ try{
+  const res=await fetch('/workspace/gis-directory',{method:'POST',headers:{Accept:'application/json','X-CSRF-TOKEN':props.csrf}})
+  if(!res.ok)throw Error()
+  mapped.value=(await res.json()).rows.map((r:any)=>({...r,legacy_id:r.id,customer:r.name||r.code,identity:r.method==='pppoe'?r.username:r.ip,method:r.method.toUpperCase()}))
+ }catch{archiveError.value=true}
+}
+onMounted(()=>{run('list');archive()})
 </script>
 <template>
-<div class="directory">
-<section>
-<button class="primary" :disabled="busy" @click="open('create')">+ Pelanggan</button>
-<input type="search" placeholder="Cari nama atau nomor HP" aria-label="Cari pelanggan" v-model="search">
-<button class="person" v-for="c in list" :key="c.id" :disabled="busy" :aria-pressed="current===c.id" @click="current=c.id;open()"><b>{{c.name}}</b><small>{{c.phone}}</small></button>
-<small v-if="!list.length && !busy">Tidak ada pelanggan.</small>
-</section>
-<section>
-<div class="row between"><h2>{{mode==='create'?'Pelanggan baru':selected?.name || 'Pilih pelanggan'}}</h2>
-<button v-if="selected" class="primary" @click="open('subscribe')">+ Langganan</button></div>
-<small v-if="selected && mode!=='create'">{{selected.phone}} {{selected.email}}</small>
+<section class="directory wide stacked">
+<div class="row between">
+<div class="switcher"><button :aria-pressed="source==='billing'" @click="source='billing';search=''">Pelanggan · {{customers.length}}</button><button :aria-pressed="source==='gis'" @click="source='gis';search=''">Arsip GIS · {{mapped.length}}</button></div>
+<div class="row"><input type="search" aria-label="Cari pelanggan" placeholder="Nama, HP, paket, IP, serial…" v-model="search"><button class="primary" :disabled="busy" @click="source='billing';open('create')">+ Pelanggan</button></div></div>
+<p v-if="source==='gis'&&archiveError" role="alert">Arsip belum tersedia. <button @click="archive">Coba lagi</button></p>
+<div class="scroll"><table><thead><tr><th>Pelanggan</th><th>Layanan</th><th>Akses</th><th>Serial ONT</th><th>{{source==='billing'?'Jatuh tempo':'Berakhir'}}</th><th v-if="source==='billing'">Kelola</th></tr></thead>
+<tbody><tr v-for="r in directory" :key="source+'-'+(r.legacy_id||r.subscription_id||'u'+r.user_id)" class="inspectable" @click="r.subscription_id||r.legacy_id?detail=r:manage(r,'subscribe')">
+<td><button class="inspect" :aria-label="(r.location?r.customer+' · '+r.location:r.customer)">{{r.customer}}</button><small>{{r.phone||r.code}}</small></td>
+<td><b>{{r.plan||'Belum berlangganan'}}</b><small>{{r.location}} {{r.speed?'· '+r.speed+' Mbps':''}}</small></td>
+<td data-label="Akses">{{r.identity||'—'}}<small>{{r.method||''}} {{r.access_medium?'· '+medium(r.access_medium):''}}</small></td>
+<td data-label="ONT">{{r.conflict?'Perlu verifikasi':r.serial||'—'}}<small>{{r.model}}</small></td>
+<td :data-label="source==='billing'?'Jatuh tempo':'Berakhir'">{{r.due_date||r.expiry||'—'}}</td>
+<td class="actions" v-if="source==='billing'" @click.stop><div class="row">
+<button @click="manage(r,'subscribe')">+ Langganan</button>
+<button v-if="r.subscription_id&&!r.device" @click="manage(r,'bind')">Ikat ONT</button>
+<button v-if="r.subscription_id" @click="manage(r,'due-date')">Ubah jatuh tempo</button>
+</div></td></tr></tbody></table></div>
+<p v-if="!directory.length&&!busy&&!archiveError">Tidak ada pelanggan yang cocok.</p>
+<ConnectionDetail v-if="detail" :record="detail" :csrf="csrf" @close="detail=null"/>
 <Modal v-if="mode" :key="mode" :title="mode==='create'?'Tambah pelanggan':mode==='subscribe'?'Tambah langganan':mode==='bind'?'Ikat perangkat':'Ubah jatuh tempo'" :busy="busy" @close="open()">
 <b v-if="mode!=='create'">{{selected?.name}}</b>
 <form v-if="mode==='create'" @submit.prevent="run('create',$event)">
@@ -107,22 +137,16 @@ onMounted(()=>run('list'))
 <button v-if="choice" type="button" class="primary" :disabled="busy" @click="run('bind')">Ikat ke {{selected.name}} · {{owned.find(s=>s.id===target)?.location}}</button>
 </form>
 <p v-if="error||note" role="status" :class="error?'red':'green'">{{error||note}}</p></Modal>
-<template v-else>
-<div v-for="s in owned" :key="s.id" class="line service"><div><b>{{s.location}} · {{s.plan}}</b><small v-if="s.plan_id">Unduh {{s.speed}} Mbps · Unggah {{s.upload_speed==null?'belum diketahui':s.upload_speed+' Mbps'}} · Rp{{Number(s.price).toLocaleString('id-ID')}} · {{s.profile}}</small><small>Media akses · {{medium(s.access_medium)}}</small></div><div><small>Jatuh tempo {{s.due_date || 'belum diatur'}}</small><button type="button" :disabled="busy" :aria-label="'Ubah jatuh tempo '+s.location" @click="open('due-date',s.id)">Ubah jatuh tempo</button>
-</div><div><p v-if="s.device">{{s.model}} · {{s.serial}}</p><small v-if="s.method">Metode perangkat · {{s.method}} · {{s.identity}} · {{s.wan_ip}}</small></div>
-<button v-if="!s.device" @click="open('bind',s.id)">Ikat ONT</button><span class="pill" v-else>Terikat</span></div>
-<p v-if="selected && !owned.length" class="muted">Belum ada langganan.</p></template>
-<p :role="error?'alert':'status'" :class="error?'red':'green'">{{busy?'Memproses…':error || note}}</p>
-</section></div>
+<p v-if="!mode" role="status" :class="error?'red':'green'">{{busy?'Memproses…':error||note}}</p>
+</section>
 </template>
 <style scoped>
-.directory{display:grid;grid-template-columns:290px 1fr;gap:16px;margin-top:18px;align-items:start}
-section:first-child{max-height:74vh;overflow:auto;padding:14px}
-.person,input[type=search]{display:block;width:100%;text-align:left}
-input[type=search],h3,p{margin:14px 0}
-.person{border:none}.person[aria-pressed=true]{background:#def5ee;color:#006452}
-form{width:min(100%,480px)}.candidate{display:flex;align-items:center;gap:12px;padding:12px;background:#f2f6f7;border-radius:10px;overflow-wrap:anywhere}
-.candidate input{width:18px;height:18px}
-button:disabled{opacity:.6;cursor:default}
-@media(max-width:760px){.directory{grid-template-columns:1fr}section:first-child{max-height:245px}}
-.service{display:grid;grid-template-columns:1fr 155px 1fr auto;gap:12px;align-items:center;overflow-wrap:anywhere}.service p{margin:0}.service button{margin-top:5px}.directory{margin:0;gap:12px;grid-template-columns:260px minmax(0,1fr)}@media(max-width:1150px){.service{grid-template-columns:1fr 1fr}}@media(max-width:760px){.directory,.service{grid-template-columns:minmax(0,1fr)}.service{gap:6px}}.directory dialog form{width:100%}.directory dialog form label{margin-top:12px}.directory dialog form .primary{margin-bottom:0}</style>
+.directory .scroll{margin-top:12px;max-height:calc(100dvh - 185px)}
+.directory th{position:sticky;top:0;white-space:nowrap}
+.directory td{min-width:110px}.directory td:last-child .row{gap:4px}
+.directory td button:not(.inspect){font-size:12px;padding:4px 7px}
+.directory input[type=search]{width:min(270px,100%)}
+.directory form{width:100%}.candidate{display:flex;align-items:center;gap:12px;padding:12px;background:#f2f6f7;border-radius:8px;overflow-wrap:anywhere}
+.candidate input{width:18px;height:18px}.directory dialog form label{margin-top:12px}
+@media(max-width:650px){.directory .row{width:100%}.directory input[type=search]{flex:1}.directory td:last-child .row{min-width:130px}}
+</style>

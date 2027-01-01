@@ -32,7 +32,7 @@ header nav button{padding:10px}
 .shell .scroll{overflow:auto}.shell input,.shell select,.shell textarea{max-width:100%;min-width:0;border-radius:7px}.shell textarea{width:100%;font:inherit;border:1px solid var(--l);padding:10px;resize:vertical}
 .shell :focus-visible{outline:3px solid #22bba2;outline-offset:2px}
 @media(min-width:851px){.compact{--rail:72px}.compact .rail span,.compact .group small{display:none}.compact .brand{font-size:0;padding:6px}.compact .rail button{justify-content:center}.shade{display:none}}
-@media(max-width:850px){.rail{display:none}.drawer .rail{display:flex}.shade{position:fixed;inset:0;background:#082c3866;z-index:1001;border:none;border-radius:0;width:100%;margin:0}.desk{margin:0}.bar{padding:0 12px;gap:8px}.shell main{padding:14px 12px 30px}.account{display:none}.shell section{padding:13px}.shell .stats{gap:8px}.shell .value{font-size:20px}.shell .row{flex-wrap:wrap}.shell .row>*{max-width:100%}.shell .bar .desktop{display:none}}
+@media(max-width:850px){.rail{display:none}.drawer .rail{display:flex}.shade{position:fixed;inset:0;background:#082c3866;z-index:1001;border:none;border-radius:0;width:100%;margin:0}.desk{margin:0}.bar{padding:0 12px;gap:8px}.shell main{padding:14px 12px 30px}.desk>.bar>.account{display:none}.shell section{padding:13px}.shell .stats{gap:8px}.shell .value{font-size:20px}.shell .row{flex-wrap:wrap}.shell .row>*{max-width:100%}.shell .bar .desktop{display:none}}
 
 .shell{--t:#08627a;--l:#d8e1e6;background:#f4f6f8;color:#20313c;font:13px/1.45 "Segoe UI",system-ui,sans-serif}
 .shell:not(.compact){--rail:204px}
@@ -70,3 +70,37 @@ body:has(dialog[open]){overflow:hidden}
 .decision button{padding:8px 14px;font-weight:600;border-radius:6px}
 .decision .danger{background:#b42332;color:white;border-color:#b42332}
 .decision button:focus-visible{outline:3px solid #59a5c2;outline-offset:2px}
+
+.shell main .inspect,.shell main .switcher button{border:none;background:transparent;font-weight:600}
+.shell main .inspect{padding:0;color:#075f7c;text-align:left}
+.shell .inspectable{cursor:pointer}
+.shell .inspectable:hover,.shell .inspectable:focus-within{background:#edf8fa}
+.shell .inspectable:hover .inspect{text-decoration:underline}
+.switcher{display:inline-flex;gap:3px;background:#edf2f5;padding:3px;border-radius:7px}
+.shell main .switcher button[aria-pressed=true]{background:white;color:#075f7c;box-shadow:0 1px 3px #2036481c}
+.shell .desk>main{font-variant-numeric:tabular-nums}
+.shell main table tbody tr:hover{background:#f0f7f9}
+.shell main button:disabled{opacity:.55;cursor:not-allowed}
+.shell main button.primary{font-weight:600}
+.shell main :is(input,select,textarea):focus-visible{outline:2px solid #188ba0;outline-offset:1px}
+.shell main :is(input,select,textarea){accent-color:#09657b}
+.shell main .scroll{scrollbar-width:thin}
+.shell main .row>input[type=search]{min-height:34px}
+.shell main .row>h2{line-height:1.35}
+.shell main .wide>p[role=status]:empty{display:none}
+@media(max-width:650px){.shell main .switcher button{padding:5px 8px}.shell main .switcher{max-width:100%}.shell main .scroll table{font-size:12px}.shell main .scroll th,.shell main .scroll td{padding:7px}}
+
+.mobile-sort{display:none}
+@media(max-width:700px){
+.shell .stacked .mobile-sort{display:inline-block;width:auto}
+.shell main .stacked .scroll{max-height:none;overflow:visible;min-height:0}
+.shell main .stacked>.scroll :is(table,tbody){display:block;width:100%;min-width:0}
+.shell main .stacked>.scroll thead{position:absolute;clip-path:inset(100%);height:1px;overflow:hidden;width:1px;visibility:hidden}
+.shell main .stacked>.scroll tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:1px solid var(--l);padding:9px 0;align-items:start}
+.shell main .stacked>.scroll td{display:block;white-space:normal;overflow-wrap:anywhere;min-width:0;padding:4px 6px;border:none}
+.shell .stacked>.scroll td[data-label]::before{display:block;content:attr(data-label);color:#526776;font-size:11px;font-weight:500}
+.shell .stacked .actions{grid-column:1/-1}
+.shell .stacked .actions .row{flex-wrap:wrap}
+.shell .stacked .inspect{min-height:0;overflow-wrap:anywhere;text-align:left}
+.shell .stacked progress{max-width:100%}
+}

@@ -69,6 +69,13 @@ public static function handle(Request $r,string $action){
     abort_unless(app()->environment('local') && in_array($action,['my-lab','my-simulate'],true),403);
     $action=substr($action,3);
  }
+ if(in_array($action,['gis-directory','subscription-detail'],true)){
+    abort_unless($admin,403);
+    $result=$action==='gis-directory'
+        ? ['rows'=>array_map(fn($row)=>array_diff_key($row,array_flip(['mac','unique_user','unique_ip'])),GisAccount::directory())]
+        : GisAccount::subscription($r->integer('id'));
+    return response()->json($result)->header('Cache-Control','private, no-store');
+ }
  if($action==='gis-account'){
     abort_unless($admin,403);
     return response()->json(GisAccount::detail($r->integer('id')))->header('Cache-Control','private, no-store');

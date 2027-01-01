@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import {computed,ref,onMounted} from 'vue'
-const props=defineProps<{id:number,call:(action:string,data?:any)=>Promise<any>,rx:string}>()
+const props=defineProps<{id:number,native?:boolean,call:(action:string,data?:any)=>Promise<any>,rx:string}>()
 const data=ref<any>(),busy=ref(false),failed=ref(false)
 async function refresh(){
  if(busy.value)return
  busy.value=true;failed.value=false
- try{data.value=await props.call('gis-account',{id:props.id})}
+ try{data.value=await props.call(props.native?'subscription-detail':'gis-account',{id:props.id})}
  catch{failed.value=true;data.value=null}
  finally{busy.value=false}
 }
@@ -29,7 +29,7 @@ const status=computed(()=>session.value?'Online':data.value.lease==='verified'?'
 <template>
 <div class="account">
 <div class="tools"><small>{{data?'Sampel dibaca '+time(data.read_at)+' WIB':''}}</small><button :disabled="busy" @click="refresh">{{busy?'Membaca…':'Segarkan sesi'}}</button></div>
-<p role="alert" v-if="failed">Detail akun tidak tersedia. Periksa kecocokan titik.</p>
+<p role="alert" v-if="failed">Detail akun tidak tersedia. Muat ulang atau periksa identitas layanan.</p>
 <template v-if="data">
 <p class="warning" role="status" v-if="data.errors.length">{{data.errors.join(' · ')}}</p>
 <div class="strip">
@@ -63,7 +63,7 @@ const status=computed(()=>session.value?'Online':data.value.lease==='verified'?'
 <small v-if="!data.history.ends.length">Tidak ada sesi berakhir dalam arsip.</small></template>
 </section>
 <section><div class="title">Profil layanan</div><dl>
-<dt>ID pelanggan</dt><dd>{{a.code}}</dd><dt>Nama</dt><dd>{{a.name}}</dd><dt>Akun</dt><dd>{{a.username||'—'}}</dd><dt>Berakhir</dt><dd>{{a.expiry||'—'}}</dd>
+<dt>ID pelanggan</dt><dd>{{a.code}}</dd><dt>Nama</dt><dd>{{a.name}}</dd><dt>Akun</dt><dd>{{a.username||'—'}}</dd><template v-if="a.native"><dt>Lokasi</dt><dd>{{a.location}}</dd></template><dt>{{a.native?'Jatuh tempo':'Berakhir'}}</dt><dd>{{a.expiry||'—'}}</dd>
 </dl></section>
 </div><div>
 <section><div class="title">ONT / Modem <b class="blue">{{info?.temperature!=null?info.temperature+' °C':'— °C'}}</b></div>
@@ -86,7 +86,7 @@ const status=computed(()=>session.value?'Online':data.value.lease==='verified'?'
 <section class="history"><div class="title">Pembayaran terakhir <span>{{a.payments?.length||0}}</span></div>
 <div v-for="(pay,i) in a.payments" :key="i" class="pay"><b>{{money(pay.amount)}} · {{pay.status}}</b><small>{{time(pay.date)}} · {{pay.method||'—'}}</small></div>
 <p v-if="!a.payments?.length">Belum ada riwayat pembayaran.</p>
-<small>Billing lama · {{time(a.at)}} WIB</small></section>
+<small v-if="a.native">Transfer terverifikasi · Billing QA</small><small v-else>Billing lama · {{time(a.at)}} WIB</small></section>
 </div></div></template></div>
 </template>
 <style scoped>
