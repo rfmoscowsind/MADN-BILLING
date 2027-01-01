@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,ref,onMounted} from 'vue'
+import {computed,ref,onMounted,onUnmounted} from 'vue'
 import {Activity,Router,RefreshCw,History,ReceiptText,UserRound,Network} from 'lucide-vue-next'
 import OpticalReadings from './OpticalReadings.vue'
 const props=defineProps<{id:number,native?:boolean,call:(action:string,data?:any)=>Promise<any>,rx:string}>()
@@ -8,10 +8,22 @@ async function refresh(){
  if(busy.value)return
  busy.value=true;failed.value=false
  try{data.value=await props.call(props.native?'subscription-detail':'gis-account',{id:props.id})}
- catch{failed.value=true;data.value=null}
+ catch{failed.value=true}
  finally{busy.value=false}
 }
-onMounted(refresh)
+let timer:number
+function updateVisible(){
+ if(!document.hidden && !previous.value)void refresh()
+}
+onMounted(()=>{
+ void refresh()
+ timer=window.setInterval(updateVisible,10000)
+ document.addEventListener('visibilitychange',updateVisible)
+})
+onUnmounted(()=>{
+ window.clearInterval(timer)
+ document.removeEventListener('visibilitychange',updateVisible)
+})
 const a=computed(()=>data.value?.account)
 const previous=ref(false),focusDay=ref('')
 const activeDay=computed(()=>d.value.find((r:any)=>r.day===focusDay.value)??d.value.at(-1))
@@ -44,7 +56,7 @@ const status=computed(()=>session.value?'Online':data.value.lease==='verified'?'
 <template>
 <div class="account">
 <div class="tools"><small>{{data?'Diperbarui '+time(data.read_at)+' WIB':busy?'Memuat detail koneksi…':''}}</small><button :disabled="busy" @click="refresh"><RefreshCw :size="14"/>{{busy?'Memuat…':'Segarkan'}}</button></div>
-<p role="alert" v-if="failed">Detail akun tidak tersedia. Muat ulang atau periksa identitas layanan.</p>
+<p role="alert" v-if="failed">{{data?'Pembaruan gagal. Data terakhir masih ditampilkan.':'Detail akun tidak tersedia. Coba lagi.'}}</p>
 <template v-if="data">
 <p class="warning" role="status" v-if="data.errors.length">{{data.errors.join(' · ')}}</p>
 <div class="strip">
@@ -69,6 +81,7 @@ const status=computed(()=>session.value?'Online':data.value.lease==='verified'?'
 </div></div></div>
 <p v-else class="zero">Tidak ada trafik pada interval yang tercatat.</p>
 <div class="tip" v-if="activeDay"><b>{{activeDay.day}}</b><span class="blue">↓ {{bytes(activeDay.down)}}</span><span class="gold">↑ {{bytes(activeDay.up)}}</span></div>
+<small v-if="activeDay?.source==='Collector'">{{activeDay.samples}} sampel · {{fmt(Number(activeDay.down)+Number(activeDay.up))}} byte</small>
 <details><summary>Rincian harian · {{d.length}} hari tercatat</summary>
 <table><thead><tr><th>Hari</th><th>Unduh</th><th>Unggah</th><th>Sumber</th></tr></thead><tbody><tr v-for="r in d" :key="r.day"><td>{{r.day.slice(5)}}</td><td>{{bytes(r.down)}}</td><td>{{bytes(r.up)}}</td><td>{{r.source}}</td></tr></tbody></table></details>
 <small><span v-if="a.method==='ipoe'">Histori berdasarkan IP terdaftar, kepemilikan lampau belum diverifikasi. </span></small>
