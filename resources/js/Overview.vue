@@ -1,59 +1,142 @@
 <script setup lang="ts">
 import {computed,ref,onMounted,onUnmounted} from 'vue'
-const props=defineProps<{csrf:string}>()
-const data=ref<any>(),failed=ref(false)
-const rp=(v:number)=>'Rp'+Number(v).toLocaleString('id-ID')
-const series=computed(()=>data.value?.traffic||[])
-const peak=computed(()=>Math.max(1,...series.value.flatMap((r:any)=>[+r.up,+r.down])))
-const latest=computed(()=>series.value.at(-1))
-const fresh=computed(()=>latest.value && Date.now()-Date.parse(latest.value.sampled_at)<60000)
+import {RefreshCw,ArrowUpRight} from 'lucide-vue-next'
+const props=defineProps<{csrf:string,page:string,customers:number,subscriptions:number}>()
+defineEmits<{go:[name:string]}>()
+const billing=props.page==='Billing',noc=props.page==='NOC'
+const data=ref<any>(),failed=ref(false),loading=ref(false),link=ref(''),hover=ref<number>(),now=ref(Date.now())
+const month=ref(new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit'}).format(new Date()))
+const rp=(n:any)=>'Rp'+Number(n).toLocaleString('id-ID')
+const clock=(v:any,day=false)=>v?new Date(v).toLocaleString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit',...(day?{day:'2-digit',month:'short'}:{})}):'—'
+const rate=(n:any)=>n==null?'—':Number(n).toLocaleString('id-ID',{maximumFractionDigits:2})+' Mbps'
+const wan=computed(()=>data.value?.wan)
+const series=computed(()=>(wan.value?.series||[]).map((point:any)=>{
+ const values=link.value?[point.rates[link.value]]:Object.values(point.rates)
+ const valid=values.filter(Boolean)
+ return {at:point.at,rates:point.rates,rx:valid.length?valid.reduce((n:number,v:any)=>n+v.rx,0):null,tx:valid.length?valid.reduce((n:number,v:any)=>n+v.tx,0):null}
+}))
+const last=computed(()=>series.value.at(-1))
+const fresh=computed(()=>!failed.value&&last.value&&now.value/1000-last.value.at<45)
+const focus=computed(()=>series.value.find((p:any)=>p.at===hover.value)??last.value)
+const max=computed(()=>Math.max(10,Math.ceil(Math.max(0,...series.value.flatMap((v:any)=>[v.rx,v.tx]))/10)*10))
+const x=(p:any)=>600-(last.value.at-p.at)
 function path(key:string){
- const end=Date.parse(latest.value.sampled_at)
- return series.value.map((r:any,i:number)=>{
- const ts=Date.parse(r.sampled_at)
- const gap=!i||ts-Date.parse(series.value[i-1].sampled_at)>25000
- return (gap?'M':'L')+(600-(end-ts)/1000)+' '+(142-135*r[key]/peak.value)
+ return series.value.map((p:any,i:number)=>{
+  const before=series.value[i-1]
+  if(p[key]==null)return ''
+  return (before?.[key]!=null&&p.at-before.at<=40?'L':'M')+x(p)+' '+(150-145*p[key]/max.value)
  }).join(' ')
+}
+function inspect(e:PointerEvent){
+ const box=(e.currentTarget as SVGElement).getBoundingClientRect()
+ const pos=(e.clientX-box.left)/box.width*600
+ hover.value=series.value.reduce((a:any,b:any)=>Math.abs(x(a)-pos)<Math.abs(x(b)-pos)?a:b).at
+}
+const counts=computed(()=>data.value?.counts||{})
+const hasONU=computed(()=>Object.keys(counts.value).length>0)
+const sessionCount=computed(()=>data.value?.sessions?.at?data.value.sessions.active:'—')
+const tiles=computed(()=>{
+ const d=data.value
+ if(!d)return []
+ if(billing)return [['Penerimaan',rp(d.summary.received)],['Pengeluaran',rp(d.summary.spent)],['Arus kas bersih',rp(d.summary.net)],['Tagihan jatuh tempo',rp(d.summary.issued)]]
+ const onu=hasONU.value?(counts.value.online||0)+' / '+(counts.value.offline||0):'—'
+ return noc?[['ONU online / offline',onu],['Sesi PPPoE',sessionCount.value],['Queue IPoE / statik',d.sessions.at?d.sessions.queues:'—'],['Perangkat ACS',d.sources.acs?.row_count??'—']]:
+ [['Masuk hari ini',rp(d.money.received)],['Belum lunas',rp(d.money.outstanding)],['Sesi PPPoE',sessionCount.value],['ONU online / offline',onu]]
+})
+async function request(path:string,body={}){
+ const res=await fetch(path,{method:'POST',headers:{Accept:'application/json','Content-Type':'application/json','X-CSRF-TOKEN':props.csrf},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)})
+ if(!res.ok)throw Error()
+ return res.json()
 }
 let timer:number
 async function update(){
+ if(loading.value||billing&&!month.value)return
+ loading.value=true
  try{
- const res=await fetch('/admin/operations/noc',{method:'POST',headers:{Accept:'application/json','X-CSRF-TOKEN':props.csrf},signal:AbortSignal.timeout(8000)})
- if(!res.ok)throw Error()
- data.value=await res.json();failed.value=false
- }catch{failed.value=true}
+ if(billing){
+ const [finance,report]=await Promise.all([request('/admin/operations/finance'),request('/billing/report',{month:month.value})])
+ data.value={...finance,summary:report.summary}
+ }else data.value=await request('/admin/operations/noc')
+ failed.value=false
+ }catch{failed.value=true;if(billing)data.value=null}
+ finally{loading.value=false;now.value=Date.now()}
 }
-onMounted(()=>{update();timer=window.setInterval(()=>{if(!document.hidden)update()},30000)})
+onMounted(()=>{update();timer=window.setInterval(()=>{if(!document.hidden)update()},billing?60000:15000)})
 onUnmounted(()=>clearInterval(timer))
+const labels:Record<string,string>={acs:'GenieACS',routeros:'MikroTik',olt_global:'Global',olt_hsgq:'HSGQ'}
+function health(k:string,s:any){
+ if(s.last_error_code)return 'Gagal'
+ if(!s.last_success_at||now.value-Date.parse(s.last_success_at)>(k==='routeros'?60000:k==='acs'?180000:900000))return 'Data lama'
+ return 'Terkini'
+}
 </script>
 <template>
-<p role="alert" v-if="failed">Ringkasan jaringan gagal dimuat.</p>
-<section class="wide" v-else-if="data">
-<div class="summary">
-<div><small>Masuk hari ini</small><strong>{{rp(data.money.received)}}</strong></div>
-<div><small>Belum lunas</small><strong>{{rp(data.money.outstanding)}}</strong></div>
-<div><small>Tunggakan ≥ 2 hari</small><strong>{{data.money.eligible}}</strong></div>
-<div><small>ONU online / offline · 15 menit</small><strong>{{Object.keys(data.counts).length?(data.counts.online||0)+' / '+(data.counts.offline||0):'—'}}</strong></div>
-</div>
+<div class="board">
+<div class="lineup head"><h1>{{page}}</h1><div class="row">
+<input v-if="billing" aria-label="Bulan billing" type="month" :disabled="loading" v-model="month" @change="data=null;update()">
+<small v-else>WIB · {{clock(now)}}</small>
+<button class="reload" aria-label="Segarkan dashboard" :disabled="loading" @click="update"><RefreshCw :size="15"/></button>
+<button v-if="billing" class="primary" @click="$emit('go','Tagihan')">Kelola tagihan</button>
+</div></div>
+<p v-if="failed" role="alert">Pembaruan gagal. {{data?'Menampilkan pembacaan sebelumnya.':'Coba muat ulang.'}}</p>
+<p v-else-if="!data" role="status">Memuat data…</p>
+<template v-if="data">
+<section class="metrics"><div v-for="[label,n] in tiles" :key="label"><small>{{label}}</small><b>{{n}}</b></div></section>
+<template v-if="billing">
+<section class="lineup"><b>{{data.summary.total}} tagihan bulan pilihan</b><span>Belum lunas {{rp(data.summary.outstanding)}}</span></section>
+<section><div class="lineup"><h2>Piutang seluruh periode</h2><b>{{rp(data.balance.unpaid)}}</b></div>
+<div class="metrics aging"><div v-for="[label,k] in [['H−7 s.d. H−1','soon'],['Hari ini','today'],['Tenggang H+1','grace'],['Terlambat ≥ 2 hari','overdue']]" :key="k"><small>{{label}}</small><b>{{data.balance[k]}}</b></div></div></section>
+<div class="split">
+<section><div class="lineup"><h2>Jatuh tempo terdekat</h2><small>{{data.balance.open_count}} belum lunas</small></div>
+<div v-for="i in data.pending" :key="i.id" class="item"><div><b>{{i.name}}</b><small>#{{i.id}} · {{i.location}}</small></div><span>{{i.due_date}}</span><b>{{rp(i.amount)}}</b></div>
+<p v-if="!data.pending.length">Tidak ada tagihan terbuka.</p></section>
+<section><h2>Pembayaran terakhir</h2>
+<div v-for="i in data.paid" :key="i.invoice_id" class="item"><b>{{i.name}}</b><small>{{clock(i.paid_at,true)}}</small><b>{{rp(i.amount)}}</b></div>
+<p v-if="!data.paid.length">Belum ada pembayaran terverifikasi.</p></section>
+</div></template>
+<template v-else>
+<div class="split">
+<section>
+<div class="lineup"><h2>Trafik WAN</h2><select aria-label="Jalur WAN" v-model="link" @change="hover=undefined"><option value="">Semua jalur</option><option v-for="(_,name) in wan.links" :key="name" :value="name">{{name}}</option></select></div>
+<div class="row rates" v-if="focus"><b>↓ {{rate(focus.rx)}}</b><b>↑ {{rate(focus.tx)}}</b><small>{{clock(focus.at*1000)}}</small></div>
+<p v-if="!fresh" role="status">Sampel WAN belum diperbarui.</p>
+<p v-else-if="link&&wan.links[link]===false">Interface tidak aktif.</p>
+<p v-else-if="!last?.rx&&last?.rx!==0">Menunggu dua sampel berurutan.</p>
+<div class="chart" v-if="last"><div class="scale"><span>{{max}}</span><span>{{max/2}}</span><span>0</span></div>
+<svg viewBox="0 0 600 150" preserveAspectRatio="none" aria-label="Grafik RX dan TX WAN dalam Mbps" role="img" @pointermove="inspect" @pointerleave="hover=undefined">
+<path v-for="k in ['rx','tx']" :key="k" :d="path(k)" :stroke="k==='rx'?'#007764':'#4469b6'" fill="none" stroke-width="2" vector-effect="non-scaling-stroke"/>
+<line v-if="hover&&focus" :x1="x(focus)" :x2="x(focus)" y1="0" y2="150" stroke="#5b7787" stroke-dasharray="3 3"/>
+</svg></div>
+<div class="lineup"><small>−10 menit · Mbps</small><small>RX masuk / TX keluar</small></div>
 </section>
-<div v-if="data&&!failed" class="network-grid">
-<section><div class="row between"><h2>Trafik pelanggan</h2><small>10 menit · Mbps</small></div>
-<template v-if="latest">
-<div class="legend"><b>↓ {{latest.down}}</b><b>↑ {{latest.up}}</b><span v-if="!fresh" class="red">Data lama</span></div>
-<svg viewBox="0 0 600 150" preserveAspectRatio="none" role="img" aria-label="Trafik unduhan dan unggahan queue MikroTik">
-<path v-for="y in [7,52,97,142]" :d="'M0 '+y+' H600'" stroke="#e5eef0"/>
-<path v-for="key in ['down','up']" :d="path(key)" fill="none" stroke-width="2" vector-effect="non-scaling-stroke" :stroke="key==='down'?'#008575':'#4273c3'"/>
-</svg><div class="row between"><small>−10 menit</small><small>{{new Date(latest.sampled_at).toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta'})}} WIB</small></div>
-</template><p v-else>Belum ada sampel terbaru.</p>
-</section><section><div class="row between"><h2>Koneksi terputus</h2><small>24 jam</small></div>
-<small v-if="!data.events.length">Belum terdeteksi perubahan dari online ke offline.</small>
-<div v-for="e in data.events" :key="e.olt+e.serial+e.sampled_at" class="row between">
-<span>{{e.olt}} {{e.pon_id}}/{{e.onu_id}} · {{e.serial}}</span><span>{{e.reason||'Tidak diketahui'}}</span>
-<time>{{new Date(e.sampled_at).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'})}}</time></div>
+<section class="disconnect"><div class="lineup"><h2>5 koneksi terputus terakhir</h2><small>24 jam</small></div>
+<div class="item" v-for="e in data.events" :key="e.serial+e.sampled_at"><div><b>{{e.customer||e.serial||'ONU'}}</b><small>{{e.olt}} {{e.pon_id}}/{{e.onu_id}} {{e.customer?'· '+e.serial:''}}</small></div><span>{{e.reason||'Tidak tercatat'}}</span><small>{{clock(e.sampled_at,true)}}</small></div>
+<p v-if="!data.events.length">Tidak ada transisi putus yang tercatat.</p>
 </section></div>
+<div v-if="noc" class="split">
+<section><div class="lineup"><h2>OLT · 15 menit</h2><button class="link" @click="$emit('go','OLT')">Detail OLT</button></div>
+<div v-for="o in data.olts" :key="o.name" class="item"><div><b>{{o.name}}</b><small>{{clock(o.at)}}</small></div><span>{{o.online}} online · {{o.offline}} offline</span><span>{{o.weak}} RX &lt; −27 dBm</span></div>
+<p v-if="!data.olts.length">Sampel OLT belum tersedia.</p>
+<h2>Interface WAN</h2><div class="item" v-for="(running,key) in wan.links" :key="key"><b>{{key}}</b><span>{{fresh&&running?rate(last.rates[key]?.rx):'—'}}</span><small>{{!fresh||running==null?'Belum diketahui':running?'Aktif':'Tidak aktif'}}</small></div></section>
+<section><h2>Status collector</h2><div class="item" v-for="(s,k) in data.sources" :key="k"><div><b>{{labels[k]||k}}</b><small>{{s.row_count}} data</small></div><span>{{clock(s.last_success_at,true)}}</span><b :class="health(String(k),s)==='Terkini'?'good':'warn'">{{health(String(k),s)}}</b></div></section>
+</div>
+<section class="lineup" v-else><div><b>{{customers}} pelanggan · {{subscriptions}} langganan</b><small>Billing QA · {{data.money.eligible}} tagihan terlambat ≥ 2 hari</small></div><div class="row"><button v-for="name in ['Pelanggan','Billing','NOC']" :key="name" @click="$emit('go',name)">{{name}} <ArrowUpRight :size="13"/></button></div></section>
+<div class="row" v-if="noc"><button v-for="name in ['Trafik','Perangkat','GIS']" :key="name" @click="$emit('go',name)">{{name}} →</button></div>
+</template>
+</template></div>
 </template>
 <style scoped>
-.network-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:14px;margin-bottom:16px}
-svg{display:block;width:100%;height:138px}.legend{display:flex;gap:18px;color:var(--t);font-size:16px;margin:8px 0}.legend b+b{color:#4273c3}.summary{margin-bottom:0!important}.summary>div{padding-left:10px;border-left:2px solid #b4ddd7}
-@media(max-width:1050px){.network-grid{grid-template-columns:1fr}}@media(max-width:600px){.summary{grid-template-columns:1fr 1fr!important}.summary strong{font-size:15px!important}}
-.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:14px;margin-bottom:16px}.summary strong{display:block;font-size:1.25rem;font-variant-numeric:tabular-nums}.row{flex-wrap:wrap;padding:5px 0}</style>
+.board{display:grid;gap:12px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.board .head h1{margin:0}.lineup,.rates{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.board .reload{display:grid;place-items:center;padding:8px}.board .lineup button svg{vertical-align:middle}
+.metrics,.split{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.metrics>div{border-left:2px solid #80bec3;padding-left:12px}.metrics b{font-size:clamp(16px,1.5vw,23px);letter-spacing:-.45px;overflow-wrap:anywhere}
+.aging{margin-top:12px}.aging>div:last-child{border-color:#db8246}.split{grid-template-columns:minmax(0,1.18fr) minmax(0,1fr)}
+.board .item{display:grid;grid-template-columns:minmax(0,1.25fr) 1fr auto;align-items:center;gap:10px;border-top:1px solid #e7edf0;padding:9px 0;overflow-wrap:anywhere}
+.item>:last-child{text-align:right}.board h2{margin:4px 0 10px}.board p{color:#657480;padding:14px 0}
+.disconnect .item span{color:#91430e}.rates{justify-content:start;margin:12px 0;color:#007764;font-size:15px}.rates b+b{color:#4469b6}.rates small{margin-left:auto}
+.chart{display:flex;gap:9px;margin:10px 0;height:184px}.scale{display:flex;flex-direction:column;justify-content:space-between;color:#627780;font-size:11px;text-align:right}
+.chart svg{flex:1;min-width:0;background:repeating-linear-gradient(#e3ebef 0 1px,transparent 1px 25%);border-bottom:1px solid #c5d5df}
+@media(max-width:1150px){.split{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.metrics{grid-template-columns:1fr 1fr}.board .item{grid-template-columns:minmax(0,1fr) auto;gap:4px}.item>:last-child{grid-column:2}.item>:first-child{grid-row:span 2}.chart{height:150px}.board .lineup input{max-width:155px}}
+</style>

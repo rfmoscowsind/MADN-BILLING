@@ -23,6 +23,29 @@ final class Telemetry
                 FROM observations WHERE status='offline' AND prev='online'
                 AND sampled_at-seen<=interval '15 minutes' ORDER BY sampled_at DESC LIMIT 5")
                 ->fetchAll(PDO::FETCH_ASSOC);
+            $people=[];
+            foreach (GisAccount::directory() as $a) {
+                if ($a['serial']) $people[$a['serial']][]=$a['name']?:$a['code'];
+            }
+            foreach (DB::table('devices as d')->join('subscriptions as s','s.id','=','d.subscription_id')
+                ->join('users as u','u.id','=','s.user_id')->whereNotNull('d.bound_at')->get(['d.serial','u.name']) as $device) {
+                if ($device->serial) $people[strtoupper(trim($device->serial))][]=$device->name;
+            }
+            foreach ($events as $i=>$event) {
+                $matches=$people[strtoupper(trim($event['serial']??''))]??[];
+                $events[$i]['customer']=count($matches)===1?$matches[0]:null;
+            }
+            $wan=WanDashboard::chart();
+            $sessions=$db->query("SELECT count(*) FILTER(WHERE method='PPPoE' AND online) AS active,
+                count(*) FILTER(WHERE method='IPoE/Static') AS queues,max(sampled_at) AS at
+                FROM traffic_samples WHERE sampled_at=(SELECT max(sampled_at) FROM traffic_samples)
+                AND sampled_at>now()-interval '1 minute'")->fetch(PDO::FETCH_ASSOC);
+            $olts=$db->query("SELECT upper(olt_id) AS name,max(sampled_at) AS at,
+                count(*) FILTER(WHERE status='online') AS online,count(*) FILTER(WHERE status='offline') AS offline,
+                count(*) FILTER(WHERE quality='ok' AND status='online' AND rx_onu_dbm < -27) AS weak
+                FROM olt_samples JOIN (SELECT olt_id,max(sampled_at) AS sampled_at FROM olt_samples
+                WHERE sampled_at>now()-interval '15 minutes' GROUP BY olt_id) latest USING(olt_id,sampled_at)
+                GROUP BY olt_id ORDER BY olt_id")->fetchAll(PDO::FETCH_ASSOC);
             $counts=$db->query("SELECT status,count(*) AS n FROM olt_samples JOIN
                 (SELECT olt_id,max(sampled_at) sampled_at FROM olt_samples
                  WHERE sampled_at>now()-interval '15 minutes' GROUP BY olt_id) last USING(olt_id,sampled_at)
@@ -36,7 +59,7 @@ final class Telemetry
                 FROM traffic_samples WHERE sampled_at>now()-interval '10 minutes'
                 AND method IN ('PPPoE','IPoE/Static') AND tx_bps IS NOT NULL AND rx_bps IS NOT NULL
                 GROUP BY sampled_at ORDER BY sampled_at")->fetchAll(PDO::FETCH_ASSOC);
-            return compact('counts','events','money','sources','traffic');
+            return compact('wan','sessions','olts','counts','events','money','sources','traffic');
         }
         if ($action === 'olt') {
             $sql = "SELECT upper(olt_id) AS olt, pon_id AS pon, onu_id AS onu, serial,

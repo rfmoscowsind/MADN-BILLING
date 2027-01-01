@@ -13,10 +13,10 @@ import Bills from './Bills.vue'
 import Operations from './Operations.vue'
 import Customers from './Customers.vue'
 import Workspace from './Workspace.vue'
-import {LayoutDashboard,Users,Package,ReceiptText,Network,Activity,MapPinned,MessagesSquare,Bell,Router,Settings,LogOut,Menu,PanelLeft,ChevronRight} from 'lucide-vue-next'
+import {Gauge,Wallet,LayoutDashboard,Users,Package,ReceiptText,Network,Activity,MapPinned,MessagesSquare,Bell,Router,Settings,LogOut,Menu,PanelLeft,ChevronRight} from 'lucide-vue-next'
 const groups=[
- {label:'Utama',items:[['Ringkasan',LayoutDashboard],['Pelanggan',Users],['Paket',Package],['Tagihan',ReceiptText]]},
- {label:'Jaringan',items:[['OLT',Network],['Trafik',Activity],['Perangkat',Router],['GIS',MapPinned]]},
+ {label:'Utama',items:[['Ringkasan',LayoutDashboard],['Billing',Wallet],['Pelanggan',Users],['Paket',Package],['Tagihan',ReceiptText]]},
+ {label:'Jaringan',items:[['NOC',Gauge],['OLT',Network],['Trafik',Activity],['Perangkat',Router],['GIS',MapPinned]]},
  {label:'Layanan',items:[['Tiket',MessagesSquare],['Notifikasi',Bell],['Pengaturan',Settings]]}
 ].map(g=>({...g,items:g.items.filter(([name])=>p?.admin||['Ringkasan','Tagihan','Tiket','Notifikasi'].includes(String(name)))}))
 const page=ref('Ringkasan'),drawer=ref(false),compact=ref(false)
@@ -61,7 +61,7 @@ const medium = (value:string|null|undefined) => ({gpon:'GPON/ONT',ethernet:'Medi
 <span class="spacer"></span><small v-if="p.demo" class="qa" title="Pembayaran, isolir dan DNS hanya lokal">QA · Lokal</small><button title="Notifikasi" aria-label="Buka notifikasi" @click="go('Notifikasi')"><Bell :size="18"/></button>
 <span class="account">{{p.name}}</span><b class="avatar">{{p.name.slice(0,1).toUpperCase()}}</b></div>
 <main>
-<h1 v-if="page==='Ringkasan'">{{p.admin?'Ringkasan':'Halo, '+p.name}}</h1>
+<h1 v-if="page==='Ringkasan'&&!p.admin">Halo, {{p.name}}</h1>
 <p v-if="error || p.notice" role="status" :class="error?'red':'green'">{{error || p.notice}}</p>
 <Workspace v-if="['GIS','Tiket','Notifikasi','Simulasi'].includes(page)" :key="page" :page="page" :admin="p.admin" :csrf="csrf"/>
 <Bills v-else-if="page==='Tagihan'" :admin="p.admin" :csrf="csrf"/>
@@ -80,11 +80,7 @@ const medium = (value:string|null|undefined) => ({gpon:'GPON/ONT',ethernet:'Medi
 <section v-if="p.demo"><h2>Lingkungan QA</h2><p>Pembayaran, isolir dan DNS hanya berlaku lokal.</p><button @click="go('Simulasi')">Buka alat uji</button></section>
 </div>
 <template v-else-if="p.admin">
-<template v-if="page==='Ringkasan'">
-<div class="stats">
-<section v-for="[label,n] in [['Pelanggan',p.customers],['Langganan',services.length],['Perangkat ACS',p.network.acs?.rows.length ?? '—'],['Sesi PPPoE',p.network.router?.rows.filter((r:string[])=>r[0].startsWith('PPPoE')).length ?? '—']]" :key="label"><small>{{label}}</small><strong class="value">{{n}}</strong></section>
-</div>
-<Overview :csrf="csrf"/><div class="row"><button @click="go('Trafik')">Monitor trafik →</button><button @click="go('Perangkat')">Inventaris perangkat →</button></div></template>
+<Overview v-if="['Ringkasan','Billing','NOC'].includes(page)" :key="page" :page="page" :csrf="csrf" :customers="p.customers" :subscriptions="services.length" @go="go"/>
 <section v-else class="wide">
 <div class="row between"><h2>Inventaris jaringan</h2><input type="search" v-model="search" placeholder="Cari serial, nama, IP" aria-label="Cari perangkat"></div>
 <div class="tabs"><button v-for="s in sources" :key="s.key" :class="{active:source===s.key}" @click="source=s.key;search=''">{{s.name}}</button></div>

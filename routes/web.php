@@ -83,6 +83,22 @@ require __DIR__.'/customers.php';
 
 Route::post('/admin/operations/{action}',function(Request $request,string $action,\App\BillingNetwork $router){
     abort_unless($request->user()->is_admin,403);
+    if ($action==='finance') {
+        $today="(now() AT TIME ZONE 'Asia/Jakarta')::date";
+        $balance=DB::selectOne("SELECT count(*) AS open_count,coalesce(sum(i.amount),0) AS unpaid,
+            count(*) FILTER(WHERE due_date=$today) AS today,
+            count(*) FILTER(WHERE due_date>$today AND due_date<=$today+7) AS soon,
+            count(*) FILTER(WHERE due_date=$today-1) AS grace,
+            count(*) FILTER(WHERE due_date<=$today-2) AS overdue
+            FROM invoices i LEFT JOIN manual_payments p ON p.invoice_id=i.id WHERE p.invoice_id IS NULL");
+        $pending=DB::table('invoices as i')->leftJoin('manual_payments as p','p.invoice_id','=','i.id')
+            ->join('users as u','u.id','=','i.user_id')->whereNull('p.invoice_id')->orderBy('i.due_date')->limit(8)
+            ->get(['i.id','u.name','i.location','i.amount','i.due_date']);
+        $paid=DB::table('manual_payments as p')->join('invoices as i','p.invoice_id','=','i.id')
+            ->join('users as u','u.id','=','i.user_id')->orderByDesc('p.paid_at')->limit(5)
+            ->get(['u.name','p.paid_at','p.amount','p.invoice_id']);
+        return response()->json(compact('balance','pending','paid'))->header('Cache-Control','private, no-store');
+    }
     if (in_array($action,['olt','traffic','noc'],true) && is_file('/etc/madn-telemetry/dsn')) {
         try {
             return response()->json(\App\Telemetry::read($action))->header('Cache-Control','no-store');
@@ -123,7 +139,7 @@ Route::post('/admin/operations/{action}',function(Request $request,string $actio
         return response()->json(['message'=>'Nama paket sudah digunakan.'],409);
     }
     return ['ok'=>true];
-})->whereIn('action',['plans','save','toggle','traffic','olt','noc'])->middleware(['auth','throttle:90,1']);
+})->whereIn('action',['plans','save','toggle','traffic','olt','noc','finance'])->middleware(['auth','throttle:90,1']);
 
 require __DIR__.'/invoices.php';
 
