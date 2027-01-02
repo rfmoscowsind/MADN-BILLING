@@ -194,6 +194,7 @@ Route::post('/admin/operations/{action}',function(Request $request,string $actio
 require __DIR__.'/invoices.php';
 
 require __DIR__.'/workspace.php';
+require __DIR__.'/isolation.php';
 
 Route::post('/admin/trial', function (Illuminate\Http\Request $request) {
     abort_unless($request->user()->is_admin, 403);

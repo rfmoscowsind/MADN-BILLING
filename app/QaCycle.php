@@ -44,6 +44,16 @@ final class QaCycle
                 $changes+=self::renew($s,$row);
             }
             DB::table('qa_scenarios')->where('reference',$row->reference)->update($changes);
+            if($data['status']==='PAID' && $row->blocked
+                && DB::getSchemaBuilder()->hasTable('qa_isolation_events')){
+                DB::table('qa_isolation_events')->insert([
+                    'subscription_id'=>$row->subscription_id,
+                    'event'=>'simulated_restore',
+                    'due_date'=>DB::table('subscriptions')->where('id',$row->subscription_id)->value('due_date'),
+                    'source'=>'qa_simulation',
+                    'occurred_at'=>now(),
+                ]);
+            }
             return ['success'=>true];
         });
     }
