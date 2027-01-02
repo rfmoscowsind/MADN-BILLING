@@ -48,14 +48,22 @@ function inspect(e:PointerEvent){
 }
 const counts=computed(()=>data.value?.counts||{})
 const hasONU=computed(()=>Object.keys(counts.value).length>0)
+const onuSummary=computed(()=>{
+ const states=counts.value
+ const online=Number(states.online??0),offline=Number(states.offline??0)
+ const total=Object.values(states).reduce((sum:number,value:any)=>sum+Number(value??0),0)
+ const weak=(data.value?.olts??[]).reduce((sum:number,olt:any)=>sum+Number(olt.weak??0),0)
+ return {total,online,offline,weak,unknown:Math.max(0,total-online-offline)}
+})
+const oltTotal=(olt:any)=>Number(olt.online??0)+Number(olt.offline??0)
 const sessionCount=computed(()=>data.value?.sessions?.at?data.value.sessions.active:'—')
 const tiles=computed(()=>{
  const d=data.value
  if(!d)return []
  if(billing)return [['Penerimaan',rp(d.summary.received)],['Pengeluaran',rp(d.summary.spent)],['Arus kas bersih',rp(d.summary.net)],['Tagihan jatuh tempo',rp(d.summary.issued)]]
- const onu=hasONU.value?(counts.value.online||0)+' / '+(counts.value.offline||0):'—'
- return noc?[['ONU online / offline',onu],['Sesi PPPoE',sessionCount.value],['Queue IPoE / statik',d.sessions.at?d.sessions.queues:'—'],['Perangkat ACS',d.sources.acs?.row_count??'—']]:
- [['Masuk hari ini',rp(d.money.received)],['Piutang semua periode',rp(d.money.outstanding)],['Masuk bulan ini',totals.value?rp(totals.value.received):'—'],['ONU online / offline',onu]]
+ const onu=hasONU.value?onuSummary.value.total:'—'
+ return noc?[['ONU terpantau',onu],['Sesi PPPoE',sessionCount.value],['Queue IPoE / statik',d.sessions.at?d.sessions.queues:'—'],['Perangkat ACS',d.sources.acs?.row_count??'—']]:
+ [['Masuk hari ini',rp(d.money.received)],['Piutang semua periode',rp(d.money.outstanding)],['Masuk bulan ini',totals.value?rp(totals.value.received):'—'],['ONU terpantau',onu]]
 })
 async function request(path:string,body={}){
  const res=await fetch(path,{method:'POST',headers:{Accept:'application/json','Content-Type':'application/json','X-CSRF-TOKEN':props.csrf},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)})
@@ -141,7 +149,7 @@ function health(k:string,s:any){
 <p v-if="failed" role="alert">Pembaruan gagal. {{data?'Menampilkan pembacaan sebelumnya.':'Coba muat ulang.'}}</p>
 <p v-else-if="!data" role="status">Memuat data…</p>
 <template v-if="data">
-<section class="metrics totals-row"><div v-for="[label,n] in tiles" :key="label"><small>{{label}}</small><b>{{n}}</b></div></section>
+<section class="metrics totals-row"><div v-for="[label,n] in tiles" :key="label"><template v-if="label==='ONU terpantau'"><small>ONU terpantau · 15 menit</small><b>{{n}} total</b><div class="onu-counts"><span class="online">{{hasONU?onuSummary.online:'—'}} online</span><span class="offline">{{hasONU?onuSummary.offline:'—'}} offline</span></div><small>{{hasONU?onuSummary.weak:'—'}} RX lemah<span v-if="hasONU&&onuSummary.unknown>0"> · {{onuSummary.unknown}} status lain</span></small></template><template v-else><small>{{label}}</small><b>{{n}}</b></template></div></section>
 <template v-if="billing">
 <div class="split">
 <section><div class="lineup"><h2><ChartNoAxesCombined :size="16"/>Penerimaan harian · WIB</h2>
@@ -186,14 +194,14 @@ function health(k:string,s:any){
 </section></div>
 <div v-if="noc" class="split">
 <section><div class="lineup"><h2><Radio :size="16"/>OLT · 15 menit</h2><button class="link" @click="$emit('go','OLT')">Detail OLT</button></div>
-<div v-for="o in data.olts" :key="o.name" class="item"><div><b>{{o.name}}</b><small>{{clock(o.at)}}</small></div><span>{{o.online}} online · {{o.offline}} offline</span><span>{{o.weak}} RX &lt; −27 dBm</span></div>
+<div v-for="o in data.olts" :key="o.name" class="item"><div><b>{{o.name}}</b><small>{{clock(o.at)}}</small></div><span>{{oltTotal(o)}} total · {{o.online}} online · {{o.offline}} offline</span><span>{{o.weak}} RX &lt; −27 dBm</span></div>
 <p v-if="!data.olts.length">Sampel OLT belum tersedia.</p>
 <h2>Interface WAN</h2><div class="item" v-for="(running,key) in wan.links" :key="key"><b>{{key}}</b><span>{{fresh&&running?rate(last.rates[key]?.rx):'—'}}</span><small>{{!fresh||running==null?'Belum diketahui':running?'Aktif':'Tidak aktif'}}</small></div></section>
 <section><h2><Router :size="16"/>Status collector</h2><div class="item" v-for="(s,k) in data.sources" :key="k"><div><b>{{labels[k]||k}}</b><small>{{s.row_count}} data</small></div><span>{{clock(s.last_success_at,true)}}</span><b :class="health(String(k),s)==='Terkini'?'good':'warn'">{{health(String(k),s)}}</b></div></section>
 </div>
 <div v-if="!noc" class="mini-grid">
 <section class="mini-card"><div class="lineup"><h3><Radio :size="14"/>OLT</h3><button class="link" @click="$emit('go','OLT')">Detail</button></div>
-<div class="mini-row" v-for="o in data.olts" :key="o.name"><b>{{o.name}}</b><span>{{o.online}} / {{o.offline}}</span><small :class="{warn:o.weak>0}">{{o.weak}} lemah</small></div>
+<div class="mini-row" v-for="o in data.olts" :key="o.name"><b>{{o.name}}</b><span>{{oltTotal(o)}} total · {{o.online}} online · {{o.offline}} offline</span><small :class="{warn:o.weak>0}">{{o.weak}} RX lemah</small></div>
 <small v-if="!data.olts?.length">Belum ada sampel OLT.</small></section>
 <section class="mini-card"><div class="lineup"><h3><Activity :size="14"/>Jalur WAN</h3><button class="link" @click="$emit('go','Trafik')">Trafik</button></div>
 <div class="mini-row" v-for="(running,key) in wan.links" :key="key"><b>{{key}}</b><span>{{fresh&&running?rate(last?.rates?.[key]?.rx):'—'}}</span><small :class="fresh&&running?'good':'warn'">{{!fresh||running==null?'—':running?'Aktif':'Down'}}</small></div></section>
@@ -233,6 +241,16 @@ function health(k:string,s:any){
 .board h2{display:flex;align-items:center;gap:8px}
 .board h2 svg{color:var(--t)}
 .board .ledger .metrics{gap:8px;margin-top:8px}
+.board>.ledger{padding:11px 13px}
+.board .ledger .metrics button{padding:7px 10px}
+.board .split>section{padding:11px 13px}
+.board .chart{height:118px}
+.board .disconnect .item{gap:6px;padding:4px 0}
+.board .mini-card{padding:8px 10px}
+.mini-row{grid-template-columns:minmax(64px,.55fr) minmax(0,2fr) auto;gap:6px;padding:4px 0}
+.onu-counts{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;font-weight:600}
+.onu-counts .online{color:#087552}.onu-counts .offline{color:#a8411f}
+.totals-row .onu-counts b{display:inline;font-size:inherit;margin:0}
 .board .ledger .metrics button{border:1px solid #d7e6eb;background:#f1f7fb;color:#0e526b;border-radius:8px;padding:9px 12px;text-align:left;font-weight:500}
 .board .ledger .metrics .settled{background:#edf9f4;color:#086548;border-color:#d2ece0}
 .board .ledger .metrics .blocked{background:#fff3f4;color:#a03344;border-color:#f2dade}
