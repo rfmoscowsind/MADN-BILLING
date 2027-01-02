@@ -7,7 +7,6 @@
     "require": {
         "php": "^8.4",
         "ext-pdo_pgsql": "*",
-        "evilfreelancer/routeros-api-php": "^1.8",
         "laravel/framework": "^13.17"
     },
     "require-dev": {
@@ -32,3 +31,4 @@
     "minimum-stability": "stable",
     "prefer-stable": true
 }
+

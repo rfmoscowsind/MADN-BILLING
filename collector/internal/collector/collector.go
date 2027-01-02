@@ -155,8 +155,7 @@ func (c *Collector) runSource(ctx context.Context, source string) error {
 	}
 	statusCtx, statusCancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer statusCancel()
-	if count==0 && err==nil { err=errors.New("empty source response") }
- if dbErr := c.store.RecordStatus(statusCtx, source, count, time.Since(started), err); dbErr != nil {
+	if dbErr := c.store.RecordStatus(statusCtx, source, count, time.Since(started), err); dbErr != nil {
 		c.logger.Error("collector status write failed", "source", source, "error", dbErr.Error())
 	}
 	if err != nil {
@@ -189,13 +188,7 @@ func (c *Collector) collectRouter(ctx context.Context) (int, error) {
 			Target: item.Target, TxBytes: item.TxBytes, RxBytes: item.RxBytes,
 			UptimeSeconds: item.UptimeSeconds, Online: item.Online, Quality: "ok",
 		}
-		if last, ok := previous[key]; !ok {
- sample.Quality="baseline"
- } else if last.SourceID != item.SourceID {
- sample.Quality="counter_reset"
- } else if now.Sub(last.At)>30*time.Second {
- sample.Quality="gap"
- } else if now.After(last.At) && item.TxBytes >= last.TxBytes && item.RxBytes >= last.RxBytes {
+		if last, ok := previous[key]; ok && now.After(last.At) && item.TxBytes >= last.TxBytes && item.RxBytes >= last.RxBytes {
 			seconds := now.Sub(last.At).Seconds()
 			txDelta, rxDelta := item.TxBytes-last.TxBytes, item.RxBytes-last.RxBytes
 			sample.TxDelta, sample.RxDelta = &txDelta, &rxDelta
@@ -205,8 +198,7 @@ func (c *Collector) collectRouter(ctx context.Context) (int, error) {
 		} else if last, ok := previous[key]; ok && (item.TxBytes < last.TxBytes || item.RxBytes < last.RxBytes) {
 			sample.Quality = "counter_reset"
 		}
-		if item.TxBPS != nil { sample.TxBPS, sample.RxBPS = item.TxBPS, item.RxBPS }
- samples = append(samples, sample)
+		samples = append(samples, sample)
 	}
 	return len(samples), c.store.InsertTraffic(ctx, samples)
 }

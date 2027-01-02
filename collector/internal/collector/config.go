@@ -24,19 +24,20 @@ type Config struct {
 	GlobalUser      string
 	GlobalPass      string
 	GlobalPONs      string
+	GlobalTLSVerify bool
 
-	HSGQID          string
-	HSGQAddress     string
-	HSGQPort        uint16
-	HSGQVersion     string
-	HSGQCommunity   string
-	HSGQOIDStatus   string
-	HSGQOIDSerial   string
-	HSGQOIDReason   string
-	HSGQOIDRX       string
-	HSGQOIDTX       string
-	HSGQOIDRXOLT    string
-	HSGQPON         int
+	HSGQID        string
+	HSGQAddress   string
+	HSGQPort      uint16
+	HSGQVersion   string
+	HSGQCommunity string
+	HSGQOIDStatus string
+	HSGQOIDSerial string
+	HSGQOIDReason string
+	HSGQOIDRX     string
+	HSGQOIDTX     string
+	HSGQOIDRXOLT  string
+	HSGQPON       int
 	HSGQOpticsScale float64
 
 	HTTPTimeout time.Duration
@@ -56,6 +57,7 @@ func LoadConfig() (Config, error) {
 		GlobalUser:      get("GLOBAL_OLT_USER"),
 		GlobalPass:      os.Getenv("GLOBAL_OLT_PASS"),
 		GlobalPONs:      get("GLOBAL_OLT_PONS"),
+		GlobalTLSVerify: envBool("GLOBAL_OLT_TLS_VERIFY", true),
 		HSGQID:          get("HSGQ_OLT_ID"),
 		HSGQAddress:     get("HSGQ_ADDR"),
 		HSGQVersion:     strings.ToLower(get("HSGQ_VERSION")),
@@ -101,8 +103,8 @@ func LoadConfig() (Config, error) {
 	if c.RouterAddress != "" && (c.RouterUser == "" || c.RouterPass == "") {
 		return c, errors.New("ROUTEROS_USER and ROUTEROS_PASS are required when ROUTEROS_ADDR is set")
 	}
-	if (c.ACSUser == "") != (c.ACSPass == "") {
-		return c, errors.New("ACS_USER and ACS_PASS must be provided together")
+	if c.ACSURL != "" && (c.ACSUser == "" || c.ACSPass == "") {
+		return c, errors.New("ACS_USER and ACS_PASS are required when ACS_URL is set")
 	}
 	if c.GlobalURL != "" && (c.GlobalUser == "" || c.GlobalPass == "") {
 		return c, errors.New("GLOBAL_OLT_USER and GLOBAL_OLT_PASS are required when GLOBAL_OLT_URL is set")
@@ -127,3 +129,10 @@ func LoadConfig() (Config, error) {
 	return c, nil
 }
 
+func envBool(key string, fallback bool) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	if v == "" {
+		return fallback
+	}
+	return v == "1" || v == "true" || v == "yes"
+}

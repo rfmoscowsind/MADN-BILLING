@@ -19,3 +19,4 @@ class ReadinessController extends Controller
         return response()->json(['status' => 'ok']);
     }
 }
+
