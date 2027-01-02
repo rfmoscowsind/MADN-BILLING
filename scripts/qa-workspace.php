@@ -46,9 +46,17 @@ checkQA(DB::table('gis_points')->where('subscription_id',$s)->value('id')===$par
 echo "PASS GIS topology\n";
 $sim=fn($op,$extra=[])=>$call('simulate',['id'=>$s,'op'=>$op]+$extra);
 $get=fn()=>DB::table('qa_scenarios')->where('subscription_id',$s)->first();
+$choose=function($uid,$profile)use($s){
+ $r=Request::create('/api/v1/mobile/dns','POST',['subscription_id'=>$s,'dns'=>$profile]);
+ $r->setUserResolver(fn()=>(object)['id'=>$uid,'is_admin'=>false]);
+ return App\MobilePortal::handle($r,'dns',$uid);
+};
+$reject(fn()=>$choose(-1,'Family'),404);
+try { $choose($u,'Invalid'); throw new RuntimeException('Invalid DNS accepted'); }
+catch (Illuminate\Validation\ValidationException) {}
 $tick=fn()=>App\QaCycle::tick(false);
 foreach(App\SmartDns::PROFILES as $profile){
- $sim('dns',['dns'=>$profile]);$tick();
+ checkQA($choose($u,$profile)['simulation']===true,'mobile DNS');$tick();
  checkQA($get()->dns21===$profile && $get()->dns23===$profile,'DNS profile');
 }
 $sim('toggle23');
