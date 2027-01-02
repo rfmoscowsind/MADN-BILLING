@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"strconv"
 	"strings"
@@ -90,6 +91,9 @@ func readHSGQ(ctx context.Context, cfg Config) ([]OLTSample, error) {
 	}
 	onus := map[int]*hsgqONU{}
 	for index, raw := range statuses {
+		if index < 16777472 || index > 16777728 {
+			continue
+		}
 		onu := hsgqONUIndex(index)
 		item := &hsgqONU{index: onu, status: "unknown"}
 		raw = strings.TrimSpace(raw)
@@ -101,7 +105,7 @@ func readHSGQ(ctx context.Context, cfg Config) ([]OLTSample, error) {
 			item.status = "offline"
 		}
 		if serial := strings.TrimSpace(serials[index]); serial != "" && serial != "-" {
-			item.serial = &serial
+			item.serial = stringPointer(strings.ToUpper(serial))
 		}
 		if reason := strings.TrimSpace(reasons[index]); reason != "" {
 			item.reason = &reason
@@ -109,6 +113,11 @@ func readHSGQ(ctx context.Context, cfg Config) ([]OLTSample, error) {
 		item.rxONU = scaledOptical(optics[0].dst[index], cfg.HSGQOpticsScale, -45, 10)
 		item.txONU = scaledOptical(optics[1].dst[index], cfg.HSGQOpticsScale, -10, 10)
 		item.rxOLT = scaledOptical(optics[2].dst[index], cfg.HSGQOpticsScale, -45, 10)
+		if item.status != "online" {
+			item.rxONU = nil
+			item.txONU = nil
+			item.rxOLT = nil
+		}
 		onus[onu] = item
 	}
 	now := time.Now().UTC()
@@ -117,6 +126,9 @@ func readHSGQ(ctx context.Context, cfg Config) ([]OLTSample, error) {
 		out = append(out, OLTSample{At: now, OLTID: cfg.HSGQID, Vendor: "HSGQ", PON: cfg.HSGQPON, ONU: item.index,
 			Serial: item.serial, Status: item.status, RawStatus: item.raw, RXONU: item.rxONU, TXONU: item.txONU,
 			RXOLT: item.rxOLT, Reason: item.reason, Quality: "ok"})
+		if item.status == "online" && (item.rxONU != nil || item.txONU != nil || item.rxOLT != nil) {
+			out[len(out)-1].OpticalAt = &now
+		}
 	}
 	return out, nil
 }
@@ -125,7 +137,7 @@ func hsgqWalk(client *gosnmp.GoSNMP, oid string) (map[int]string, error) {
 	out := map[int]string{}
 	oid = strings.TrimPrefix(strings.TrimSpace(oid), ".")
 	err := client.Walk(oid, func(pdu gosnmp.SnmpPDU) error {
-		index, err := hsgqIndexFromOID(pdu.Name)
+		index, err := hsgqIndexFromOID(strings.TrimPrefix(strings.TrimPrefix(pdu.Name, "."), oid+"."))
 		if err != nil {
 			return err
 		}
@@ -137,11 +149,14 @@ func hsgqWalk(client *gosnmp.GoSNMP, oid string) (map[int]string, error) {
 
 func hsgqIndexFromOID(name string) (int, error) {
 	name = strings.TrimPrefix(name, ".")
-	i := strings.LastIndexByte(name, '.')
-	if i < 0 || i == len(name)-1 {
-		return 0, fmt.Errorf("unexpected HSGQ OID result")
+	parts := strings.Split(name, ".")
+	if len(parts) == 3 && (parts[1] != "0" || parts[2] != "0") {
+		return 0, nil
 	}
-	index, err := strconv.Atoi(name[i+1:])
+	if len(parts) != 1 && len(parts) != 3 {
+		return 0, errors.New("unexpected HSGQ index shape")
+	}
+	index, err := strconv.Atoi(parts[0])
 	if err != nil {
 		return 0, fmt.Errorf("unexpected HSGQ OID index")
 	}
@@ -149,7 +164,7 @@ func hsgqIndexFromOID(name string) (int, error) {
 }
 
 func hsgqONUIndex(index int) int {
-	if index >= 16777473 && index <= 16777728 {
+	if index >= 16777472 && index <= 16777728 {
 		return index - 16777472
 	}
 	return index
@@ -176,7 +191,7 @@ func scaledOptical(raw string, scale, min, max float64) *float64 {
 		return nil
 	}
 	value *= scale
-	if value < min || value > max || value == 0 {
+	if math.IsNaN(value) || math.IsInf(value, 0) || value < min || value > max || value == 0 {
 		return nil
 	}
 	return &value

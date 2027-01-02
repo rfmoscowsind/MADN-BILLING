@@ -19,7 +19,7 @@ func readACS(ctx context.Context, cfg Config) ([]ACSSample, error) {
 	}
 	base.Path = strings.TrimRight(base.Path, "/") + "/devices/"
 	query := base.Query()
-	query.Set("projection", "_id,_deviceId,_lastInform,InternetGatewayDevice.DeviceInfo.SerialNumber,InternetGatewayDevice.DeviceInfo.ProductClass,InternetGatewayDevice.DeviceInfo.Manufacturer")
+	query.Set("projection", strings.Join(append([]string{"_id", "_deviceId", "_lastInform", "InternetGatewayDevice.DeviceInfo.SerialNumber", "InternetGatewayDevice.DeviceInfo.ProductClass", "InternetGatewayDevice.DeviceInfo.Manufacturer", "Device.DeviceInfo.SerialNumber", "Device.DeviceInfo.ProductClass", "Device.DeviceInfo.Manufacturer"}, pppoePaths()...), ","))
 	base.RawQuery = query.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base.String(), nil)
 	if err != nil {
@@ -74,7 +74,7 @@ func readACS(ctx context.Context, cfg Config) ([]ACSSample, error) {
 		lastInform, _ := time.Parse(time.RFC3339Nano, stringValue(device["_lastInform"]))
 		out = append(out, ACSSample{
 			At: now, Serial: serial, ProductClass: stringPointer(productClass),
-			Manufacturer: stringPointer(manufacturer), LastInform: timePointer(lastInform),
+			Manufacturer: stringPointer(manufacturer), LastInform: timePointer(lastInform), PPPoECandidates: projectedPPPoE(device),
 		})
 	}
 	return out, nil
@@ -125,4 +125,42 @@ func timePointer(t time.Time) *time.Time {
 	}
 	t = t.UTC()
 	return &t
+}
+
+// Evidence only; an ACS username can be stale, wrong, or a second WAN.
+// Never project authentication secrets or automatically bind a customer.
+type PPPoEEvidence struct {
+	Username   string     `json:"username"`
+	Parameter  string     `json:"parameter"`
+	ObservedAt *time.Time `json:"observed_at,omitempty"`
+}
+
+func pppoePaths() []string {
+	// ponytail: bounded standard instance indices; extend on confirmed vendor
+	// layout, never fetch the full WAN subtree (which can contain secrets).
+	var paths []string
+	for w := 1; w <= 2; w++ {
+		for c := 1; c <= 9; c++ {
+			for p := 1; p <= 2; p++ {
+				paths = append(paths, fmt.Sprintf("InternetGatewayDevice.WANDevice.%d.WANConnectionDevice.%d.WANPPPConnection.%d.Username", w, c, p))
+			}
+		}
+	}
+	for p := 1; p <= 9; p++ {
+		paths = append(paths, fmt.Sprintf("Device.PPP.Interface.%d.Username", p))
+	}
+	return paths
+}
+
+func projectedPPPoE(device map[string]any) []PPPoEEvidence {
+	out := []PPPoEEvidence{}
+	for _, path := range pppoePaths() {
+		username := stringValue(lookupPath(device, path+"._value"))
+		if username == "" || len(username) > 128 || strings.ContainsAny(username, "\r\n\x00") {
+			continue
+		}
+		at, _ := time.Parse(time.RFC3339Nano, stringValue(lookupPath(device, path+"._timestamp")))
+		out = append(out, PPPoEEvidence{Username: username, Parameter: path, ObservedAt: timePointer(at)})
+	}
+	return out
 }
