@@ -294,3 +294,6 @@ function health(k:string,s:any){
 .board .head .row{gap:5px}.board .head input{width:128px}
 }
 </style>
+
+.board .metrics,.board .split{gap:8px}
+.board .ledger .metrics button{padding:7px 10px}
