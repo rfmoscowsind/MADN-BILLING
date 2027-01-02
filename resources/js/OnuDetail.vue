@@ -12,6 +12,8 @@ const acs=computed(()=>{
 })
 const acsDetail=computed(()=>data.value?.acs)
 const current=computed(()=>data.value?.current)
+const binding=computed(()=>data.value?.binding)
+const reconcileLabel=(r:string)=>({duplicate_registration:'Registrasi lama/duplikat',identity_conflict:'Konflik serial',stale:'Data lama',unidentified:'Identitas belum tersedia'} as Record<string,string>)[r]||''
 const stamp=(s:string)=>s?new Date(s).toLocaleString('id-ID',{timeZone:'Asia/Jakarta',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—'
 const dbm=(v:any)=>v==null?'—':Number(v).toFixed(2)+' dBm'
 async function fetchData(){
@@ -56,8 +58,16 @@ function inspect(e:PointerEvent){
 <button :disabled="busy" @click="fetchData">Segarkan</button></div>
 <p v-if="error" role="alert">{{error}}</p>
 <template v-if="current">
-<div class="values"><div><small>Status ONU</small><b>{{Date.now()-end>900000?'Data lama':current.status}}</b></div>
+<div class="values"><div><small>Status ONU</small><b>{{Date.now()-end>900000?'Data lama':reconcileLabel(current.reconciliation)||current.status}}</b></div>
 <div v-for="[key,label] in [['rx','RX ONU'],['tx','TX ONU'],['upstream','RX di OLT']]" :key="key"><small>{{label}}</small><b>{{dbm(current.status==='Online' && current.quality==='ok'?current[key]:null)}}</b></div></div>
+<div class="row between"><small>Optik: {{current.optical_time?stamp(current.optical_time)+' WIB':'—'}} · {{current.details?.model||'Model belum terbaca'}}</small><small>{{current.uptime_seconds!=null?'Uptime '+Math.floor(Number(current.uptime_seconds)/3600)+'j '+Math.floor(Number(current.uptime_seconds)%3600/60)+'m':''}}</small></div>
+<div v-if="current.last_reason || current.details?.last_deregister_raw" class="log"><span>Alasan putus terakhir (riwayat)</span><b>{{current.last_reason||'—'}}</b></div>
+<small v-if="current.details?.clock_quality==='unverified'">Jam perangkat belum terverifikasi. Register: {{current.details?.last_register_raw||'—'}} · Putus: {{current.details?.last_deregister_raw||'—'}} (mentah OLT).</small>
+<div v-if="binding" class="log"><span>PPPoE terikat / sesi</span><b>{{binding.confirmed_pppoe||'Belum terikat'}} · {{binding.session_status==='online'?'Online':binding.session_status==='offline'?'Offline':'Belum terverifikasi'}}</b></div>
+<div v-if="binding?.binding_conflict" role="status">Konflik binding. Perlu pemeriksaan admin.</div>
+<div v-if="binding?.acs_candidates?.length || binding?.legacy_candidates?.length"><small>Kandidat identitas (bukan binding)</small>
+<div class="log" v-for="(c,i) in binding.acs_candidates" :key="'acs-'+i"><span>ACS · {{c.observed_at?stamp(c.observed_at)+' WIB':'Waktu parameter tidak tersedia'}}</span><b>{{c.username}}</b></div>
+<div class="log" v-for="c in binding.legacy_candidates" :key="'legacy-'+c"><span>Arsip GIS</span><b>{{c}}</b></div></div>
 <div class="row between"><h2>Riwayat RX ONU</h2><div class="switcher"><button v-for="h in [1,6,24]" :key="h" :aria-pressed="hours===h" @click="hours=h;cursor=undefined">{{h}} jam</button></div></div>
 <template v-if="valid.length">
 <div class="plot"><div><small>{{top}}</small><small>dBm</small><small>{{bottom}}</small></div>
@@ -72,7 +82,7 @@ function inspect(e:PointerEvent){
 </template>
 <p v-else>Tidak ada pembacaan RX valid pada rentang ini.</p>
 <div class="pair"><section><h2>3 diskoneksi terakhir</h2><small>30 hari · WIB</small>
-<div class="log" v-for="e in data.events" :key="e.time"><span>{{stamp(e.time)}}</span><b>{{e.reason||'Alasan tidak tercatat'}}</b></div>
+<div class="log" v-for="e in data.events" :key="e.time"><span>{{e.window_start?stamp(e.window_start)+' – ':''}}{{stamp(e.time)}}</span><b>{{e.reason||'Alasan tidak tercatat'}}</b></div>
 <p v-if="!data.events.length">Tidak ada transisi online ke offline yang tercatat.</p></section>
 <section><h2>GenieACS</h2><div class="log"><span>Model</span><b>{{acsDetail?.model||acs?.[0]||'—'}}</b></div><div class="log"><span>Kontak terakhir</span><b>{{stamp(acsDetail?.inform||acs?.[2])}}</b></div>
 <OpticalReadings v-if="acsDetail" :optical="acsDetail.optical"/>

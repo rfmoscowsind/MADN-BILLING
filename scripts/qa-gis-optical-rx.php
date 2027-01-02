@@ -125,8 +125,8 @@ if (in_array('--postgres', $argv, true)) {
     opticalCheck(($identity['database'] ?? null) === 'madn_m0_1_qa_restore_m0a_20261231T051448Z_189558' && ($identity['username'] ?? null) === 'madnqa' && ($identity['address'] ?? null) === null && ($identity['port'] ?? null) === null && in_array($identity['recovery'] ?? null, [false, 0, '0', 'f'], true), 'PostgreSQL identity is not approved local scratch socket/database.');
     $pg->beginTransaction();
     try {
-        $pg->exec("CREATE TEMP TABLE olt_samples (olt_id text, pon_id integer, onu_id integer, serial text, quality text, rx_onu_dbm double precision, sampled_at timestamptz) ON COMMIT DROP");
-        $ins = $pg->prepare("INSERT INTO olt_samples VALUES ('OLT-QA',1,?,?,?, ?, now() + CAST(? AS integer) * interval '1 second')");
+        $pg->exec("CREATE TEMP TABLE olt_samples (olt_id text, pon_id integer, onu_id integer, serial text, quality text, rx_onu_dbm double precision, sampled_at timestamptz, status text DEFAULT 'online', optical_sampled_at timestamptz) ON COMMIT DROP");
+        $ins = $pg->prepare("INSERT INTO olt_samples (olt_id,pon_id,onu_id,serial,quality,rx_onu_dbm,sampled_at) VALUES ('OLT-QA',1,?,?,?, ?, now() + CAST(? AS integer) * interval '1 second')");
         $add = static function(int $onu,string $serial,string $quality,?float $rx,int $sec) use($ins): void {$ins->execute([$onu,$serial,$quality,$rx,$sec]);};
         $add(201, " \v\tabcd-1234\f\r\n", 'ok', -22.5, -60);
         $add(202, 'BADNEWER1', 'ok', -20.0, -120); $add(202, 'BADNEWER1', 'bad', -21.0, -30);

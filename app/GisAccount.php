@@ -164,28 +164,23 @@ final class GisAccount
         if ($a['serial']) try {
             $db=new PDO(trim(file_get_contents('/etc/madn-telemetry/dsn')));
             $db->exec("SET statement_timeout='3s'");
-            $q=$db->prepare("WITH latest AS (
-                SELECT DISTINCT ON (olt_id,pon_id,onu_id) serial,sampled_at,quality,status,tx_onu_dbm,rx_onu_dbm
-                FROM olt_samples WHERE sampled_at BETWEEN now()-interval '15 minutes' AND now()
-                ORDER BY olt_id,pon_id,onu_id,sampled_at DESC)
-                SELECT * FROM latest WHERE upper(btrim(serial))=?");
-            $q->execute([$a['serial']]);
-            $hits=$q->fetchAll(PDO::FETCH_ASSOC);
-            if (count($hits)===1 && $hits[0]['quality']==='ok' && strtolower($hits[0]['status'])==='online') {
-                $optical=array_intersect_key($hits[0],array_flip(['sampled_at','rx_onu_dbm','tx_onu_dbm']));
+            $hits=array_values(array_filter(Telemetry::currentOltRows($db),fn($r)=>strtoupper(trim($r['serial']??''))===$a['serial'] && $r['counted']));
+            $hit=count($hits)===1?$hits[0]:null;
+            if ($hit && $hit['status']==='Online' && $hit['reconciliation']==='observed') {
+                $optical=['sampled_at'=>$hit['optical_time'],'rx_onu_dbm'=>$hit['rx'],'tx_onu_dbm'=>$hit['tx']];
             }
-            if (count($hits)<=1) {
+            if ($hit && $hit['reconciliation']==='observed') {
                 $q=$db->prepare("WITH observations AS (
                 SELECT olt_id,pon_id,onu_id,status,reason,sampled_at,
-                    lag(status) OVER w AS prev,lag(sampled_at) OVER w AS seen
+                    lag(status) OVER w AS prev,lag(sampled_at) OVER w AS seen,quality,lag(quality) OVER w AS prev_quality
                 FROM olt_samples
                 WHERE sampled_at BETWEEN now()-interval '30 days' AND now()
-                    AND upper(btrim(serial))=? AND sampled_at>=?::timestamptz
+                    AND upper(btrim(serial))=? AND sampled_at>=?::timestamptz AND upper(olt_id)=? AND pon_id=? AND onu_id=?
                 WINDOW w AS (PARTITION BY olt_id,pon_id,onu_id ORDER BY sampled_at))
-                SELECT upper(olt_id) AS olt,pon_id,onu_id,reason,sampled_at FROM observations
-                WHERE status='offline' AND prev='online' AND sampled_at-seen<=interval '15 minutes'
+                SELECT upper(olt_id) AS olt,pon_id,onu_id,reason,sampled_at,seen AS window_start FROM observations
+                WHERE status='offline' AND prev='online' AND quality='ok' AND prev_quality='ok' AND sampled_at-seen<=interval '15 minutes'
                 ORDER BY sampled_at DESC LIMIT 3");
-                $q->execute([$a['serial'],$since]);
+                $q->execute([$a['serial'],$since,$hit['olt'],$hit['pon'],$hit['onu']]);
                 $disconnects=$q->fetchAll(PDO::FETCH_ASSOC);
             }
         } catch (Throwable) { $errors[]='Data OLT tidak lengkap'; }

@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS collector_settings (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO collector_settings (name, interval_seconds) VALUES
-    ('routeros', 10), ('acs', 60), ('olt_global', 300), ('olt_hsgq', 300)
+    ('routeros', 10), ('acs', 60), ('olt_global', 60), ('olt_hsgq', 300)
 ON CONFLICT (name) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS collector_status (
@@ -54,6 +54,9 @@ CREATE TABLE IF NOT EXISTS olt_samples (
     quality text NOT NULL DEFAULT 'ok',
     PRIMARY KEY (sampled_at, olt_id, pon_id, onu_id)
 );
+ALTER TABLE olt_samples ADD COLUMN IF NOT EXISTS details jsonb;
+ALTER TABLE olt_samples ADD COLUMN IF NOT EXISTS uptime_seconds bigint;
+ALTER TABLE olt_samples ADD COLUMN IF NOT EXISTS optical_sampled_at timestamptz;
 SELECT create_hypertable('olt_samples', 'sampled_at', chunk_time_interval => INTERVAL '1 day', if_not_exists => TRUE);
 CREATE INDEX IF NOT EXISTS olt_samples_latest_idx ON olt_samples (olt_id, pon_id, onu_id, sampled_at DESC);
 CREATE INDEX IF NOT EXISTS olt_samples_serial_idx ON olt_samples (serial, sampled_at DESC);
@@ -67,6 +70,7 @@ CREATE TABLE IF NOT EXISTS acs_samples (
     quality text NOT NULL DEFAULT 'ok',
     PRIMARY KEY (sampled_at, serial)
 );
+ALTER TABLE acs_samples ADD COLUMN IF NOT EXISTS pppoe_candidates jsonb;
 SELECT create_hypertable('acs_samples', 'sampled_at', chunk_time_interval => INTERVAL '1 day', if_not_exists => TRUE);
 CREATE INDEX IF NOT EXISTS acs_samples_latest_idx ON acs_samples (serial, sampled_at DESC);
 

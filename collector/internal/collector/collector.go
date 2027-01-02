@@ -11,9 +11,11 @@ import (
 )
 
 type Collector struct {
-	cfg    Config
-	store  *Store
-	logger *slog.Logger
+	cfg               Config
+	store             *Store
+	logger            *slog.Logger
+	globalLastOptical time.Time
+	globalOptics      map[[2]int]OLTSample
 }
 
 func New(cfg Config, store *Store, logger *slog.Logger) *Collector {
@@ -122,7 +124,7 @@ func defaultInterval(source string) time.Duration {
 	switch source {
 	case "routeros":
 		return 10 * time.Second
-	case "acs":
+	case "acs", "olt_global":
 		return 60 * time.Second
 	default:
 		return 5 * time.Minute
@@ -212,11 +214,50 @@ func (c *Collector) collectACS(ctx context.Context) (int, error) {
 }
 
 func (c *Collector) collectGlobal(ctx context.Context) (int, error) {
-	samples, err := readGlobal(ctx, c.cfg)
+	withOptical := time.Since(c.globalLastOptical) >= 5*time.Minute
+	samples, err := readGlobal(ctx, c.cfg, withOptical)
 	if err != nil {
+		c.globalOptics = nil
+		c.globalLastOptical = time.Time{}
 		return 0, err
 	}
-	return len(samples), c.store.InsertOLT(ctx, samples)
+	if c.globalOptics == nil {
+		c.globalOptics = map[[2]int]OLTSample{}
+	}
+	// Cache only while the same serial is continuously observed online.
+	// The real optical timestamp travels with the cached value; history deduplicates it.
+	c.globalOptics = reuseGlobalOptics(samples, c.globalOptics, withOptical)
+	if err := c.store.InsertOLT(ctx, samples); err != nil {
+		c.globalOptics = nil
+		c.globalLastOptical = time.Time{}
+		return 0, err
+	}
+	if withOptical {
+		c.globalLastOptical = time.Now()
+	}
+	return len(samples), nil
+}
+
+func reuseGlobalOptics(samples []OLTSample, previous map[[2]int]OLTSample, withOptical bool) map[[2]int]OLTSample {
+	next := map[[2]int]OLTSample{}
+	for i := range samples {
+		s := &samples[i]
+		if s.Status != "online" || s.Serial == nil || *s.Serial == "" {
+			continue
+		}
+		key := [2]int{s.PON, s.ONU}
+		if !withOptical {
+			p, ok := previous[key]
+			if ok && p.Serial != nil && *p.Serial == *s.Serial && p.OpticalAt != nil &&
+				!p.OpticalAt.After(s.At) && s.At.Sub(*p.OpticalAt) <= 10*time.Minute {
+				s.RXONU, s.TXONU, s.RXOLT, s.OpticalAt = p.RXONU, p.TXONU, p.RXOLT, p.OpticalAt
+			}
+		}
+		if s.OpticalAt != nil {
+			next[key] = *s
+		}
+	}
+	return next
 }
 
 func (c *Collector) collectHSGQ(ctx context.Context) (int, error) {

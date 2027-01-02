@@ -19,46 +19,50 @@ type Store struct {
 }
 
 type TrafficSample struct {
-	At              time.Time
-	SourceKey       string
-	Identity        string
-	Method          string
-	SourceID        string
-	Target          *string
-	TxBytes         int64
-	RxBytes         int64
-	TxBPS           *int64
-	RxBPS           *int64
-	TxDelta         *int64
-	RxDelta         *int64
-	UptimeSeconds   *int64
-	Online          *bool
+	At               time.Time
+	SourceKey        string
+	Identity         string
+	Method           string
+	SourceID         string
+	Target           *string
+	TxBytes          int64
+	RxBytes          int64
+	TxBPS            *int64
+	RxBPS            *int64
+	TxDelta          *int64
+	RxDelta          *int64
+	UptimeSeconds    *int64
+	Online           *bool
 	DisconnectReason *string
-	Quality         string
+	Quality          string
 }
 
 type OLTSample struct {
-	At        time.Time
-	OLTID     string
-	Vendor    string
-	PON       int
-	ONU       int
-	Serial    *string
-	Status    string
-	RawStatus *string
-	RXONU     *float64
-	TXONU     *float64
-	RXOLT     *float64
-	Reason    *string
-	Quality   string
+	At            time.Time
+	OLTID         string
+	Vendor        string
+	PON           int
+	ONU           int
+	Serial        *string
+	Status        string
+	RawStatus     *string
+	RXONU         *float64
+	TXONU         *float64
+	RXOLT         *float64
+	Reason        *string
+	Details       map[string]string
+	UptimeSeconds *int64
+	OpticalAt     *time.Time
+	Quality       string
 }
 
 type ACSSample struct {
-	At          time.Time
-	Serial      string
-	ProductClass *string
-	Manufacturer *string
-	LastInform  *time.Time
+	At              time.Time
+	Serial          string
+	ProductClass    *string
+	Manufacturer    *string
+	LastInform      *time.Time
+	PPPoECandidates []PPPoEEvidence
 }
 
 func OpenStore(ctx context.Context, dsn string) (*Store, error) {
@@ -153,11 +157,11 @@ func (s *Store) InsertOLT(ctx context.Context, samples []OLTSample) error {
 	rows := make([][]any, 0, len(samples))
 	for _, x := range samples {
 		rows = append(rows, []any{x.At, x.OLTID, x.Vendor, x.PON, x.ONU, x.Serial, x.Status,
-			x.RawStatus, x.RXONU, x.TXONU, x.RXOLT, x.Reason, x.Quality})
+			x.RawStatus, x.RXONU, x.TXONU, x.RXOLT, x.Reason, x.Quality, x.Details, x.UptimeSeconds, x.OpticalAt})
 	}
 	_, err := s.pool.CopyFrom(ctx, pgx.Identifier{"olt_samples"}, []string{
 		"sampled_at", "olt_id", "vendor", "pon_id", "onu_id", "serial", "status", "raw_status",
-		"rx_onu_dbm", "tx_onu_dbm", "rx_olt_dbm", "reason", "quality",
+		"rx_onu_dbm", "tx_onu_dbm", "rx_olt_dbm", "reason", "quality", "details", "uptime_seconds", "optical_sampled_at",
 	}, pgx.CopyFromRows(rows))
 	return err
 }
@@ -168,10 +172,10 @@ func (s *Store) InsertACS(ctx context.Context, samples []ACSSample) error {
 	}
 	rows := make([][]any, 0, len(samples))
 	for _, x := range samples {
-		rows = append(rows, []any{x.At, x.Serial, x.ProductClass, x.Manufacturer, x.LastInform, "ok"})
+		rows = append(rows, []any{x.At, x.Serial, x.ProductClass, x.Manufacturer, x.LastInform, "ok", x.PPPoECandidates})
 	}
 	_, err := s.pool.CopyFrom(ctx, pgx.Identifier{"acs_samples"}, []string{
-		"sampled_at", "serial", "product_class", "manufacturer", "last_inform", "quality",
+		"sampled_at", "serial", "product_class", "manufacturer", "last_inform", "quality", "pppoe_candidates",
 	}, pgx.CopyFromRows(rows))
 	return err
 }
