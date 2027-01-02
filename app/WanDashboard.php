@@ -27,9 +27,16 @@ final class WanDashboard
         $client=new Client(['host'=>$s->host,'port'=>$s->port,'user'=>$s->username,
             'pass'=>decrypt($s->password,false),'attempts'=>1,'timeout'=>3,'socket_timeout'=>4]);
         $items=$client->query((new Query('/interface/print'))->equal('.proplist','name,running,rx-byte,tx-byte'))->read();
+        $resource=null;
+        try {
+            $r=$client->query((new Query('/system/resource/print'))->equal('.proplist','cpu-load,total-memory,free-memory,uptime'))->read()[0]??[];
+            if (isset($r['cpu-load'],$r['total-memory'],$r['free-memory'],$r['uptime']) && $r['total-memory']>0) {
+                $resource=['cpu'=>(int)$r['cpu-load'],'ram'=>round(100*(1-$r['free-memory']/$r['total-memory']),1),'uptime'=>$r['uptime']];
+            }
+        } catch (\Throwable) { /* Keep WAN samples when resource access is unavailable. */ }
         $state=self::state();
         $time=microtime(true);
-        $next=['time'=>$time,'links'=>[],'series'=>array_values(array_filter($state['series']??[],fn($p)=>$p['at']>$time-600))];
+        $next=['resource'=>$resource,'time'=>$time,'links'=>[],'series'=>array_values(array_filter($state['series']??[],fn($p)=>$p['at']>$time-600))];
         $point=['at'=>$time,'rates'=>[]];
         foreach ($items as $item) {
             $name=$item['name']??'';
@@ -58,6 +65,6 @@ final class WanDashboard
     public static function chart(): array
     {
         $s=self::state();
-        return ['time'=>$s['time']??null,'links'=>array_map(fn($l)=>$l['running'],$s['links']??[]),'series'=>$s['series']??[]];
+        return ['resource'=>$s['resource']??null,'time'=>$s['time']??null,'links'=>array_map(fn($l)=>$l['running'],$s['links']??[]),'series'=>$s['series']??[]];
     }
 }
