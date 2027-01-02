@@ -53,7 +53,7 @@ onMounted(refresh)
 
 <template>
 <section class="wide isolation">
-<header class="top"><div><h1>Isolir</h1><p>Kelola status jatuh tempo dan uji alur H+2.</p></div><button :disabled="!!busy" @click="refresh">Segarkan</button></header>
+<header class="top"><div><h1>Isolir</h1><p>Kelola status jatuh tempo dan uji alur H+2.</p></div><div class="top-actions"><a class="preview" href="/mikrotik/isolation/login.html" target="_blank" rel="noopener">Preview halaman pelanggan</a><button :disabled="!!busy" @click="refresh">Segarkan</button></div></header>
 <div class="banner"><b>QA · simulasi</b><span>Aksi di halaman ini hanya mengubah skenario QA. MikroTik dan akses pelanggan tidak disentuh.</span></div>
 <p v-if="error" class="error" role="alert">{{error}}</p><p v-if="notice" class="notice" role="status">{{notice}}</p>
 <div class="summary"><article><small>Calon isolir · H+2</small><b>{{eligible}}</b></article><article><small>Perlu diperiksa</small><b>{{holds}}</b></article><article><small>Isolir simulasi</small><b>{{isolated}}</b></article><article><small>Akun uji</small><b>#{{testId||'—'}}</b></article></div>
@@ -86,7 +86,7 @@ onMounted(refresh)
 <style scoped>
 .isolation{min-width:0;padding:16px;background:#fff;border-radius:12px;color:#172d41}
 .top,.between{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-h1{font-size:19px;margin:0}h2{font-size:15px;margin:0}p{margin:5px 0;color:#526678}
+h1{font-size:19px;margin:0}h2{font-size:15px;margin:0}p{margin:5px 0;color:#526678}.top-actions{display:flex;align-items:center;gap:8px}.preview{color:#087e72;text-decoration:none;font-size:12px;font-weight:650;border:1px solid #cbd8de;border-radius:7px;padding:7px 9px}
 .banner{display:flex;gap:10px;align-items:center;background:#eef6f6;border:1px solid #d6e9e8;border-radius:8px;padding:10px 12px;margin:14px 0;font-size:13px}
 .banner b{color:#075e59;white-space:nowrap}.summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:12px 0}
 .summary article{border:1px solid #e1e9ed;border-radius:9px;padding:11px;display:flex;flex-direction:column;gap:5px}.summary small,td small,.history small{color:#617381;font-size:12px}
@@ -95,5 +95,5 @@ button:disabled{opacity:.55;cursor:wait}.primary{background:#0c756d;color:#fff;b
 .table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;min-width:960px}th,td{text-align:left;vertical-align:top;padding:10px 8px;border-bottom:1px solid #e5ecef;font-size:12px}
 th{background:#f2f6f7;color:#405767;white-space:nowrap}td small{display:block;margin-top:4px}tr.test{background:#f3fbf9}.state{font-weight:600}.blocked,.hold,.error{color:#a13c28}.actions{display:flex;gap:5px;flex-wrap:wrap;min-width:155px}.actions>span{color:#617381}
 .history{margin-top:18px}.event{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid #edf1f3;padding:8px 0;font-size:12px}.event span{color:#617381}.notice{color:#075e59}
-@media(max-width:720px){.summary{grid-template-columns:repeat(2,minmax(0,1fr))}.banner{align-items:flex-start;flex-direction:column}.event{flex-direction:column}}
+@media(max-width:720px){.top-actions{width:100%}.summary{grid-template-columns:repeat(2,minmax(0,1fr))}.banner{align-items:flex-start;flex-direction:column}.event{flex-direction:column}}
 </style>
