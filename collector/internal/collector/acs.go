@@ -25,7 +25,9 @@ func readACS(ctx context.Context, cfg Config) ([]ACSSample, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.SetBasicAuth(cfg.ACSUser, cfg.ACSPass)
+	if cfg.ACSUser != "" {
+		req.SetBasicAuth(cfg.ACSUser, cfg.ACSPass)
+	}
 	req.Header.Set("Accept", "application/json")
 	client := &http.Client{Timeout: cfg.HTTPTimeout}
 	resp, err := client.Do(req)

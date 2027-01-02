@@ -15,7 +15,7 @@ The polling intervals are read from collector_settings and refreshed every 10 se
 
 Copy config.env.example to /etc/madn-collector/collector.env on the collector host, then fill private values there. Never commit a live environment file. The PostgreSQL DSN uses client-certificate authentication and sslmode=verify-full.
 
-The collector requires a dedicated RouterOS user with only read,api, scoped to the collector address; an ACS NBI account with read access; an OLT read-only account; and an SNMP read-only community. Store all credentials in the root-owned environment file.
+The collector requires a dedicated RouterOS user with only read,api, scoped to the collector address; an ACS NBI account with read access (existing isolated private-IP NBI without authentication requires explicit ACS_ALLOW_UNAUTHENTICATED=true); an OLT read-only account; and an SNMP read-only community. Store all credentials in the root-owned environment file.
 
 ## Install and verify
 
@@ -28,3 +28,5 @@ Apply the Timescale schema with:
     madn-collector --migrate
 
 Production rollout is gated on per-vendor fixtures, live source readback, retention verification, and the application read path. This collector is not a provisioning service.
+
+Existing appliances with a self-signed certificate or missing SAN can use an operator-provisioned exact leaf SHA256 GLOBAL_CERT_SHA256. A configured pin is verified even if the generic TLS verification switch is false; cross-origin redirects are rejected. Do not disable validation to work around a mismatched pin.

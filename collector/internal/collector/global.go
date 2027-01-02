@@ -1,8 +1,11 @@
 package collector
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"html"
@@ -45,13 +48,14 @@ func readGlobal(ctx context.Context, cfg Config, withOptical bool) ([]OLTSample,
 		return nil, errors.New("GLOBAL_OLT_URL must be an absolute HTTP(S) URL")
 	}
 	jar, _ := cookiejar.New(nil)
-	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
-	if !cfg.GlobalTLSVerify {
-		transport.TLSClientConfig.InsecureSkipVerify = true
+	transport, err := globalTransport(cfg, base)
+	if err != nil {
+		return nil, err
 	}
+	defer transport.CloseIdleConnections()
 	client := &http.Client{Jar: jar, Transport: transport, Timeout: cfg.HTTPTimeout, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 8 {
-			return errors.New("Global OLT redirect limit reached")
+		if req.URL.Host != base.Host || req.URL.Scheme != base.Scheme || len(via) >= 8 {
+			return errors.New("Global OLT redirect outside configured origin or limit reached")
 		}
 		return nil
 	}}
@@ -257,6 +261,32 @@ func parseGlobalDuration(raw string) *int64 {
 	}
 	total := days*86400 + n[0]*3600 + n[1]*60 + n[2]
 	return &total
+}
+
+func globalTransport(cfg Config, base *url.URL) (*http.Transport, error) {
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
+	if cfg.GlobalCertSHA256 != "" {
+		pin, err := hex.DecodeString(cfg.GlobalCertSHA256)
+		if err != nil || len(pin) != sha256.Size || base.Scheme != "https" {
+			return nil, errors.New("invalid Global HTTPS certificate SHA256 pin")
+		}
+		// Existing appliances may lack a valid SAN. The configured exact leaf
+		// fingerprint replaces CA/hostname validation; never silently disable it.
+		tlsConfig.InsecureSkipVerify = true
+		tlsConfig.VerifyConnection = func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 {
+				return errors.New("Global certificate missing")
+			}
+			actual := sha256.Sum256(cs.PeerCertificates[0].Raw)
+			if !bytes.Equal(actual[:], pin) {
+				return errors.New("Global certificate mismatch")
+			}
+			return nil
+		}
+	} else if !cfg.GlobalTLSVerify {
+		tlsConfig.InsecureSkipVerify = true
+	}
+	return &http.Transport{TLSClientConfig: tlsConfig}, nil
 }
 
 func doOLTRequest(client *http.Client, req *http.Request) ([]byte, error) {
