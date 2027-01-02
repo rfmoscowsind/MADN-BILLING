@@ -159,6 +159,35 @@ final class Telemetry
         return compact('current','samples','events','binding');
     }
 
+    private static function connections(): array
+    {
+        $active=null;
+        $router=DB::table('network_sources')->where('kind','router')->first();
+        if ($router && !$router->failed && $router->snapshot && $router->synced_at && abs(time()-strtotime($router->synced_at))<=min(120,(int)$router->seconds+25)) {
+            try {
+                $rows=\Illuminate\Support\Facades\Crypt::decrypt($router->snapshot);
+                $active=[];
+                foreach ($rows as $row) {
+                    if (str_starts_with($row[0],'PPPoE · ')) $active[substr($row[0],strlen('PPPoE · '))]=true;
+                }
+            } catch (\Throwable) { $active=null; }
+        }
+        $rows=DB::table('users as u')->where('u.is_admin',false)
+            ->leftJoin('subscriptions as s','s.user_id','=','u.id')
+            ->leftJoin('devices as d','d.subscription_id','=','s.id')
+            ->get(['u.id','d.method','d.identity','d.bound_at']);
+        // A customer is offline only when every location is confirmed offline.
+        $states=[];
+        foreach ($rows as $row) {
+            $known=$active!==null && $row->bound_at && $row->method==='PPPoE' && $row->identity!==null && $row->identity!=='';
+            $state=$known ? (isset($active[$row->identity]) ? 2 : 0) : 1;
+            $states[$row->id]=max($states[$row->id]??0,$state);
+        }
+        $n=array_count_values($states);
+        return ['total'=>count($states),'online'=>$n[2]??0,'offline'=>$n[0]??0,'unknown'=>$n[1]??0,
+            'at'=>$active===null?null:$router->synced_at];
+    }
+
     public static function read(string $action): array
     {
         $db = new PDO(trim(file_get_contents('/etc/madn-telemetry/dsn')));
@@ -169,10 +198,11 @@ final class Telemetry
             $oltRows=self::currentOltRows($db,$sources);
             $events=$db->query("WITH observations AS (
                 SELECT olt_id,pon_id,onu_id,serial,reason,status,sampled_at,quality,
-                lag(status) OVER w AS prev,lag(sampled_at) OVER w AS seen,lag(quality) OVER w AS prev_quality
+                lag(status) OVER w AS prev,lag(sampled_at) OVER w AS seen,lag(quality) OVER w AS prev_quality,
+                min(sampled_at) FILTER(WHERE status='online' AND quality='ok') OVER (w ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS recovered
                 FROM olt_samples WHERE sampled_at>now()-interval '24 hours'
                 WINDOW w AS (PARTITION BY olt_id,pon_id,onu_id,upper(btrim(serial)) ORDER BY sampled_at))
-                SELECT upper(olt_id) AS olt,pon_id,onu_id,serial,reason,sampled_at,seen AS window_start
+                SELECT upper(olt_id) AS olt,pon_id,onu_id,serial,reason,sampled_at,seen AS window_start,recovered
                 FROM observations WHERE status='offline' AND prev='online' AND quality='ok' AND prev_quality='ok'
                 AND serial IS NOT NULL AND sampled_at-seen<=interval '15 minutes' ORDER BY sampled_at DESC LIMIT 50")
                 ->fetchAll(PDO::FETCH_ASSOC);
@@ -193,6 +223,7 @@ final class Telemetry
                 $matches=$people[strtoupper(trim($event['serial']??''))]??[];
                 $events[$i]['customer']=count($matches)===1?$matches[0]:null;
             }
+            $connections=self::connections();
             $wan=WanDashboard::chart();
             $sessions=$db->query("SELECT count(*) FILTER(WHERE method='PPPoE' AND online) AS active,
                 count(*) FILTER(WHERE method='IPoE/Static') AS queues,max(sampled_at) AS at
@@ -201,10 +232,10 @@ final class Telemetry
             $olts=[]; $counts=['online'=>0,'offline'=>0,'unknown'=>0];
             foreach ($oltRows as $r) {
                 $name=$r['olt']; $state=strtolower($r['status']);
-                $olts[$name]??=['name'=>$name,'at'=>$r['time'],'online'=>0,'offline'=>0,'unknown'=>0,'weak'=>0,'duplicates'=>0,'registrations'=>0];
+                $olts[$name]??=['name'=>$name,'at'=>$r['time'],'online'=>0,'offline'=>0,'unknown'=>0,'weak'=>0,'duplicates'=>0,'registrations'=>0,'total'=>0];
                 $olts[$name]['registrations']++;
                 if ($r['reconciliation']==='duplicate_registration') $olts[$name]['duplicates']++;
-                else $olts[$name][$state]++;
+                else { $olts[$name][$state]++; $olts[$name]['total']++; }
                 if ($r['status']==='Online' && is_numeric($r['rx']) && (float)$r['rx'] < -27) $olts[$name]['weak']++;
                 if ($r['counted']) $counts[$state]++;
             }
@@ -218,7 +249,7 @@ final class Telemetry
                 FROM traffic_samples WHERE sampled_at>now()-interval '10 minutes'
                 AND method IN ('PPPoE','IPoE/Static') AND tx_bps IS NOT NULL AND rx_bps IS NOT NULL
                 GROUP BY sampled_at ORDER BY sampled_at")->fetchAll(PDO::FETCH_ASSOC);
-            return compact('wan','sessions','olts','counts','events','money','sources','traffic');
+            return compact('connections','wan','sessions','olts','counts','events','money','sources','traffic');
         }
         if ($action === 'olt') {
             return ['sources'=>$sources,'rows'=>self::currentOltRows($db,$sources)];
