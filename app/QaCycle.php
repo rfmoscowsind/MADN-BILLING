@@ -27,7 +27,7 @@ final class QaCycle
 
     public static function callback(Request $r): array
     {
-        abort_unless(app()->environment('local','testing'),404);
+        abort_unless(BillingMode::simulator(),404);
         abort_unless(hash_equals(self::signature($r->getContent()), (string)$r->header('X-Callback-Signature')),403);
         $data=$r->json()->all();
         abort_unless(is_string($data['reference']??null) && \Illuminate\Support\Str::isUuid($data['reference'])
@@ -53,15 +53,12 @@ final class QaCycle
         if($s->billing_mode==='postpaid')return ['blocked'=>false,'dispatch_at'=>null,'next_due'=>$s->due_date];
         $today=Day::parse($row->clock_date??'today','Asia/Jakarta');
         $due=Day::parse($s->due_date??'today','Asia/Jakarta');
-        $base=$today->gt($due)?$today:$due;
-        $anchor=$today->gt($due)?$today->day:($s->due_day_anchor?:$due->day);
-        $next=$base->startOfMonth()->addMonth();
-        return ['blocked'=>false,'dispatch_at'=>null,'next_due'=>$next->setDay(min($anchor,$next->daysInMonth))->toDateString()];
+        return ['blocked'=>false,'dispatch_at'=>null,'next_due'=>Invoices::renewal($due,$today)->toDateString()];
     }
 
     public static function tick(bool $dispatch=true): void
     {
-        abort_unless(app()->environment('local','testing'),404);
+        abort_unless(BillingMode::simulator(),404);
         $quotes=self::quotes()->toSql();
         DB::update("UPDATE qa_scenarios q SET blocked=(q.payment <> 'PAID' AND
             COALESCE(q.clock_date,(now() AT TIME ZONE 'Asia/Jakarta')::date)>=s.due_date+2)

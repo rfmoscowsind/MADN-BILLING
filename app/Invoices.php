@@ -7,20 +7,28 @@ use Illuminate\Support\Facades\DB;
 
 final class Invoices
 {
-    public static function boundary(CarbonImmutable $start,int $anchor):CarbonImmutable {
-        $month=$start->startOfMonth()->addMonth();
-        return $month->setDay(min($anchor,$month->daysInMonth));
+    public const PERIOD_DAYS = 30;
+
+    public static function boundary(CarbonImmutable $start): CarbonImmutable
+    {
+        return $start->setTimezone('Asia/Jakarta')->startOfDay()->addDays(self::PERIOD_DAYS);
+    }
+
+    public static function renewal(CarbonImmutable $due, CarbonImmutable $paid): CarbonImmutable
+    {
+        return self::boundary($paid->greaterThan($due) ? $paid : $due);
     }
 
     public static function issue(): int
     {
-        $until = CarbonImmutable::now('Asia/Jakarta')->addDays(7)->toDateString();
+        $date = CarbonImmutable::today('Asia/Jakarta');
+        $until = $date->addDays(7)->toDateString();
+        $today = $date->toDateString();
 
-        return DB::transaction(function () use ($until) {
+        return DB::transaction(function () use ($until, $today) {
             // ponytail: one global issue lock; shard only if measured scheduling contention requires it.
             DB::selectOne('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['madn-billing-invoice-issue']);
 
-            $today=CarbonImmutable::today('Asia/Jakarta')->toDateString();
             $issued=0;
             foreach(DB::table('subscriptions')->where('billing_mode','postpaid')->where('price','>',0)
                 ->where('period_end','<=',$today)->orderBy('id')->lockForUpdate()->get() as $s){
@@ -31,7 +39,7 @@ final class Invoices
                         'terms_days'=>$s->terms_days,'period_start'=>$s->period_start,'period_end'=>$s->period_end,'due_date'=>$s->due_date]);
                     $issued++;
                     $s->period_start=$s->period_end;
-                    $end=self::boundary(CarbonImmutable::parse($s->period_start,'Asia/Jakarta'),$s->due_day_anchor);
+                    $end=self::boundary(CarbonImmutable::parse($s->period_start,'Asia/Jakarta'));
                     $s->period_end=$end->toDateString();
                     $s->due_date=$end->addDays($s->terms_days)->toDateString();
                     DB::table('subscriptions')->where('id',$s->id)->update(['period_start'=>$s->period_start,
@@ -60,21 +68,18 @@ final class Invoices
             abort_if(DB::table('transfer_proofs')->where('invoice_id',$id)->whereNull('reviewed_at')->exists(),409,'Verifikasi bukti transfer terlebih dahulu.');
             $s = DB::table('subscriptions')->where('id', $bill->subscription_id)->lockForUpdate()->first();
             if($bill->billing_mode==='postpaid'){
-                abort_unless($s && $s->user_id===$bill->user_id,409);
+                abort_unless($s && $s->billing_mode==='postpaid' && $s->user_id===$bill->user_id,409);
                 DB::table('manual_payments')->insert(['method'=>$method, 'invoice_id'=>$id,'amount'=>$amount,'reference'=>$ref,
                     'verified_by'=>$actor,'next_due'=>$s->due_date]);
                 return;
             }
-            abort_unless($s && (int) $s->user_id === (int) $bill->user_id && $s->due_date === $bill->due_date, 409, 'Periksa perubahan langganan.');
+            abort_unless($s && $s->billing_mode==='prepaid' && (int) $s->user_id === (int) $bill->user_id && $s->due_date === $bill->due_date, 409, 'Periksa perubahan langganan.');
             $today = CarbonImmutable::now('Asia/Jakarta')->startOfDay();
             $due = CarbonImmutable::parse($bill->due_date, 'Asia/Jakarta');
-            $late = $today->gt($due);
-            $anchor = $late ? $today->day : ((int) ($s->due_day_anchor ?: $due->day));
-            $next = ($late ? $today : $due)->startOfMonth()->addMonthNoOverflow();
-            $next = $next->setDay(min($anchor, $next->daysInMonth))->toDateString();
+            $next = self::renewal($due, $today)->toDateString();
             DB::table('manual_payments')->insert(['method'=>$method, 'invoice_id' => $id, 'amount' => $amount, 'reference' => $ref,
                 'verified_by' => $actor, 'next_due' => $next]);
-            DB::table('subscriptions')->where('id', $s->id)->update(['due_date' => $next, 'due_day_anchor' => $anchor]);
+            DB::table('subscriptions')->where('id', $s->id)->update(['due_date' => $next]);
         });
     }
 }

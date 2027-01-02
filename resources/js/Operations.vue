@@ -20,7 +20,7 @@ function health(name:string,limit:number){
 }
 const status=ref('')
 function condition(r:any){
- return stale(r.time,900000)?'Data lama':r.status||'Unknown'
+ return stale(r.time,900000)||r.reconciliation==='stale'?'Data lama':r.reconciliation==='duplicate_registration'?'Duplikat':r.reconciliation==='identity_conflict'?'Konflik':r.status||'Unknown'
 }
 function matches(r:any){
  return !status.value||(status.value==='weak'?condition(r)==='Online'&&r.rx!=null&&Number(r.rx)<-27:condition(r)===status.value)
@@ -77,7 +77,7 @@ onUnmounted(()=>clearInterval(timer))
 <input type="search" v-model="query" :placeholder="plans?'Cari paket atau profil':olt?'Cari serial atau ONU':'Nama, IP, akun, paket…'" aria-label="Cari">
 <button class="refresh" aria-label="Muat ulang" title="Muat ulang" :disabled="busy" @click="refresh()"><RefreshCw :size="16"/></button>
 <button v-if="plans" class="primary" :disabled="busy || !profiles.length" @click="draft={billing_mode:'prepaid',terms_days:0,name:'',speed:'',upload_speed:null,price:'',profile:''}"><Plus :size="15"/> Paket</button></div></div>
-<div v-if="olt" class="switcher onu-states"><button v-for="[key,label] in [['','Semua'],['Online','Online'],['Offline','Offline'],['weak','RX < −27 dBm'],['Data lama','Data lama']]" :key="key" :aria-pressed="status===key" @click="status=key">{{label}} · {{rows.filter(r=>(!filter||r.olt===filter)&&(!key||(key==='weak'?condition(r)==='Online'&&r.rx!=null&&Number(r.rx)<-27:condition(r)===key))).length}}</button></div>
+<div v-if="olt" class="switcher onu-states"><button v-for="[key,label] in [['','Semua'],['Online','Online'],['Offline','Offline'],['weak','RX < −27 dBm'],['Unknown','Unknown'],['Duplikat','Duplikat'],['Konflik','Konflik'],['Data lama','Data lama']]" :key="key" :aria-pressed="status===key" @click="status=key">{{label}} · {{rows.filter(r=>(!filter||r.olt===filter)&&(!key||(key==='weak'?condition(r)==='Online'&&r.rx!=null&&Number(r.rx)<-27:condition(r)===key))).length}}</button></div>
 <p role="status" :class="error?'red':'green'">{{error||notice||(busy?'Memuat…':'')}}</p>
 <p v-if="plans && !busy && !profiles.length" class="red">Profil belum terbaca. Periksa koneksi MikroTik di Pengaturan.</p>
 <Modal v-if="draft" :title="draft.id?'Edit paket':'Tambah paket'" :busy="busy" @close="draft=null;error=''">

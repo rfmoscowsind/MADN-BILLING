@@ -66,7 +66,7 @@ public static function handle(Request $r,string $action){
  if($action==='notices')return ['rows'=>$scope(DB::table('local_notices'))->orderByDesc('id')->limit(200)->get()];
  if($action==='read')return ['updated'=>DB::table('local_notices')->where('user_id',$uid)->where('id',$r->integer('id'))->update(['read_at'=>now()])];
  if(!$admin){
-    abort_unless(app()->environment('local') && in_array($action,['my-lab','my-simulate'],true),403);
+    abort_unless(BillingMode::simulator() && in_array($action,['my-lab','my-simulate'],true),403);
     $action=substr($action,3);
  }
  if(in_array($action,['gis-directory','subscription-detail'],true)){
@@ -89,8 +89,8 @@ public static function handle(Request $r,string $action){
             DB::raw('NULL::text AS billing_status'),DB::raw('NULL::double precision AS optical_rx'),
             DB::raw('NULL::timestamptz AS optical_rx_sampled_at'))
         ->orderBy('gp.id')->get();
-        $legacy=[];
-        if(app()->environment('local') && DB::getSchemaBuilder()->hasTable('gis_legacy_customers')){
+        $legacy=[]; $links=SerialLinks::all();
+        if(config('billing.legacy_gis') && DB::getSchemaBuilder()->hasTable('gis_legacy_customers')){
             $profiles=GisAccount::profiles();
             $offset=(int)$rows->max('id');
             foreach(DB::table('gis_legacy_customers')->orderBy('legacy_id')->get() as $point){
@@ -101,7 +101,7 @@ public static function handle(Request $r,string $action){
                     $point->customer_name=$a['name'] ?: $a['code'];
                     $point->customer_id=$a['code'];
                     $point->pppoe=$a['method']==='pppoe'?$a['username']:null;
-                    $point->serial=$a['serial'];
+                    $point->serial=SerialLinks::gpon($a['serial'],$links);
                 }
                 if($point->serial)$legacy[]=['id'=>$point->id,'serial'=>$point->serial];
                 $point->ont_serial=$point->serial;
@@ -114,7 +114,7 @@ public static function handle(Request $r,string $action){
             if ($rows->isNotEmpty()) {
                 $devices = DB::table('gis_points as gp')->join('devices as d', 'd.subscription_id', '=', 'gp.subscription_id')
                     ->where('gp.kind', 'Pelanggan')->whereIn('gp.id', $rows->pluck('id'))->whereNotNull('d.serial')
-                    ->get(['gp.id', 'd.serial'])->map(fn ($device) => (array) $device)->all();
+                    ->get(['gp.id', 'd.serial'])->map(fn ($device) => ['id'=>$device->id,'serial'=>SerialLinks::gpon($device->serial,$links)])->all();
                 $devices=array_merge($devices,$legacy);
                 if ($devices !== []) {
                     $telemetry = new PDO(trim(file_get_contents('/etc/madn-telemetry/dsn')));
@@ -152,7 +152,7 @@ public static function handle(Request $r,string $action){
             $targets=collect($d['outputs'])->pluck('target')->filter(fn($t)=>$t!==null)->map(fn($t)=>(int)$t);
             abort_if($targets->duplicates()->isNotEmpty(),422,'Tujuan output harus unik.');
             $allowed=DB::table('gis_points')->where('parent_id',$node->id)->pluck('id')->push(0);
-            if(app()->environment('local'))$allowed=$allowed->merge(DB::table('gis_legacy_customers')->where('parent_id',$node->id)->pluck('legacy_id')->map(fn($n)=>-$n));
+            if(config('billing.legacy_gis'))$allowed=$allowed->merge(DB::table('gis_legacy_customers')->where('parent_id',$node->id)->pluck('legacy_id')->map(fn($n)=>-$n));
             abort_if($targets->diff($allowed)->isNotEmpty(),422,'Tujuan harus terhubung langsung ke ODP ini.');
             abort_if(abs(array_sum(array_column($d['outputs'],'percent'))-100)>0.001,422,'Total output harus 100%.');
             foreach($d['outputs'] as &$out){
@@ -173,7 +173,7 @@ public static function handle(Request $r,string $action){
     });
  }
  if($action==='drop'){
-    abort_unless($admin && app()->environment('local'),403);
+    abort_unless($admin && config('billing.legacy_gis'),403);
     $d=$r->validate(['id'=>'required|integer|min:1','bends'=>'present|array|max:300','bends.*'=>'array|size:2',
         'bends.*.0'=>'required|numeric|between:-85,85','bends.*.1'=>'required|numeric|between:-180,180']);
     $point=DB::table('gis_legacy_customers')->where('legacy_id',$d['id'])->first();
@@ -261,7 +261,7 @@ public static function handle(Request $r,string $action){
                 $capacityLimit=$parent->capacity===null?null:(int)$parent->capacity;
                 $ratioLimit=$parent->splitter_ratio===null?null:(int)$parent->splitter_ratio;
                 $existing=$nodes->filter(fn($node)=>(int)($node->parent_id??0)===(int)$parent->id && (int)$node->id!==($id??0));
-                $legacyCount=app()->environment('local') && DB::getSchemaBuilder()->hasTable('gis_legacy_customers') ?
+                $legacyCount=config('billing.legacy_gis') && DB::getSchemaBuilder()->hasTable('gis_legacy_customers') ?
                     DB::table('gis_legacy_customers')->where('parent_id',$parent->id)->count() : 0;
                 $used=$existing->count()+1+$legacyCount;
                 if(isset(json_decode($parent->optical??'{}')->local) && $d['kind']==='ODP'){
@@ -285,7 +285,7 @@ public static function handle(Request $r,string $action){
                 $capacityLimit=$capacity===null?null:(int)$capacity;
                 $ratioLimit=$ratio===null?null:(int)$ratio;
                 $used=$children->count();
-                if(app()->environment('local') && DB::getSchemaBuilder()->hasTable('gis_legacy_customers')){
+                if(config('billing.legacy_gis') && DB::getSchemaBuilder()->hasTable('gis_legacy_customers')){
                     $used+=DB::table('gis_legacy_customers')->where('parent_id',$id)->count();
                 }
                 $highestPort=$children->max(fn($node)=>$node->parent_port===null?0:(int)$node->parent_port)??0;
@@ -299,7 +299,7 @@ public static function handle(Request $r,string $action){
             return ['id'=>DB::table('gis_points')->insertGetId($d)];
         });
     }catch(\Illuminate\Database\UniqueConstraintViolationException){abort(409,'Nama, port, atau langganan sudah dipakai.');}
- } abort_unless(app()->environment('local','testing'),404);
+ } abort_unless(BillingMode::simulator(),404);
  if($action==='remind')return ['count'=>LocalNotices::reminders()];
  if($action==='lab')return ['rows'=>DB::table('subscriptions as s')->joinSub(QaCycle::quotes(),'quote','quote.id','=','s.id')->leftJoin('qa_scenarios as q','s.id','=','q.subscription_id')->when(!$admin,fn($query)=>$query->where('s.user_id',$uid))->orderBy('s.id')->get(['s.id','s.location','s.plan','quote.price','quote.invoice_id','quote.due_date','q.dns','q.blocked','q.payment','q.reference','q.amount','q.clock_date','q.next_due','q.dns21','q.dns23','q.down21','q.down23','q.scheduled'])];
  abort_unless($action==='simulate',404);

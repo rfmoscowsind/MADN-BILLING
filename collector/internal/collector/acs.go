@@ -25,7 +25,7 @@ func readACS(ctx context.Context, cfg Config) ([]ACSSample, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.SetBasicAuth(cfg.ACSUser, cfg.ACSPass)
+	if cfg.ACSUser != "" { req.SetBasicAuth(cfg.ACSUser, cfg.ACSPass) }
 	req.Header.Set("Accept", "application/json")
 	client := &http.Client{Timeout: cfg.HTTPTimeout}
 	resp, err := client.Do(req)
@@ -65,11 +65,11 @@ func readACS(ctx context.Context, cfg Config) ([]ACSSample, error) {
 		}
 		productClass := firstString(
 			lookupPath(device, "InternetGatewayDevice.DeviceInfo.ProductClass._value"),
-			lookupPath(device, "Device.DeviceInfo.ProductClass._value"),
+			lookupPath(device, "Device.DeviceInfo.ProductClass._value"), lookupPath(device,"_deviceId._ProductClass"),
 		)
 		manufacturer := firstString(
 			lookupPath(device, "InternetGatewayDevice.DeviceInfo.Manufacturer._value"),
-			lookupPath(device, "Device.DeviceInfo.Manufacturer._value"),
+			lookupPath(device, "Device.DeviceInfo.Manufacturer._value"), lookupPath(device,"_deviceId._Manufacturer"),
 		)
 		lastInform, _ := time.Parse(time.RFC3339Nano, stringValue(device["_lastInform"]))
 		out = append(out, ACSSample{

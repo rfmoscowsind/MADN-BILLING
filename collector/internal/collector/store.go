@@ -19,22 +19,22 @@ type Store struct {
 }
 
 type TrafficSample struct {
-	At              time.Time
-	SourceKey       string
-	Identity        string
-	Method          string
-	SourceID        string
-	Target          *string
-	TxBytes         int64
-	RxBytes         int64
-	TxBPS           *int64
-	RxBPS           *int64
-	TxDelta         *int64
-	RxDelta         *int64
-	UptimeSeconds   *int64
-	Online          *bool
+	At               time.Time
+	SourceKey        string
+	Identity         string
+	Method           string
+	SourceID         string
+	Target           *string
+	TxBytes          int64
+	RxBytes          int64
+	TxBPS            *int64
+	RxBPS            *int64
+	TxDelta          *int64
+	RxDelta          *int64
+	UptimeSeconds    *int64
+	Online           *bool
 	DisconnectReason *string
-	Quality         string
+	Quality          string
 }
 
 type OLTSample struct {
@@ -54,11 +54,11 @@ type OLTSample struct {
 }
 
 type ACSSample struct {
-	At          time.Time
-	Serial      string
+	At           time.Time
+	Serial       string
 	ProductClass *string
 	Manufacturer *string
-	LastInform  *time.Time
+	LastInform   *time.Time
 }
 
 func OpenStore(ctx context.Context, dsn string) (*Store, error) {
@@ -112,7 +112,7 @@ func (s *Store) PreviousTraffic(ctx context.Context, keys []string) (map[string]
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT DISTINCT ON (source_key) source_key, source_id, tx_bytes, rx_bytes, sampled_at
-		FROM traffic_samples WHERE source_key = ANY($1)
+		FROM traffic_samples WHERE sampled_at >= now() - interval '2 hours' AND source_key = ANY($1)
 		ORDER BY source_key, sampled_at DESC`, keys)
 	if err != nil {
 		return nil, err

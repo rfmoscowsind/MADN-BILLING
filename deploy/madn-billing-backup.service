@@ -1,0 +1,12 @@
+[Unit]
+Description=Back up the billing database
+After=network-online.target
+[Service]
+Type=oneshot
+User=madnbilling
+EnvironmentFile=/etc/madn-billing/backup.env
+ExecStart=/srv/madn-billing/current/scripts/backup-billing.sh
+UMask=0077
+Nice=10
+NoNewPrivileges=yes
+PrivateTmp=yes

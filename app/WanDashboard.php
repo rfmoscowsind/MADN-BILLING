@@ -19,7 +19,7 @@ final class WanDashboard
 
     public static function sample(): void
     {
-        if (!app()->environment('local')) throw new \RuntimeException;
+        if (!config('billing.wan_monitor')) throw new \RuntimeException;
         $dir=storage_path('app/private/');
         $links=json_decode(file_get_contents($dir.'wan-links.json'),true,16,JSON_THROW_ON_ERROR);
         $s=DB::table('network_sources')->where('kind','router')->first();

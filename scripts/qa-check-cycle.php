@@ -44,6 +44,6 @@ try {
     verifyCycle((clone $q)->value('blocked')===true);
     $send(100000,true,200);
     verifyCycle($send(100000,true,200)['replay']);
-    verifyCycle(!(clone $q)->value('blocked') && (clone $q)->value('next_due')===$today->copy()->addMonthNoOverflow()->toDateString());
+    verifyCycle(!(clone $q)->value('blocked') && (clone $q)->value('next_due')===$today->copy()->addDays(30)->toDateString());
     echo "PASS signature, amount, replay, restoration, renewal\n";
 } finally {DB::rollBack();}

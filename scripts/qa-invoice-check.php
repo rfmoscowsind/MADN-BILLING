@@ -12,7 +12,8 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
-$database = 'madn_m0_1_qa_restore_m0a_20261231T051448Z_189558';
+$database = getenv('DB_DATABASE') ?: '';
+if (!preg_match('/^qa_p01_[a-z0-9_]+$/D', $database)) exit(2);
 $environment = [
     'APP_ENV' => 'testing',
     'APP_DEBUG' => 'true',
@@ -119,16 +120,10 @@ function qaInvoiceLockIntegration(): void
     $probeConnection->beginTransaction();
     $issueConnection->beginTransaction();
     try {
-        $target = $probeConnection->table('subscriptions as s')
-            ->join('users as u', 'u.id', '=', 's.user_id')
-            ->where('u.is_admin', false)
-            ->whereNotExists(static function ($query) {
-                $query->selectRaw('1')->from('invoices')->whereColumn('invoices.subscription_id', 's.id');
-            })
-            ->orderBy('s.id')
-            ->first(['s.id', 's.due_date']);
-        $adminId = $probeConnection->table('users')->where('is_admin', true)->value('id');
-        qaCheck($target !== null && $adminId !== null, 'committed admin and invoice-free subscription are required for lock integration test');
+        DB::setDefaultConnection('qa_invoice_probe');
+        $adminId=qaUser(true,'lock');
+        $testId=qaSubscription(qaUser(false,'lock'), '2035-02-01', 'lock');
+        $target=$probeConnection->table('subscriptions')->find($testId);
         $dueDate = CarbonImmutable::parse($target->due_date, 'Asia/Jakarta')->addDay()->toDateString();
 
         // Keep Invoices::issue()'s real advisory xact lock held by this outer transaction.
@@ -227,37 +222,23 @@ try {
     $admin = qaUser(true, $token);
     $subscriber = qaSubscription($customer, '2027-01-31', 'non-leap');
 
-    // Early payment must retain day 31: Jan 31 -> Feb 28 -> Mar 31.
+    // A year boundary and February never clamp a paid service period.
     CarbonImmutable::setTestNow(CarbonImmutable::parse('2027-01-30 12:00:00', 'Asia/Jakarta'));
     $first = qaIssuePay($subscriber, '2027-01-31', 'QA-'.$token.'-A', $admin, true);
-    qaCheck(DB::table('subscriptions')->where('id', $subscriber)->value('due_date') === '2027-02-28', 'Jan 31 early payment should clamp to Feb 28');
-    CarbonImmutable::setTestNow(CarbonImmutable::parse('2027-02-28 12:00:00', 'Asia/Jakarta'));
-    $second = qaIssuePay($subscriber, '2027-02-28', 'QA-'.$token.'-B', $admin);
-    $subscription = DB::table('subscriptions')->where('id', $subscriber)->first();
-    qaCheck($subscription->due_date === '2027-03-31', 'day-31 anchor was lost after February; expected March 31');
-    if (property_exists($subscription, 'due_day_anchor')) {
-        qaCheck((int) $subscription->due_day_anchor === 31, 'timely payment changed day-31 anchor');
-    }
-
-    // Leap-year clamp must also return to day 31.
+    qaCheck(DB::table('subscriptions')->find($subscriber)->due_date === '2027-03-02', 'early renewal lost prepaid days');
+    CarbonImmutable::setTestNow(CarbonImmutable::parse('2027-03-02 00:00:00', 'Asia/Jakarta'));
+    qaIssuePay($subscriber, '2027-03-02', 'QA-'.$token.'-B', $admin);
+    qaCheck(DB::table('subscriptions')->find($subscriber)->due_date === '2027-04-01', 'second period drift');
     $leap = qaSubscription($customer, '2028-01-31', 'leap');
     CarbonImmutable::setTestNow(CarbonImmutable::parse('2028-01-31 12:00:00', 'Asia/Jakarta'));
     qaIssuePay($leap, '2028-01-31', 'QA-'.$token.'-C', $admin);
-    qaCheck(DB::table('subscriptions')->where('id', $leap)->value('due_date') === '2028-02-29', 'Jan 31 leap-year payment should clamp to Feb 29');
-    CarbonImmutable::setTestNow(CarbonImmutable::parse('2028-02-29 12:00:00', 'Asia/Jakarta'));
-    qaIssuePay($leap, '2028-02-29', 'QA-'.$token.'-D', $admin);
-    qaCheck(DB::table('subscriptions')->where('id', $leap)->value('due_date') === '2028-03-31', 'leap-year February did not return to March 31');
+    qaCheck(DB::table('subscriptions')->find($leap)->due_date === '2028-03-01', 'leap day drift');
 
-    // Late payment starts a new monthly anchor from the payment date.
     $late = qaSubscription($customer, '2027-07-10', 'late');
     CarbonImmutable::setTestNow(CarbonImmutable::parse('2027-07-12 12:00:00', 'Asia/Jakarta'));
     $lateInvoice = qaIssuePay($late, '2027-07-10', 'QA-'.$token.'-L', $admin);
     $lateSubscription = DB::table('subscriptions')->where('id', $late)->first();
-    qaCheck($lateSubscription->due_date === '2027-08-12', 'late payment must reset next due date from payment day');
-    if (property_exists($lateSubscription, 'due_day_anchor')) {
-        qaCheck((int) $lateSubscription->due_day_anchor === 12, 'late payment did not reset the anchor to payment day');
-    }
-
+    qaCheck($lateSubscription->due_date === '2027-08-11', 'late payment must reset next due date from payment day');
     // Exercise the actual admin route closure with synthetic identities only.
     $plan = DB::table('plans')->insertGetId([
         'name' => 'QA synthetic '.$token,
@@ -282,7 +263,7 @@ try {
         'plan_id' => $plan,
     ], (object) ['id' => $admin, 'is_admin' => true]);
     $noDueRow = DB::table('subscriptions')->where('id', (int) $noDue['subscription'])->first();
-    qaCheck($noDueRow->due_date === null && $noDueRow->due_day_anchor === null, 'no-date subscription unexpectedly received an anchor');
+    qaCheck($noDueRow->due_date === '2027-08-11', 'activation must default to 30 days');
 
     $override = qaSubscription($customer, '2027-09-01', 'override');
     CarbonImmutable::setTestNow(CarbonImmutable::parse('2027-06-15 12:34:56', 'Asia/Jakarta'));
@@ -315,7 +296,30 @@ try {
     $anchorConstraint = DB::table('pg_constraint')->where('conname', 'subscriptions_due_day_anchor_check')->count();
     qaCheck($anchorConstraint === 1, 'due-day anchor range constraint is missing');
     qaCheck(DB::table('manual_payments')->where('invoice_id', $first->id)->count() === 1, 'first payment fixture missing');
-    echo 'PASS synthetic invoices, duplicate/replay, Jan-31 clamps, late reset, subscribe anchor, admin override/audit/denials; ROLLBACK'.PHP_EOL;
+    // Combined settlement: two services, overpayment, replay and credit consumption.
+    CarbonImmutable::setTestNow(CarbonImmutable::parse('2027-12-25 00:00:00', 'Asia/Jakarta'));
+    $one=qaSubscription($customer,'2028-01-01','bundle-a');
+    $two=qaSubscription($customer,'2028-01-01','bundle-b');
+    $three=qaSubscription($customer,'2028-01-02','credit');
+    Invoices::issue();
+    $ids=DB::table('invoices')->whereIn('subscription_id',[$one,$two])->orderBy('id')->pluck('id')->all();
+    qaCheck(count($ids)===2 && !DB::table('invoices')->where('subscription_id',$three)->exists(),'H-7 boundary');
+    $settle=static function(array $ids,int $cash,int $credit,string $reference) use($admin){
+        $r=Request::create('/billing/settle','POST',compact('ids','credit','reference')+['amount'=>$cash,'method'=>'cash']);
+        $r->setUserResolver(fn()=>(object)['id'=>$admin,'is_admin'=>true]);
+        return (app('router')->getRoutes()->match($r)->getAction('uses'))($r);
+    };
+    $receipt=$settle($ids,247912,0,'MULTI-'.$token);
+    qaCheck($receipt===$settle($ids,247912,0,'MULTI-'.$token),'multi replay');
+    qaCheck(DB::table('subscriptions')->whereIn('id',[$one,$two])->where('due_date','2028-01-31')->count()===2,'renewal mismatch');
+    CarbonImmutable::setTestNow(CarbonImmutable::parse('2027-12-26 00:00:00','Asia/Jakarta'));
+    Invoices::issue();
+    $last=[DB::table('invoices')->where('subscription_id',$three)->value('id')];
+    qaHttpStatus(422,fn()=>$settle($last,122455,1001,'OVER-'.$token),'insufficient credit');
+    $settle($last,122456,1000,'CREDIT-'.$token);
+    qaCheck((int) DB::table('settlements')->where('user_id',$customer)->sum('delta')===0,'deposit mismatch');
+    echo "PASS H-7, combined settlement, deposit and replay\n";
+    echo 'PASS synthetic invoices, duplicate/replay, 30-day periods, late reset, subscribe anchor, admin override/audit/denials; ROLLBACK'.PHP_EOL;
 } finally {
     DB::rollBack();
     CarbonImmutable::setTestNow($originalClock);

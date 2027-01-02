@@ -1,6 +1,7 @@
 <?php
 
 use App\WanLookup;
+use App\SerialLinks;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
@@ -10,6 +11,8 @@ use Illuminate\Support\Facades\Route;
 Route::post('/admin/customers/{action}', function (Request $request, string $action, WanLookup $lookup) {
     abort_unless($request->user()->is_admin, 403);
     try {
+        if ($action==='optical-options') return response()->json(['options'=>SerialLinks::options()])->header('Cache-Control','no-store');
+        if ($action==='optical-link') return SerialLinks::update($request);
         if ($action === 'create') {
             $data = $request->validate(['name' => 'required|string|max:100', 'phone' => 'required|regex:/^\+?[0-9]{8,16}$/', 'email' => 'nullable|email|max:150']);
             $id = DB::table('users')->insertGetId($data + ['password' => bcrypt(bin2hex(random_bytes(32))), 'created_at' => now()]);
@@ -29,13 +32,15 @@ Route::post('/admin/customers/{action}', function (Request $request, string $act
                 if($plan->billing_mode==='postpaid'){
                     abort_unless(!empty($data['due_date']),422,'Tanggal mulai layanan wajib diisi.');
                     $start=CarbonImmutable::parse($data['due_date'],'Asia/Jakarta');
-                    $end=\App\Invoices::boundary($start,$start->day);
+                    $end=\App\Invoices::boundary($start);
                     $data['billing_mode']='postpaid';
                     $data['terms_days']=$plan->terms_days;
                     $data['due_day_anchor']=$start->day;
                     $data['period_start']=$start->toDateString();
                     $data['period_end']=$end->toDateString();
                     $data['due_date']=$end->addDays($plan->terms_days)->toDateString();
+                } elseif (empty($data['due_date'])) {
+                    $data['due_date'] = \App\Invoices::boundary(CarbonImmutable::today('Asia/Jakarta'))->toDateString();
                 }
                 return ['subscription' => DB::table('subscriptions')->insertGetId($data + [
                     'plan' => $plan->name, 'price' => $plan->price, 'speed' => $plan->speed, 'access_medium' => $data['access_medium'] ?? null,
@@ -72,6 +77,7 @@ Route::post('/admin/customers/{action}', function (Request $request, string $act
         }
         if ($action === 'list') {
             return response()->json([
+                'links'=>SerialLinks::all(),
                 'plans' => DB::table('plans')->where('active', true)->orderBy('speed')->get(['id', 'name', 'speed', 'upload_speed', 'price', 'profile','billing_mode','terms_days']),
                 'customers' => DB::table('users')->where('is_admin', false)->orderBy('name')->get(['id', 'name', 'phone', 'email']),
                 'services' => DB::table('subscriptions as s')->leftJoin('devices as d', 'd.subscription_id', '=', 's.id')
@@ -99,6 +105,8 @@ Route::post('/admin/customers/{action}', function (Request $request, string $act
             if (DB::table('devices')->where('subscription_id', $id)->exists()) {
                 return response()->json(['message' => 'Langganan sudah terikat.'], 409);
             }
+            DB::statement('LOCK TABLE qa_optical_links IN SHARE ROW EXCLUSIVE MODE');
+            abort_if(DB::table('qa_optical_links')->where('gpon',$match['serial'])->where('acs','<>',$match['serial'])->exists(),409,'Serial dipakai GPON lain.');
             DB::table('devices')->insert([
                 'subscription_id' => $id, 'model' => $match['model'], 'serial' => $match['serial'],
                 'method' => $match['method'], 'identity' => $match['identity'], 'wan_ip' => $match['ip'],
@@ -110,4 +118,4 @@ Route::post('/admin/customers/{action}', function (Request $request, string $act
     } catch (UniqueConstraintViolationException $e) {
         return response()->json(['message' => 'Nomor, email, serial atau identitas jaringan sudah digunakan.'], 409);
     }
-})->whereIn('action',['list', 'create', 'subscribe', 'lookup', 'bind', 'due-date'])->middleware(['auth', 'throttle:60,1']);
+})->whereIn('action',['list', 'create', 'subscribe', 'lookup', 'bind', 'due-date','optical-options','optical-link'])->middleware(['auth', 'throttle:60,1']);

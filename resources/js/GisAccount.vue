@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,ref,onMounted,onUnmounted} from 'vue'
-import {Activity,Router,RefreshCw,History,ReceiptText,UserRound,Network} from 'lucide-vue-next'
+import {Activity,Router,RefreshCw,History,ReceiptText,UserRound} from 'lucide-vue-next'
 import OpticalReadings from './OpticalReadings.vue'
 const props=defineProps<{id:number,native?:boolean,call:(action:string,data?:any)=>Promise<any>,rx:string}>()
 const data=ref<any>(),busy=ref(false),failed=ref(false)
@@ -117,24 +117,32 @@ const status=computed(()=>session.value?'Online':data.value.lease==='verified'?'
 <dt>ID pelanggan</dt><dd>{{a.code}}</dd><dt>Nama</dt><dd>{{a.name}}</dd><dt>Akun</dt><dd>{{a.username||'—'}}</dd><template v-if="a.native"><dt>Lokasi</dt><dd>{{a.location}}</dd></template><dt>{{a.native?'Jatuh tempo':'Berakhir'}}</dt><dd>{{a.expiry||'—'}}</dd>
 </dl></section>
 </div><div>
-<section><div class="title"><Router :size="16"/>ONT / Modem <b class="blue">{{info?.temperature!=null?fmt(Number(info.temperature))+' °C':'—'}}</b></div>
+<section><div class="title"><Router :size="16"/>ONT / Modem</div>
 <p v-if="a.conflict">Serial tidak unik atau berbeda. Perlu verifikasi ONT.</p>
 <dl v-else>
-<dt>RX / TX dari OLT</dt><dd class="optical">{{data.optical?.rx_onu_dbm!=null?fmt(Number(data.optical.rx_onu_dbm))+' dBm':'—'}} / {{data.optical?.tx_onu_dbm!=null?fmt(Number(data.optical.tx_onu_dbm))+' dBm':'—'}}</dd>
-<template v-if="data.optical"><dt>Sampel OLT</dt><dd>{{time(Date.parse(data.optical.sampled_at)/1000)}} WIB</dd></template>
-<template v-if="info?.temperature_at"><dt>Suhu ACS dibaca</dt><dd>{{time(Date.parse(info.temperature_at)/1000)}} WIB</dd></template>
-<dt>Serial</dt><dd>{{a.serial||'—'}}</dd>
+<dt>Serial ACS</dt><dd>{{a.acs_serial||a.serial||'—'}}</dd>
+<dt>Serial GPON</dt><dd>{{data.olt_note?.startsWith('Serial tidak ditemukan')?'Belum cocok':a.gpon_serial||'—'}}</dd>
 <template v-if="info"><dt>Vendor / Model</dt><dd>{{info.vendor}} {{info.model}}</dd>
 <dt>HW / Firmware</dt><dd>{{info.hardware||'—'}} / {{info.firmware||'—'}}</dd>
 <dt>SSID 1 / Klien</dt><dd>{{info.ssid||'—'}} · {{info.clients??'—'}}</dd>
 <dt>Uptime ONT</dt><dd>{{info.uptime!=null?Math.floor(info.uptime/3600)+' jam':'—'}}</dd>
-<dt>Kontak ACS</dt><dd>{{info.inform?time(Date.parse(info.inform)/1000):'—'}} WIB</dd></template>
+</template>
 <template v-else><dt>ACS</dt><dd>Belum tersedia</dd></template></dl>
-<OpticalReadings v-if="!a.conflict && info" :optical="info.optical"/></section>
-<section><div class="title"><Network :size="16"/>{{a.method==='pppoe'?'Sesi PPPoE':'Detail queue'}}</div>
+<div v-if="!a.conflict" class="olt-reading">
+<strong>Optik ONU dari OLT</strong>
+<template v-if="data.optical && (data.optical.rx_onu_dbm!=null || data.optical.tx_onu_dbm!=null)">
+<div>RX {{data.optical.rx_onu_dbm!=null?Number(data.optical.rx_onu_dbm).toFixed(2).replace('.',',')+' dBm':'—'}} · TX {{data.optical.tx_onu_dbm!=null?Number(data.optical.tx_onu_dbm).toFixed(2).replace('.',',')+' dBm':'—'}}</div>
+<small v-if="data.optical.sampled_at">{{time(Date.parse(data.optical.sampled_at)/1000)}} WIB</small></template>
+<div v-else>{{data.olt_note||'Belum ada sampel valid'}}</div></div>
+<OpticalReadings :inform="info?.inform" v-if="!a.conflict && info"  :optical="info.optical"/></section>
+<section><div class="title">{{a.method==='pppoe'?'Sesi PPPoE':a.method==='ipoe'?'Queue IPoE':'Queue IP statik'}}</div>
 <dl v-if="session"><dt>NAS</dt><dd>{{session.nas}}</dd><dt>Durasi sesi</dt><dd>{{sessionDuration(session.uptime)}}</dd></dl>
-<p v-else>{{a.method==='pppoe'?'Tidak ada sesi tunggal yang terkonfirmasi.':'Status queue tidak menentukan status online.'}}</p>
-<small v-if="data.sample">{{time(Date.parse(data.sample.sampled_at)/1000)}} WIB{{data.sample.quality==='ok'?'':' · '+data.sample.quality}}</small></section>
+<p v-else-if="a.method==='pppoe'">Tidak ada sesi tunggal yang terkonfirmasi.</p>
+<dl v-else-if="data.sample">
+<dt>Target</dt><dd>{{data.sample.target||a.ip||'—'}}</dd>
+<dt>Kualitas sampel</dt><dd>{{({ok:'Valid',gap:'Jeda data',counter_reset:'Counter direset',baseline:'Sampel awal'} as Record<string,string>)[data.sample.quality]||'Belum diketahui'}}</dd></dl>
+<p v-else>Belum ada sampel queue dalam 30 detik terakhir.</p>
+<small v-if="data.sample">{{time(Date.parse(data.sample.sampled_at)/1000)}} WIB{{a.method==='pppoe'&&data.sample.quality!=='ok'?' · '+data.sample.quality:''}}</small></section>
 <section class="history"><div class="title"><ReceiptText :size="16"/>Pembayaran terakhir <span>{{a.payments?.length||0}}</span></div>
 <div v-for="(pay,i) in a.payments" :key="i" class="pay"><b>{{money(pay.amount)}} · {{pay.status}}</b><small>{{time(pay.date)}} · {{pay.method||'—'}}</small></div>
 <p v-if="!a.payments?.length">Belum ada riwayat pembayaran.</p>
@@ -183,4 +191,5 @@ dl{display:grid;grid-template-columns:35% 1fr;gap:6px;margin:0}dt{color:#526675}
 .account dl{row-gap:4px}.account .tools{margin-bottom:6px}
 }
 @media(max-width:460px){.account .title{font-size:13px;gap:5px}.account .usage .title select{max-width:99px}.account .tip{font-size:11px}}
+.olt-reading{padding:8px 10px;margin-top:10px;border:1px solid #dbe4eb;border-radius:7px;font-size:12px;line-height:1.55;color:#405565}
 </style>

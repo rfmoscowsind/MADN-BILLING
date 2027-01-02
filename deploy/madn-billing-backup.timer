@@ -1,0 +1,7 @@
+[Unit]
+Description=Daily billing database backup
+[Timer]
+OnCalendar=*-*-* 02:30:00 Asia/Jakarta
+Persistent=true
+[Install]
+WantedBy=timers.target

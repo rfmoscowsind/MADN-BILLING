@@ -11,7 +11,7 @@ final class GisAccount
     public static function profiles(): array
     {
         $file = storage_path('app/private/gis-accounts.jsonl');
-        if (!app()->environment('local') || !is_readable($file)) return [];
+        if (!config('billing.legacy_gis') || !is_readable($file)) return [];
         $profiles = [];
         foreach (file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
             $a = json_decode($line,true);
@@ -50,7 +50,7 @@ final class GisAccount
 
     public static function verifiedAddresses(): array
     {
-        if (!app()->environment('local')) return [];
+        if (!config('billing.legacy_gis')) return [];
         try {
             return Cache::remember('gis-verified-ipoe',30,static function(){
                 $s=DB::table('network_sources')->where('kind','router')->first();
@@ -95,7 +95,7 @@ final class GisAccount
 
     public static function detail(int $id): array
     {
-        abort_unless(app()->environment('local') && $id>0,404);
+        abort_unless(config('billing.legacy_gis') && $id>0,404);
         $point = DB::table('gis_legacy_customers')->where('legacy_id',$id)->first();
         abort_unless($point && ($a=self::match($point,self::profiles())),404);
         return self::report($id,$a);
@@ -113,6 +113,8 @@ final class GisAccount
     private static function report(int $id,array $a): array
     {
         $native=$a['native']??false;
+        $a['acs_serial']=$a['serial'];
+        $gpon=$a['gpon_serial']=SerialLinks::gpon($a['serial'],SerialLinks::all());
         $since=$a['bound_at']??'1970-01-01T00:00:00Z';
         $ppp = $a['method']==='pppoe';
         $ip=self::hostIp($a['ip']??'');
@@ -159,33 +161,29 @@ final class GisAccount
             if (!$ppp) $identity=null;
             $errors[]='Sesi MikroTik tidak tersedia';
         }
-        $optical=null;
+        $optical=null; $oltNote=$gpon?'Data OLT belum tersedia':'Serial GPON belum diikat';
         $disconnects=null;
-        if ($a['serial']) try {
+        if ($gpon) try {
             $db=new PDO(trim(file_get_contents('/etc/madn-telemetry/dsn')));
             $db->exec("SET statement_timeout='3s'");
-            $q=$db->prepare("WITH latest AS (
-                SELECT DISTINCT ON (olt_id,pon_id,onu_id) serial,sampled_at,quality,status,tx_onu_dbm,rx_onu_dbm
-                FROM olt_samples WHERE sampled_at BETWEEN now()-interval '15 minutes' AND now()
-                ORDER BY olt_id,pon_id,onu_id,sampled_at DESC)
-                SELECT * FROM latest WHERE upper(btrim(serial))=?");
-            $q->execute([$a['serial']]);
-            $hits=$q->fetchAll(PDO::FETCH_ASSOC);
-            if (count($hits)===1 && $hits[0]['quality']==='ok' && strtolower($hits[0]['status'])==='online') {
-                $optical=array_intersect_key($hits[0],array_flip(['sampled_at','rx_onu_dbm','tx_onu_dbm']));
+            $hits=array_values(array_filter(Telemetry::currentOltRows($db),fn($r)=>strtoupper(trim($r['serial']??''))===$gpon && $r['counted']));
+            $hit=count($hits)===1?$hits[0]:null;
+            $oltNote=!$hits?'Serial tidak ditemukan di inventaris OLT aktif':(!$hit?'Serial OLT tidak unik':($hit['status']==='Offline'?'ONU offline':'Belum ada sampel valid'));
+            if ($hit && $hit['status']==='Online' && $hit['reconciliation']==='observed') {
+                $optical=['sampled_at'=>$hit['optical_time'],'rx_onu_dbm'=>$hit['rx'],'tx_onu_dbm'=>$hit['tx']];
             }
-            if (count($hits)<=1) {
+            if ($hit && $hit['reconciliation']==='observed') {
                 $q=$db->prepare("WITH observations AS (
                 SELECT olt_id,pon_id,onu_id,status,reason,sampled_at,
-                    lag(status) OVER w AS prev,lag(sampled_at) OVER w AS seen
+                    lag(status) OVER w AS prev,lag(sampled_at) OVER w AS seen,quality,lag(quality) OVER w AS prev_quality
                 FROM olt_samples
                 WHERE sampled_at BETWEEN now()-interval '30 days' AND now()
-                    AND upper(btrim(serial))=? AND sampled_at>=?::timestamptz
+                    AND upper(btrim(serial))=? AND sampled_at>=?::timestamptz AND upper(olt_id)=? AND pon_id=? AND onu_id=?
                 WINDOW w AS (PARTITION BY olt_id,pon_id,onu_id ORDER BY sampled_at))
-                SELECT upper(olt_id) AS olt,pon_id,onu_id,reason,sampled_at FROM observations
-                WHERE status='offline' AND prev='online' AND sampled_at-seen<=interval '15 minutes'
+                SELECT upper(olt_id) AS olt,pon_id,onu_id,reason,sampled_at,seen AS window_start FROM observations
+                WHERE status='offline' AND prev='online' AND quality='ok' AND prev_quality='ok' AND sampled_at-seen<=interval '15 minutes'
                 ORDER BY sampled_at DESC LIMIT 3");
-                $q->execute([$a['serial'],$since]);
+                $q->execute([$gpon,$since,$hit['olt'],$hit['pon'],$hit['onu']]);
                 $disconnects=$q->fetchAll(PDO::FETCH_ASSOC);
             }
         } catch (Throwable) { $errors[]='Data OLT tidak lengkap'; }
@@ -193,7 +191,7 @@ final class GisAccount
             $db = new PDO(trim(file_get_contents('/etc/madn-telemetry/dsn')));
             $db->exec("SET statement_timeout='3s'");
             $key = ($ppp?'router:pppoe:':'router:ip:').$identity;
-            $q = $db->prepare("SELECT sampled_at,rx_bps,tx_bps,online,uptime_seconds,quality
+            $q = $db->prepare("SELECT sampled_at,target,rx_bps,tx_bps,online,uptime_seconds,quality
                 FROM traffic_samples WHERE source_key=? AND sampled_at>=?::timestamptz AND sampled_at BETWEEN now()-interval '30 seconds' AND now()
                 ORDER BY sampled_at DESC LIMIT 1");
             $q->execute([$key,$since]);
@@ -225,7 +223,7 @@ final class GisAccount
         ksort($days);
         unset($a['daily'],$a['coords']);
         return ['account'=>$a,'daily'=>array_values($days),'previous'=>$previous,'month'=>$month,'sample'=>$sample,
-            'history'=>$history,'disconnects'=>$disconnects,'lease'=>$lease,'optical'=>$optical,'session'=>$session,'ont'=>$ont,'errors'=>$errors,'read_at'=>time()];
+            'history'=>$history,'disconnects'=>$disconnects,'lease'=>$lease,'optical'=>$optical,'olt_note'=>$oltNote,'session'=>$session,'ont'=>$ont,'errors'=>$errors,'read_at'=>time()];
     }
 
     public static function hostIp(string $value): ?string
@@ -252,14 +250,21 @@ final class GisAccount
         $http=Http::withoutRedirecting()->timeout(4);
         if ($s->username) $http=$http->withBasicAuth($s->username,decrypt($s->password,false));
         $root='InternetGatewayDevice.';
-        $nativePath=$root.'X_ALU_OntOpticalParam';
+        $ponPaths=["X_ALU_OntOpticalParam","WANDevice.1.X_ZTE-COM_WANPONInterfaceConfig","WANDevice.1.X_CMCC_GponInterfaceConfig","WANDevice.1.X_CT-COM_GponInterfaceConfig","WANDevice.1.X_FH_GponInterfaceConfig","WANDevice.1.X_GponInterafceConfig"];
+        $ponFields=['RXPower','TXPower','BiasCurrent','SupplyVoltage','SupplyVottage','TransceiverTemperature',
+            'Status','Enable','RXPowerLower','RXPowerUpper','LowerTransmitPowerThreshold','UpperTransmitPowerThreshold'];
         $keys=['hardware'=>'DeviceInfo.HardwareVersion','firmware'=>'DeviceInfo.SoftwareVersion',
             'uptime'=>'DeviceInfo.UpTime','ssid'=>'LANDevice.1.WLANConfiguration.1.SSID',
             'clients'=>'LANDevice.1.WLANConfiguration.1.TotalAssociations'];
-        $sensors=['VirtualParameters.gettemp',$root.'WANDevice.1.X_GponInterafceConfig.TransceiverTemperature',
+        $projection=['_deviceId','_lastInform','VirtualParameters.gettemp','VirtualParameters.RXPower','VirtualParameters.TXPower',
             $root.'DeviceInfo.TemperatureStatus.TemperatureSensor.1.Value'];
-        $projection=['_deviceId','_lastInform',$nativePath];
-        foreach ($sensors as $path) $projection[]=$path;
+        $sensors=[];
+        foreach ($ponPaths as $pon) {
+            $projection[]=$root.$pon;
+            $sensors[]=$root.$pon.'.TransceiverTemperature';
+        }
+        $sensors[]='VirtualParameters.gettemp';
+        $sensors[]=$root.'DeviceInfo.TemperatureStatus.TemperatureSensor.1.Value';
         foreach ($keys as $path) $projection[]=$root.$path;
         $rows=$http->get("http://$s->host:$s->port/devices",[
             'query'=>json_encode(['_deviceId._SerialNumber'=>$sn]),'limit'=>2,
@@ -276,36 +281,43 @@ final class GisAccount
             $result['temperature_at']=data_get($rows[0],$path.'._timestamp');
             break;
         }
-        $result['optical']=['native'=>self::parameterLeaves(data_get($rows[0],$nativePath,[]),$nativePath),'virtual'=>[]];
-        try {
-            $vpRows=$http->get("http://$s->host:$s->port/devices",[
-                'query'=>json_encode(['_deviceId._SerialNumber'=>$sn]),'limit'=>2,
-                'projection'=>'_deviceId,VirtualParameters.RXPower'
-            ])->throw()->json();
-            if (is_array($vpRows) && count($vpRows)===1 && data_get($vpRows[0],'_deviceId._SerialNumber')===$sn) {
-                $result['optical']['virtual']=self::parameterLeaves(data_get($vpRows[0],'VirtualParameters',[]),'VirtualParameters');
+        $result['optical']=['native'=>[], 'virtual'=>[]];
+        foreach ([...$ponPaths, 'VirtualParameters'] as $pon) {
+            $virtual=$pon==='VirtualParameters';
+            $prefix=$virtual?$pon:$root.$pon;
+            $rawRx=data_get($rows[0],$prefix.'.RXPower._value');
+            $rawTemp=data_get($rows[0],$prefix.'.TransceiverTemperature._value');
+            // Only infer SFF counters for matching native power and temperature encodings.
+            $scaled=!$virtual && is_numeric($rawRx) && $rawRx>0 && is_numeric($rawTemp) && $rawTemp>256;
+            foreach ($virtual?['RXPower','TXPower']:$ponFields as $field) {
+                $path=$prefix.'.'.$field;
+                $leaf=data_get($rows[0],$path);
+                $value=$leaf['_value']??null;
+                if (!is_scalar($value) || trim((string)$value)==='' && !is_bool($value)) continue;
+                if (!in_array($field,['Status','Enable'],true) && !is_numeric($value)) continue;
+                $raw=$value;
+                $converted=false;
+                if (in_array($field,['RXPower','TXPower'],true)) {
+                    if ($scaled) {
+                        if ($value<=0 || $value>=65535) continue;
+                        $value=round(10*log10($value/10000),2);
+                        $converted=true;
+                    }
+                    if ($value < -60 || $value > 15 || ($field==='RXPower' && $value>0)) continue;
+                }
+                if ($field==='TransceiverTemperature' && $scaled && $value<65535) {
+                    $value=round(($value>=32768?$value-65536:$value)/256,2);
+                    $converted=true;
+                    if (!isset($result['temperature']) && $value>=-50 && $value<=150) {
+                        $result['temperature']=$value;
+                        $result['temperature_at']=$leaf['_timestamp']??null;
+                    }
+                }
+                if ($field==='TransceiverTemperature' && ($value < -50 || $value > 150)) continue;
+                $result['optical'][$virtual?'virtual':'native'][]=[
+                    'path'=>$path,'raw'=>$converted?$raw:null,'value'=>is_bool($value)?($value?'On':'Off'):$value,'timestamp'=>$leaf['_timestamp']??null];
             }
-        } catch (\Throwable) {
-            // A failing virtual parameter must not hide native optical values.
         }
         return $result;
-    }
-
-    private static function parameterLeaves($node,string $prefix): array
-    {
-        $leaves=[];
-        $walk=function($value,string $path) use (&$walk,&$leaves): void {
-            if (!is_array($value) || count($leaves)>=100) return;
-            if (array_key_exists('_value',$value)) {
-                $leaves[]=['path'=>$path,'value'=>$value['_value'],'timestamp'=>$value['_timestamp']??null];
-                return;
-            }
-            foreach ($value as $name=>$child) {
-                if (!is_string($name) || str_starts_with($name,'_') || !is_array($child)) continue;
-                $walk($child,$path.'.'.$name);
-            }
-        };
-        $walk($node,$prefix);
-        return $leaves;
     }
 }

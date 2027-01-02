@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -17,7 +19,8 @@ import (
 )
 
 var (
-	globalRowRE  = regexp.MustCompile("(?is)<tr\\b[^>]*>(.*?)</tr>")
+	globalRowRE  = regexp.MustCompile("(?is)<tr\\b[^>]*>")
+	globalEndRE  = regexp.MustCompile("(?is)</(?:tr|table)\\s*>")
 	globalCellRE = regexp.MustCompile("(?is)<t[dh]\\b[^>]*>(.*?)</t[dh]>")
 	globalTagRE  = regexp.MustCompile("(?is)<[^>]+>")
 	globalKeyRE  = regexp.MustCompile("(?i)GPON[0-9]+/[0-9]+:[0-9]+")
@@ -42,11 +45,22 @@ func readGlobal(ctx context.Context, cfg Config) ([]OLTSample, error) {
 	}
 	jar, _ := cookiejar.New(nil)
 	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
-	if !cfg.GlobalTLSVerify {
+	if pin := os.Getenv("GLOBAL_CERT_SHA256"); pin != "" {
+		if base.Scheme != "https" || len(pin) != 64 {
+			return nil, errors.New("invalid HTTPS certificate pin")
+		}
+		// Device certificates may lack SANs. Require an exact operator-supplied leaf fingerprint instead.
+		transport.TLSClientConfig.VerifyConnection = func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 || fmt.Sprintf("%x", sha256.Sum256(cs.PeerCertificates[0].Raw)) != pin {
+				return errors.New("Global certificate mismatch")
+			}
+			return nil
+		}
 		transport.TLSClientConfig.InsecureSkipVerify = true
 	}
+	defer transport.CloseIdleConnections()
 	client := &http.Client{Jar: jar, Transport: transport, Timeout: cfg.HTTPTimeout, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 8 {
+		if req.URL.Host != base.Host || req.URL.Scheme != base.Scheme || len(via) >= 8 {
 			return errors.New("Global OLT redirect limit reached")
 		}
 		return nil
@@ -77,6 +91,9 @@ func readGlobal(ctx context.Context, cfg Config) ([]OLTSample, error) {
 		return nil, err
 	}
 	if _, err := get("/action/login_first.html", nil); err != nil {
+		return nil, err
+	}
+	if _, err := get("/action/login.html", nil); err != nil {
 		return nil, err
 	}
 	loginValues := url.Values{"user": {cfg.GlobalUser}, "pass": {cfg.GlobalPass}, "who": {"100"}}
@@ -125,7 +142,7 @@ func readGlobal(ctx context.Context, cfg Config) ([]OLTSample, error) {
 			key, item := globalItem(row[0], pon, all)
 			serial := strings.TrimSpace(row[6])
 			if serial != "" && serial != "-" {
-				item.serial = &serial
+				item.serial = stringPointer(strings.ToUpper(serial))
 			}
 			all[key] = item
 		}
@@ -139,7 +156,7 @@ func readGlobal(ctx context.Context, cfg Config) ([]OLTSample, error) {
 			switch strings.ToLower(raw) {
 			case "working", "online", "up":
 				item.status = "online"
-			case "offline", "down", "los", "dying-gasp":
+			case "offline", "down", "los", "dying-gasp", "dyinggasp":
 				item.status = "offline"
 			default:
 				item.status = "unknown"
@@ -162,6 +179,11 @@ func readGlobal(ctx context.Context, cfg Config) ([]OLTSample, error) {
 	now := time.Now().UTC()
 	out := make([]OLTSample, 0, len(all))
 	for _, item := range all {
+		if item.status != "online" {
+			item.rxONU = nil
+			item.txONU = nil
+			item.rxOLT = nil
+		}
 		out = append(out, OLTSample{At: now, OLTID: "global", Vendor: "Global/VSOL", PON: item.pon, ONU: item.onu,
 			Serial: item.serial, Status: item.status, RawStatus: item.raw, RXONU: item.rxONU, TXONU: item.txONU,
 			RXOLT: item.rxOLT, Reason: item.reason, Quality: "ok"})
@@ -210,10 +232,10 @@ func parsePONList(raw string) ([]int, error) {
 }
 
 func parseGlobalRows(body []byte) [][]string {
-	rows := globalRowRE.FindAllStringSubmatch(string(body), -1)
+	rows := globalRowRE.Split(string(body), -1)[1:]
 	out := make([][]string, 0, len(rows))
 	for _, row := range rows {
-		cells := globalCellRE.FindAllStringSubmatch(row[1], -1)
+		cells := globalCellRE.FindAllStringSubmatch(globalEndRE.Split(row, 2)[0], -1)
 		values := make([]string, 0, len(cells))
 		for _, cell := range cells {
 			text := globalTagRE.ReplaceAllString(cell[1], " ")
