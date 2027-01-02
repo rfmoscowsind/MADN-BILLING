@@ -51,6 +51,25 @@ const money=(n:number)=>n==null?'—':'Rp'+fmt(Number(n))
 const time=(t:number)=>t?new Date(t*1000).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'}):'—'
 const info=computed(()=>data.value?.ont)
 const session=computed(()=>data.value?.session)
+const sessionDuration=(value:unknown)=>{
+ const raw=String(value??'').trim()
+ if(!raw)return String.fromCharCode(8212)
+ const m=raw.match(/^(?:(\d+)w)?(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/i)
+ if(!m||!m[0])return raw
+ const weeks=Number(m[1]||0),days=Number(m[2]||0),hours=Number(m[3]||0),minutes=Number(m[4]||0),seconds=Number(m[5]||0)
+ const calendar=[]
+ if(weeks)calendar.push(String(weeks)+' minggu')
+ if(days)calendar.push(String(days)+' hari')
+ if(calendar.length){
+  if(hours||minutes||seconds)calendar.push([hours,minutes,seconds].map(n=>String(n).padStart(2,'0')).join(':'))
+  return calendar.join(' ')
+ }
+ const parts=[]
+ if(hours)parts.push(String(hours)+' jam')
+ if(minutes)parts.push(String(minutes)+' menit')
+ if(seconds||parts.length===0)parts.push(String(seconds)+' detik')
+ return parts.join(' ')
+}
 const status=computed(()=>session.value?'Online':data.value.lease==='verified'?'DHCP terikat':a.value.method==='pppoe'?(data.value.sample?.online===false?'Offline':'Belum terkonfirmasi'):data.value.sample?'Queue terpantau':'Belum terpantau')
 </script>
 <template>
@@ -60,7 +79,7 @@ const status=computed(()=>session.value?'Online':data.value.lease==='verified'?'
 <template v-if="data">
 <p class="warning" role="status" v-if="data.errors.length">{{data.errors.join(' · ')}}</p>
 <div class="strip">
-<div><small>Status koneksi</small><b :class="{ok:session}">{{status}}</b><small>{{session?.uptime||a.method.toUpperCase()}}</small></div>
+<div><small>Status koneksi</small><b :class="{ok:session}">{{status}}</b><small>{{session?.uptime?sessionDuration(session.uptime):a.method.toUpperCase()}}</small></div>
 <div><small>Paket</small><b>{{a.plan||'—'}}</b><small>{{money(a.price)}}</small></div>
 <div><small>IP</small><b>{{session?.ip||a.ip||'—'}}</b><small>{{a.method.toUpperCase()}}</small></div>
 <div><small>MAC</small><b>{{session?.mac||a.mac||'—'}}</b><small>{{session?.mac?'Sesi':'Terdaftar'}}</small></div>
@@ -113,7 +132,7 @@ const status=computed(()=>session.value?'Online':data.value.lease==='verified'?'
 <template v-else><dt>ACS</dt><dd>Belum tersedia</dd></template></dl>
 <OpticalReadings v-if="!a.conflict && info" :optical="info.optical"/></section>
 <section><div class="title"><Network :size="16"/>{{a.method==='pppoe'?'Sesi PPPoE':'Detail queue'}}</div>
-<dl v-if="session"><dt>NAS</dt><dd>{{session.nas}}</dd><dt>Durasi sesi</dt><dd>{{session.uptime}}</dd></dl>
+<dl v-if="session"><dt>NAS</dt><dd>{{session.nas}}</dd><dt>Durasi sesi</dt><dd>{{sessionDuration(session.uptime)}}</dd></dl>
 <p v-else>{{a.method==='pppoe'?'Tidak ada sesi tunggal yang terkonfirmasi.':'Status queue tidak menentukan status online.'}}</p>
 <small v-if="data.sample">{{time(Date.parse(data.sample.sampled_at)/1000)}} WIB{{data.sample.quality==='ok'?'':' · '+data.sample.quality}}</small></section>
 <section class="history"><div class="title"><ReceiptText :size="16"/>Pembayaran terakhir <span>{{a.payments?.length||0}}</span></div>
