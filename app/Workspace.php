@@ -315,7 +315,7 @@ public static function handle(Request $r,string $action){
         $key='down'.substr($op,-2);
         $values=[$key=>!($old->$key??false)];
     }
-    elseif($op==='dns')$values=$r->validate(['dns'=>'required|in:Resolve only,Adblock,Family']);
+    elseif($op==='dns')$values=$r->validate(['dns'=>['required','string',\Illuminate\Validation\Rule::in(SmartDns::PROFILES)]]);
     elseif(in_array($op,['liveclock','day1','day2'],true)){
         abort_unless($s->due_date,422,'Atur jatuh tempo dahulu.');
         $due=\Carbon\CarbonImmutable::parse(QaCycle::quotes()->where('sub.id',$s->id)->first()->due_date,'Asia/Jakarta');

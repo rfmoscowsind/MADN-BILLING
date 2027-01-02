@@ -46,7 +46,19 @@ checkQA(DB::table('gis_points')->where('subscription_id',$s)->value('id')===$par
 echo "PASS GIS topology\n";
 $sim=fn($op,$extra=[])=>$call('simulate',['id'=>$s,'op'=>$op]+$extra);
 $get=fn()=>DB::table('qa_scenarios')->where('subscription_id',$s)->first();
-$sim('dns',['dns'=>'Family']);$sim('block');
+$tick=fn()=>App\QaCycle::tick(false);
+foreach(App\SmartDns::PROFILES as $profile){
+ $sim('dns',['dns'=>$profile]);$tick();
+ checkQA($get()->dns21===$profile && $get()->dns23===$profile,'DNS profile');
+}
+$sim('toggle23');
+$sim('dns',['dns'=>'Adblock']);$tick();
+$sim('dns',['dns'=>'Family']);$tick();
+checkQA($get()->dns21==='Family' && $get()->dns23==='Full recursion','Partial DNS');
+$sim('toggle23');$tick();
+checkQA($get()->dns23==='Family','Latest DNS');
+$sim('block');$tick();
+checkQA($get()->dns21==='Isolir' && $get()->dns23==='Isolir','Blocked priority');
 foreach(['FAILED','EXPIRED','PAID'] as $status){
  $sim('checkout');
  $data=['reference'=>$get()->reference,'amount'=>100000];
@@ -54,6 +66,8 @@ foreach(['FAILED','EXPIRED','PAID'] as $status){
  $sim($status,$data);$sim($status,$data);
  checkQA($get()->blocked===($status!=='PAID') && $get()->dns==='Family','isolation');
 }
+$tick();
+checkQA($get()->dns21==='Family' && $get()->dns23==='Family','Restore DNS after payment');
 checkQA(DB::table('subscriptions')->where('id',$s)->value('due_date')===null,'subscription mutated');
 $sim('reset');
 checkQA(!$get(),'reset');

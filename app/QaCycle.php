@@ -65,7 +65,7 @@ final class QaCycle
             FROM ($quotes) s WHERE q.subscription_id=s.id AND q.scheduled AND s.due_date IS NOT NULL
             AND q.blocked IS DISTINCT FROM (q.payment <> 'PAID' AND COALESCE(q.clock_date,(now() AT TIME ZONE 'Asia/Jakarta')::date)>=s.due_date+2)");
         foreach([21,23] as $node){
-            DB::update("UPDATE qa_scenarios SET dns$node=dns WHERE NOT down$node AND dns$node<>dns");
+            DB::update("UPDATE qa_scenarios SET dns$node=CASE WHEN blocked THEN 'Isolir' ELSE dns END WHERE NOT down$node AND dns$node IS DISTINCT FROM CASE WHEN blocked THEN 'Isolir' ELSE dns END");
         }
         if(!$dispatch)return;
         foreach(DB::table('qa_scenarios')->where('payment','PENDING')->where('dispatch_at','<=',now())->get() as $q){

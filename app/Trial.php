@@ -33,7 +33,11 @@ final class Trial
             WHERE NOT u.is_admin
             GROUP BY s.id,u.id,b.n,b.ambiguous ORDER BY due NULLS LAST,s.id
         SQL);
+        $targets = SmartDns::preview();
+        $profiles = BillingMode::simulator() ? DB::table('qa_scenarios')->pluck('dns','subscription_id')->all() : [];
         foreach ($rows as $r) {
+            $r->target = $targets[$r->id] ?? 'Belum terikat';
+            $r->profile = $profiles[$r->id] ?? 'Belum dipilih';
             $pre = $r->billing_mode === 'prepaid';
             $r->issue = $pre && $r->scheduled
                 ? CarbonImmutable::parse($r->scheduled,'Asia/Jakarta')->subDays(7)->toDateString()

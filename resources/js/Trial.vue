@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import {ref,computed,onMounted} from 'vue'
 const props=defineProps<{csrf:string}>()
-type Row={id:number,name:string,location:string,billing_mode:string,scheduled:string,due:string|null,bills:number,amount:number,action:string,hold:string[],cutoff:string|null}
+type Row={target:string,profile:string,id:number,name:string,location:string,billing_mode:string,scheduled:string,due:string|null,bills:number,amount:number,action:string,hold:string[],cutoff:string|null}
 const rows=ref<Row[]>([]),date=ref(''),filter=ref('Semua'),error=ref(false),busy=ref(false)
 const groups=computed(()=>({
  Semua:rows.value,
+ 'DNS perlu diperiksa':rows.value.filter(r=>!r.target.endsWith('/32')),
  'Perlu diperiksa':rows.value.filter(r=>r.hold.length),
  'Isolir tanpa kendala data':rows.value.filter(r=>!r.hold.length && r.action==='Isolir')
 }))
@@ -32,13 +33,13 @@ onMounted(refresh)
 <p>{{date}} WIB · Tidak ada pesan atau perintah isolir yang dikirim.</p>
 <div class="filters"><button v-for="(list,key) in groups" :key="key" :aria-pressed="filter===key" @click="filter=key">{{key}} · {{list.length}}</button></div>
 <div class="scroll"><table>
-<thead><tr><th>Langganan</th><th>Belum lunas</th><th>Tempo tertua</th><th>Isolir 00.00 WIB</th><th>Jadwal</th><th>Pemeriksaan</th></tr></thead>
+<thead><tr><th>Langganan</th><th>Belum lunas</th><th>Tempo tertua</th><th>Isolir 00.00 WIB</th><th>Jadwal</th><th>Smart DNS · pratinjau</th><th>Pemeriksaan</th></tr></thead>
 <tbody><tr v-for="r in shown" :key="r.id">
 <td><b>{{r.name}}</b><small>#{{r.id}} · {{r.location}} · {{r.billing_mode}}</small></td>
 <td>{{rupiah.format(r.amount)}}<small>{{r.bills}} tagihan</small></td>
 <td>{{r.due||'—'}}<small v-if="!r.due">Berikutnya {{r.scheduled}}</small></td>
 <td>{{r.cutoff||'—'}}</td><td>{{r.action}}</td>
-<td><strong v-if="r.hold.length">{{r.hold.join(' · ')}}</strong><span v-else>—</span></td>
+<td>{{r.target}}<small>{{r.profile}}</small></td><td><strong v-if="r.hold.length">{{r.hold.join(' · ')}}</strong><span v-else>—</span></td>
 </tr></tbody></table></div>
 <p v-if="!shown.length">Tidak ada langganan di kelompok ini.</p>
 </template></section>
