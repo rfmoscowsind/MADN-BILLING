@@ -168,7 +168,7 @@ function health(k:string,s:any){
 <template v-else>
 <div class="split">
 <section>
-<div class="lineup"><h2><Activity :size="17"/>Trafik WAN</h2><select aria-label="Jalur WAN" v-model="link" @change="hover=undefined"><option value="">Semua jalur</option><option v-for="(_,name) in wan.links" :key="name" :value="name">{{name}}</option></select></div>
+<div class="lineup"><h2><Activity :size="17"/>Trafik WAN <span class="live-pill" :class="fresh?'ok':'warn'">{{fresh?'Live':'Lama'}}</span></h2><select aria-label="Jalur WAN" v-model="link" @change="hover=undefined"><option value="">Semua jalur</option><option v-for="(_,name) in wan.links" :key="name" :value="name">{{name}}</option></select></div>
 <div class="row rates" v-if="focus"><b>↓ {{rate(focus.rx)}}</b><b>↑ {{rate(focus.tx)}}</b><small>{{clock(focus.at*1000)}}</small></div>
 <p v-if="!fresh" role="status">Sampel WAN belum diperbarui.</p>
 <p v-else-if="link&&wan.links[link]===false">Interface tidak aktif.</p>
@@ -191,7 +191,16 @@ function health(k:string,s:any){
 <h2>Interface WAN</h2><div class="item" v-for="(running,key) in wan.links" :key="key"><b>{{key}}</b><span>{{fresh&&running?rate(last.rates[key]?.rx):'—'}}</span><small>{{!fresh||running==null?'Belum diketahui':running?'Aktif':'Tidak aktif'}}</small></div></section>
 <section><h2><Router :size="16"/>Status collector</h2><div class="item" v-for="(s,k) in data.sources" :key="k"><div><b>{{labels[k]||k}}</b><small>{{s.row_count}} data</small></div><span>{{clock(s.last_success_at,true)}}</span><b :class="health(String(k),s)==='Terkini'?'good':'warn'">{{health(String(k),s)}}</b></div></section>
 </div>
-<section class="lineup tasks" v-else-if="totals">
+<div v-if="!noc" class="mini-grid">
+<section class="mini-card"><div class="lineup"><h3><Radio :size="14"/>OLT</h3><button class="link" @click="$emit('go','OLT')">Detail</button></div>
+<div class="mini-row" v-for="o in data.olts" :key="o.name"><b>{{o.name}}</b><span>{{o.online}} / {{o.offline}}</span><small :class="{warn:o.weak>0}">{{o.weak}} lemah</small></div>
+<small v-if="!data.olts?.length">Belum ada sampel OLT.</small></section>
+<section class="mini-card"><div class="lineup"><h3><Activity :size="14"/>Jalur WAN</h3><button class="link" @click="$emit('go','Trafik')">Trafik</button></div>
+<div class="mini-row" v-for="(running,key) in wan.links" :key="key"><b>{{key}}</b><span>{{fresh&&running?rate(last?.rates?.[key]?.rx):'—'}}</span><small :class="fresh&&running?'good':'warn'">{{!fresh||running==null?'—':running?'Aktif':'Down'}}</small></div></section>
+<section class="mini-card"><div class="lineup"><h3><Router :size="14"/>Collector</h3><button class="link" @click="$emit('go','NOC')">NOC</button></div>
+<div class="mini-row" v-for="(s,k) in data.sources" :key="k"><b>{{labels[k]||k}}</b><span>{{s.row_count}} data</span><small :class="health(String(k),s)==='Terkini'?'good':'warn'">{{health(String(k),s)}}</small></div></section>
+</div>
+<section class="lineup tasks" v-if="!noc&&totals">
 <button @click="$emit('go','Tagihan')"><b>{{totals.due.n}}</b> jatuh tempo hari ini · {{rp(totals.due.amount)}} <ArrowUpRight :size="14"/></button>
 <button @click="$emit('go','Billing')"><b>{{data.money.eligible}}</b> terlambat ≥ 2 hari <ArrowUpRight :size="14"/></button>
 <button @click="$emit('go','Tiket')"><b>{{totals.tickets}}</b> tiket terbuka <ArrowUpRight :size="14"/></button>
@@ -201,16 +210,16 @@ function health(k:string,s:any){
 </template></div>
 </template>
 <style scoped>
-.board{display:grid;gap:12px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.board{display:grid;gap:8px;min-width:0;grid-template-columns:minmax(0,1fr)}
 .board .head h1{margin:0}.lineup,.rates{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .board .reload{display:grid;place-items:center;padding:8px}.board .lineup button svg{vertical-align:middle}
 .metrics,.split{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .metrics>div{border-left:2px solid #80bec3;padding-left:12px}.metrics b{font-size:clamp(16px,1.5vw,23px);letter-spacing:-.45px;overflow-wrap:anywhere}
 .aging{margin-top:12px}.aging>div:last-child{border-color:#db8246}.split{grid-template-columns:minmax(0,1.18fr) minmax(0,1fr)}
-.board .item{display:grid;grid-template-columns:minmax(0,1.25fr) 1fr auto;align-items:center;gap:10px;border-top:1px solid #e7edf0;padding:9px 0;overflow-wrap:anywhere}
-.item>:last-child{text-align:right}.board h2{margin:4px 0 10px}.board p{color:#657480;padding:14px 0}
-.disconnect .item span{color:#91430e}.rates{justify-content:start;margin:12px 0;color:#007764;font-size:15px}.rates b+b{color:#4469b6}.rates small{margin-left:auto}
-.chart{display:flex;gap:9px;margin:10px 0;height:184px}.scale{display:flex;flex-direction:column;justify-content:space-between;color:#627780;font-size:11px;text-align:right}
+.board .item{display:grid;grid-template-columns:minmax(0,1.25fr) 1fr auto;align-items:center;gap:8px;border-top:1px solid #e7edf0;padding:6px 0;overflow-wrap:anywhere}
+.item>:last-child{text-align:right}.board h2{margin:0 0 6px;font-size:15px}.board p{color:#657480;padding:8px 0}
+.disconnect .item span{color:#91430e}.rates{justify-content:start;margin:6px 0;color:#007764;font-size:14px}.rates b+b{color:#4469b6}.rates small{margin-left:auto}
+.chart{display:flex;gap:8px;margin:6px 0;height:142px}.scale{display:flex;flex-direction:column;justify-content:space-between;color:#627780;font-size:11px;text-align:right}
 .chart svg{flex:1;min-width:0;background:repeating-linear-gradient(#e3ebef 0 1px,transparent 1px 25%);border-bottom:1px solid #c5d5df}
 @media(max-width:1150px){.split{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:760px){.metrics{grid-template-columns:1fr 1fr}.board .item{grid-template-columns:minmax(0,1fr) auto;gap:4px}.item>:last-child{grid-column:2}.item>:first-child{grid-row:span 2}.chart{height:150px}.board .lineup input{max-width:155px}}
@@ -223,24 +232,38 @@ function health(k:string,s:any){
 .board .head h1{font-size:21px}
 .board h2{display:flex;align-items:center;gap:8px}
 .board h2 svg{color:var(--t)}
-.board .ledger .metrics{gap:10px;margin-top:14px}
-.board .ledger .metrics button{border:1px solid #d7e6eb;background:#f1f7fb;color:#0e526b;border-radius:8px;padding:12px 14px;text-align:left;font-weight:500}
+.board .ledger .metrics{gap:8px;margin-top:8px}
+.board .ledger .metrics button{border:1px solid #d7e6eb;background:#f1f7fb;color:#0e526b;border-radius:8px;padding:9px 12px;text-align:left;font-weight:500}
 .board .ledger .metrics .settled{background:#edf9f4;color:#086548;border-color:#d2ece0}
 .board .ledger .metrics .blocked{background:#fff3f4;color:#a03344;border-color:#f2dade}
 .board .ledger .metrics .outstanding{background:#fff8ea;color:#8c4c08;border-color:#f1e4c9}
 .board .ledger .metrics button:hover{border-color:currentColor}
 .ledger .metrics button svg{float:right;margin-top:1px}
-.board .ledger .metrics b{font-size:clamp(18px,1.7vw,25px);display:block;margin:4px 0;font-weight:700}
+.board .ledger .metrics b{font-size:clamp(16px,1.4vw,21px);display:block;margin:2px 0;font-weight:700}
 .board .ledger .metrics button small:first-of-type{color:inherit;font-weight:600}
-.ledger .foot{text-align:left;border:0;padding-top:0;margin:10px 0 0}
-.ledger .foot .link{padding:4px 0}.ledger .foot progress{height:7px}
+.ledger .foot{text-align:left;border:0;padding-top:0;margin:6px 0 0}
+.ledger .foot .link{padding:2px 0}.ledger .foot progress{height:6px}
 .ledger .online-sessions{margin-left:auto;margin-right:8px}
-.board .totals-row{padding-block:13px;gap:0}.totals-row>div{border-left:1px solid var(--l);padding-inline:16px}.totals-row>div:first-child{border-left:none;padding-left:0}
-.totals-row b{display:block;font-size:18px;margin-top:2px}
+.board .totals-row{padding-block:8px;gap:0}.totals-row>div{border-left:1px solid var(--l);padding-inline:12px}.totals-row>div:first-child{border-left:none;padding-left:0}
+.totals-row b{display:block;font-size:15px;margin-top:1px}
 .disconnect .item{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr) auto}
-.disconnect .item .reason{justify-self:start;border-radius:5px;background:#fdf1eb;color:#994021;font-size:12px;padding:3px 7px}
-.board .tasks{padding:9px 12px}.board .tasks button{display:flex;align-items:center;gap:7px}
+.disconnect .item .reason{justify-self:start;border-radius:5px;background:#fdf1eb;color:#994021;font-size:11.5px;padding:2px 6px}
+.board .tasks{padding:6px 10px}.board .tasks button{display:flex;align-items:center;gap:6px;font-size:12.5px}
 .tasks button b,.tasks button svg{color:#096980}
+.live-pill{font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;vertical-align:middle}
+.live-pill.ok{background:#dff5ef;color:#057560}
+.live-pill.warn{background:#fff2ec;color:#9b301e}
+.mini-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.mini-card{padding:10px 12px}
+.mini-card h3{display:flex;align-items:center;gap:6px;margin:0;font-size:13px}
+.mini-card h3 svg{color:var(--t)}
+.mini-card .link{font-size:11.5px;padding:0}
+.mini-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;border-top:1px solid #e7edf0;padding:5px 0;font-size:12px}
+.mini-row:first-of-type{margin-top:6px}
+.mini-row span{color:#526675}
+.mini-row .good{color:#087552;font-weight:600}
+.mini-row .warn{color:#a8411f;font-weight:600}
+@media(max-width:1050px){.mini-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:760px){
 .board .ledger .metrics{gap:6px}.board .ledger .metrics button{padding:9px}.ledger .metrics button svg{display:none}
 .board .ledger .metrics b{font-size:17px}.board .ledger .metrics small{font-size:11.5px}
