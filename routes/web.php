@@ -194,3 +194,8 @@ Route::post('/admin/operations/{action}',function(Request $request,string $actio
 require __DIR__.'/invoices.php';
 
 require __DIR__.'/workspace.php';
+
+Route::post('/admin/trial', function (Illuminate\Http\Request $request) {
+    abort_unless($request->user()->is_admin, 403);
+    return response()->json(App\Trial::preview())->header('Cache-Control', 'private, no-store');
+})->middleware(['auth','throttle:30,1']);

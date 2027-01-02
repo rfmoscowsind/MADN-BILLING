@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Trial from './Trial.vue'
 import { computed, ref, provide } from 'vue'
 type Row = {inform?:boolean,id:number,location:string,owner:string,plan:string,due_date:string|null,model:string|null,serial:string|null,online:boolean|null,observed_at:string|null,speed?:number|null,upload_speed?:number|null,access_medium?:string|null,price?:number|null}
 const {portal:p, csrf, error, phone} = JSON.parse(document.getElementById('app')!.dataset.state!)
@@ -17,7 +18,7 @@ import Workspace from './Workspace.vue'
 import {Eye,EyeOff,FileSpreadsheet,Layers,Coins,ShieldCheck,Gauge,Wallet,LayoutDashboard,Users,Package,ReceiptText,Network,Activity,MapPinned,MessagesSquare,Bell,Router,Settings,LogOut,Menu,PanelLeft,ChevronRight} from 'lucide-vue-next'
 const groups=[
  {label:'Utama',items:[['Ringkasan',LayoutDashboard],['Pelanggan',Users],['Paket',Package],...(p?.admin?[]:[['Tagihan',ReceiptText],...(p?.demo?[[ 'Layanan saya',ShieldCheck]]:[])])]},
- {label:'Keuangan',items:p?.admin?[['Billing',Wallet],['Tagihan',ReceiptText],['Pengeluaran',Coins],['Laporan',FileSpreadsheet],['Add-on',Layers]]:[]},
+ {label:'Keuangan',items:p?.admin?[['Billing',Wallet],['Tagihan',ReceiptText],['Pengeluaran',Coins],['Laporan',FileSpreadsheet],['Add-on',Layers],['Trial',ShieldCheck]]:[]},
  {label:'Jaringan',items:[['NOC',Gauge],['OLT',Network],['Trafik',Activity],['Perangkat',Router],['GIS',MapPinned]]},
  {label:'Layanan',items:[['Tiket',MessagesSquare],['Notifikasi',Bell],['Pengaturan',Settings]]}
 ].map(g=>({...g,items:g.items.filter(([name])=>p?.admin||['Ringkasan','Tagihan','Tiket','Notifikasi','Layanan saya'].includes(String(name)))}))
@@ -86,6 +87,7 @@ const medium = (value:string|null|undefined) => ({gpon:'GPON/ONT',ethernet:'Medi
 <h1 v-if="page==='Ringkasan'&&!p.admin">Halo, {{p.name}}</h1>
 <p v-if="error || p.notice" role="status" :class="error?'red':'green'">{{error || p.notice}}</p>
 <Workspace v-if="['GIS','Tiket','Notifikasi','Simulasi','Layanan saya'].includes(page)" :key="page" :page="page==='Layanan saya'?'Simulasi':page" :admin="p.admin" :csrf="csrf"/>
+<Trial v-else-if="p.admin && page==='Trial'" :csrf="csrf"/>
 <Bills v-else-if="['Tagihan','Add-on','Pengeluaran','Laporan'].includes(page)" :key="page" :view="page" :admin="p.admin" :csrf="csrf"/>
 <Operations v-else-if="p.admin && ['Paket','OLT','Trafik'].includes(page)" :key="page" :page="page" :csrf="csrf"/>
 <Customers v-else-if="p.admin && page==='Pelanggan'" :csrf="csrf"/>
